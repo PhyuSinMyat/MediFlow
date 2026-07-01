@@ -1,4 +1,8 @@
-const BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:3001";
+// Relative paths — Vite's dev server proxies /api and /webhook to the backend
+// (see vite.config.js). This works whether the page is loaded from localhost
+// or through a tunnel (ngrok/localtunnel), since the proxy runs on the same
+// machine as the backend regardless of which host reached the dev server.
+const BASE = import.meta.env.VITE_API_BASE_URL || "";
 
 async function get(path) {
   const res = await fetch(`${BASE}${path}`);
