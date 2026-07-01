@@ -228,359 +228,6 @@ function AboutPage() {
     </>
   );
 }
-/* ── EFAR Chatbot ─────────────────────────────────────────────────────────── */
-const BOT_CHIPS_DEFAULT = [
-  { label:"Book an ambulance",    q:"How do I book an ambulance?"          },
-  { label:"First Aid courses",    q:"What first aid courses do you offer?"  },
-  { label:"SkillsFuture funding", q:"Is SkillsFuture funding available?"   },
-  { label:"Event standby",        q:"Do you provide event medical standby?" },
-  { label:"Certificate validity", q:"How long is my certificate valid?"    },
-  { label:"Contact details",      q:"How can I contact EFAR?"              },
-];
-const BOT_CHIPS_FOLLOW = [
-  { label:"Book an ambulance", q:"How do I book an ambulance?" },
-  { label:"Contact details",   q:"How can I contact EFAR?"    },
-  { label:"Other question",    q:"I have another question"    },
-];
-
-function getBotReply(raw) {
-  const t = raw.toLowerCase();
-
-  // ── Greetings ──────────────────────────────────────────────────────────────
-  if (/\b(hi|hello|hey|good morning|good afternoon|good evening|howdy)\b/.test(t))
-    return { msg:"Hello there! Welcome to EFAR — Emergencies First Aid & Rescue 👋\n\nI'm your virtual assistant. I can help with ambulance bookings, first aid courses, event medical coverage, accreditation queries, and much more.\n\nHow may I assist you today?", chips:BOT_CHIPS_DEFAULT };
-
-  // ── Course comparison: BCLS vs HeartSaver ──────────────────────────────────
-  if (/\b(difference|compare|vs|versus|bcls|heartsaver|which course|which one|better)\b/.test(t) && /\b(bcls|heartsaver|basic cardiac|cpr)\b/.test(t))
-    return { msg:"Great question! Here's how BCLS + AED and HeartSaver CPR + AED compare:\n\n🔵 BCLS + AED (Basic Cardiac Life Support)\n• Designed for healthcare & allied health professionals\n• Covers adult, child & infant CPR\n• 2-rescuer CPR techniques included\n• Mandatory for many clinical & nursing roles\n• Duration: ~8 hours\n\n🟣 HeartSaver CPR + AED\n• Designed for the general public & lay rescuers\n• Covers adult CPR & AED use\n• Ideal for workplace first responders\n• Duration: ~4 hours\n\nIf you're in a healthcare setting, BCLS is recommended. For general workplace compliance, HeartSaver is a great fit. Would you like help choosing the right course for your needs?", chips:[{ label:"SkillsFuture funding", q:"Is SkillsFuture funding available?" },{ label:"Register for a course", q:"How do I register for a course?" },{ label:"Course fees", q:"How much do the courses cost?" }] };
-
-  // ── Course comparison: Standard FA vs Occupational FA ─────────────────────
-  if (/\b(difference|compare|standard|occupational|mom|workplace|which)\b/.test(t) && /\b(first aid|fa course)\b/.test(t))
-    return { msg:"Here's a clear comparison between our two most popular first aid courses:\n\n📗 Standard First Aid\n• Suitable for general public & community use\n• Covers wound care, burns, fractures, CPR, choking\n• SRFAC-accredited\n• Duration: ~2 days\n• Valid for 2 years\n\n📘 Occupational First Aid (OFA)\n• MOM-recognised — fulfils Workplace Safety & Health Act requirements\n• Required for designated First Aiders in workplaces with >25 employees\n• More in-depth workplace-specific scenarios\n• Duration: ~3 days\n• Valid for 2 years\n\nIf your company needs to comply with MOM regulations, OFA is the course to take. Shall I help you find out if SkillsFuture funding applies?", chips:[{ label:"SkillsFuture for OFA", q:"Is SkillsFuture available for Occupational First Aid?" },{ label:"Group training", q:"Can you train our whole team on-site?" },{ label:"Register now", q:"How do I register for a course?" }] };
-
-  // ── MOM / workplace compliance ────────────────────────────────────────────
-  if (/\b(mom|ministry of manpower|wsh|workplace safety|compliance|mandatory|legal|require)\b/.test(t))
-    return { msg:"Under Singapore's Workplace Safety & Health (WSH) Act, companies with more than 25 employees are required to have a certified First Aider on-site at all times during working hours.\n\nOur Occupational First Aid (OFA) course is fully MOM-recognised and fulfils this legal requirement.\n\nKey details:\n• Duration: ~3 days (classroom + practical)\n• Certificate valid for 2 years\n• SSG-funded — significant subsidies available for eligible S'poreans & PRs\n• Can be conducted at your premises for groups\n\nWould you like us to arrange a corporate group training session for your team?", chips:[{ label:"On-site group training", q:"Can you train our whole team on-site?" },{ label:"Funding available", q:"Is SkillsFuture funding available?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── Accreditation ─────────────────────────────────────────────────────────
-  if (/\b(accredit|certifi|srfac|recognised|moh|ssg|wsq|quality|standard|official)\b/.test(t))
-    return { msg:"EFAR's training programmes carry the following accreditations:\n\n✅ SRFAC (Singapore Resuscitation & First Aid Council) — for Standard, Child & HeartSaver courses\n✅ MOM-recognised — for Occupational First Aid, fulfilling WSH Act requirements\n✅ SSG (SkillsFuture Singapore) — approved training provider, enabling course subsidies\n✅ BCLS + AED certified by SRFAC\n\nAll our instructors are certified professionals with active emergency services backgrounds, ensuring the highest standard of practical training.\n\nIs there a specific accreditation or compliance requirement you'd like us to address?", chips:[{ label:"MOM compliance", q:"What course do I need for MOM compliance?" },{ label:"Course list", q:"What first aid courses do you offer?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── International recognition ─────────────────────────────────────────────
-  if (/\b(international|overseas|abroad|global|recognised outside|other countr|valid in)\b/.test(t))
-    return { msg:"Our certificates are recognised within Singapore under SRFAC and MOM frameworks. Internationally, recognition varies by country and employer.\n\n• SRFAC-accredited certificates are widely acknowledged across Singapore's public and private sectors\n• For international use (e.g. if you're working abroad), we recommend checking with the specific employer or regulatory body in the destination country\n• BCLS + AED certification from SRFAC is generally recognised across many healthcare institutions in the region\n\nIf you have a specific country or employer in mind, feel free to share more details and we'll do our best to advise you further!", chips:[{ label:"View courses", q:"What first aid courses do you offer?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── On-site / group / corporate training ──────────────────────────────────
-  if (/\b(on.?site|on site|our office|our premises|our location|come to us|group|team|bulk|corporate train)\b/.test(t))
-    return { msg:"Absolutely — we offer on-site training at your premises! Here's what you need to know:\n\n🏢 On-Site Corporate Training\n• We bring our certified instructors directly to your workplace\n• Suitable for groups of 10 or more participants\n• All course materials and equipment are provided\n• Flexible scheduling including evenings & weekends\n• Available for all our courses: OFA, Standard FA, BCLS, HeartSaver, and more\n\n💰 Group Pricing\nGroup discounts are available and SSG/SkillsFuture subsidies still apply per participant.\n\nTo arrange an on-site session, please contact:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg\n\nOur team will customise a training schedule that works best for your organisation.", chips:[{ label:"Funding for groups", q:"Is SkillsFuture funding available for group training?" },{ label:"MOM compliance", q:"What course satisfies MOM requirements?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── Minimum group size ────────────────────────────────────────────────────
-  if (/\b(minimum|min|how many|group size|small group|individual|solo|one person|alone)\b/.test(t))
-    return { msg:"Here's our guidance on group and individual enrolment:\n\n👤 Individual / Public Classes\n• You're welcome to join our scheduled public classes as an individual\n• Classes run regularly throughout the month\n• Simply register online or contact us to confirm the next available date\n\n👥 Private / On-Site Group Sessions\n• Recommended minimum: 10 participants for on-site training\n• Smaller groups can join our public class schedule\n• Larger groups (20+) qualify for dedicated scheduling & enhanced group rates\n\nFor the next available public class date or to enquire about group bookings:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg", chips:[{ label:"On-site training", q:"Can you conduct training at our premises?" },{ label:"Register now", q:"How do I register for a course?" }] };
-
-  // ── Registration process ──────────────────────────────────────────────────
-  if (/\b(register|sign up|enrol|enroll|how to join|apply|book a course|start)\b/.test(t))
-    return { msg:"Registering for a course with us is straightforward! Here's how:\n\n📝 Step-by-Step Registration\n1. Contact us via phone or email to enquire about available dates\n2. Our team will advise on the most suitable course for your needs\n3. Confirm your preferred date and provide participant details\n4. Receive a booking confirmation with venue and preparation instructions\n5. Attend the course and receive your certificate upon completion!\n\n📞 +65 6993 3993\n📧 info@emergencies.com.sg\n\n💡 Tip: If you're eligible for SkillsFuture Credit, let our team know during registration — we'll guide you through the claims process so you pay less out of pocket.", chips:[{ label:"SkillsFuture claims", q:"How do I claim SkillsFuture credit?" },{ label:"Course options", q:"What first aid courses do you offer?" },{ label:"Course fees", q:"How much do the courses cost?" }] };
-
-  // ── SkillsFuture claims process ───────────────────────────────────────────
-  if (/\b(claim|how to use|use skillfuture|apply funding|sfc|credit balance|myskillsfuture)\b/.test(t))
-    return { msg:"Here's how to use your SkillsFuture Credit for our courses:\n\n🪙 SkillsFuture Credit Claims Process\n1. Log in to MySkillsFuture (www.myskillsfuture.gov.sg) with your Singpass\n2. Search for your chosen EFAR course\n3. Select your preferred session date\n4. Apply your SkillsFuture Credit balance during checkout\n5. Pay the remaining balance (if any) and complete your booking\n\n💰 Subsidy Rates\n• Singaporeans & PRs: Up to 50–70% SSG course fee subsidy\n• SkillsFuture Credit can be stacked on top of the subsidy\n\nOur team is happy to assist if you encounter any issues with the claims process. Just call us at +65 6993 3993 or email info@emergencies.com.sg.", chips:[{ label:"Eligible courses", q:"Which courses are SkillsFuture eligible?" },{ label:"Register now", q:"How do I register for a course?" }] };
-
-  // ── Which courses are SkillsFuture eligible ───────────────────────────────
-  if (/\b(which course|what course|eligible course|skillfuture for|funded course)\b/.test(t))
-    return { msg:"The following EFAR courses are eligible for SSG funding and SkillsFuture Credit:\n\n✅ Occupational First Aid (MOM-recognised)\n✅ Standard First Aid\n✅ BCLS + AED\n✅ HeartSaver CPR + AED\n✅ Child First Aid\n\nEligibility criteria:\n• Singapore Citizens or Permanent Residents\n• Aged 21 and above (for SkillsFuture Credit)\n• Not currently in full-time education\n\nFor Instructor Training courses, please contact us directly for funding availability.\n\n📞 +65 6993 3993\n📧 info@emergencies.com.sg", chips:[{ label:"How to claim", q:"How do I claim SkillsFuture credit?" },{ label:"Register now", q:"How do I register for a course?" }] };
-
-  // ── Ambulance equipment / capabilities ────────────────────────────────────
-  if (/\b(ambulance equip|what does your ambulance|carry|stretcher|oxygen|paramedic level|als|bls|advanced life)\b/.test(t))
-    return { msg:"Our ambulances are equipped to handle a wide range of medical emergencies:\n\n🚑 Standard Equipment on All EFAR Ambulances\n• Cardiac monitor & defibrillator (AED + manual)\n• Oxygen delivery systems (non-rebreather, BVM)\n• Suction units\n• Spinal immobilisation (cervical collars, backboards)\n• Stretcher & stair chair\n• IV access equipment\n• Wound care & trauma supplies\n• Medications for emergency stabilisation\n\n👨‍⚕️ Our Crew\nEvery ambulance is crewed by certified paramedics trained in pre-hospital emergency care, ensuring patients receive professional attention from the moment we arrive.\n\nFor specific capability enquiries (e.g. for high-risk patient transfers), please call us at +65 6560 6060.", chips:[{ label:"Book an ambulance", q:"How do I book an ambulance?" },{ label:"Response time", q:"What is your ambulance response time?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── Response time ─────────────────────────────────────────────────────────
-  if (/\b(response time|how fast|how long|arrive|eta|wait|how quickly|speed)\b/.test(t))
-    return { msg:"We understand that every second matters in an emergency.\n\n⏱️ Our Response Commitment\n• We dispatch immediately upon receiving a confirmed booking\n• Response times vary depending on traffic conditions and your location\n• Our fleet operates island-wide across Singapore, 24/7\n\nFor pre-planned transfers and event standby, our crew will arrive at the agreed time — we take punctuality very seriously.\n\nFor the most urgent emergencies, we always recommend calling SCDF (995) first for the fastest government response, and then calling us at +65 6560 6060 for non-emergency or inter-hospital transfers.\n\nIs there anything else I can help clarify?", chips:[{ label:"Book an ambulance", q:"How do I book an ambulance?" },{ label:"EFAR vs SCDF", q:"What is the difference between EFAR and SCDF ambulance?" }] };
-
-  // ── Difference from SCDF ──────────────────────────────────────────────────
-  if (/\b(scdf|995|government ambulance|singapore civil defence|difference between|private|public ambulance)\b/.test(t))
-    return { msg:"Great question — here's a clear breakdown:\n\n🔴 SCDF (995) — Government Emergency Ambulance\n• For life-threatening emergencies requiring immediate response\n• Free of charge at point of call\n• Dispatched by the Singapore Civil Defence Force\n• Goes to restructured public hospitals (SGH, NUH, TTSH, etc.)\n\n🔵 EFAR — Private Ambulance Service\n• For non-emergency & inter-facility transfers\n• Scheduled or on-demand patient transport\n• Transfer to private hospitals (Mount Elizabeth, Gleneagles, Farrer Park, etc.)\n• Event & venue medical standby\n• Patients or families may choose destination hospital\n• Fees apply (subsidised rates available for insured patients)\n\n💡 Our recommendation: Always call 995 first for life-threatening emergencies. Call us at +65 6560 6060 for planned transfers, post-discharge transport, or event coverage.", chips:[{ label:"Book a transfer", q:"How do I book an ambulance?" },{ label:"Event standby", q:"Do you provide event medical standby?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── Payment / insurance ───────────────────────────────────────────────────
-  if (/\b(payment|pay|insurance|medishield|integrated shield|claimable|invoice|receipt|cash|credit card|paynow)\b/.test(t))
-    return { msg:"We accept multiple payment methods for your convenience:\n\n💳 Payment Options\n• Cash\n• Credit / Debit card\n• PayNow / PayLah!\n• Bank transfer / invoice (for corporate clients)\n\n🏥 Insurance\n• Our ambulance service fees may be claimable under your Integrated Shield Plan or private health insurance, depending on your insurer and policy\n• We can provide an official receipt / medical invoice for insurance claims\n• Medisave cannot be used for ambulance transport fees\n\nFor corporate billing arrangements or insurance pre-authorisation, please contact:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg", chips:[{ label:"Book an ambulance", q:"How do I book an ambulance?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── Instructor course ─────────────────────────────────────────────────────
-  if (/\b(instructor|teach|trainer|become a|train the trainer|facilitator)\b/.test(t))
-    return { msg:"Interested in becoming a certified First Aid Instructor? We offer instructor training programmes for qualified candidates.\n\n🎓 Instructor Training Requirements\n• Must hold a valid First Aid certificate (Standard or OFA)\n• Minimum 1–2 years of practical first aid experience recommended\n• Must pass both theoretical and practical assessments\n\n📋 What You'll Learn\n• Lesson planning and facilitation techniques\n• Practical demonstration & coaching skills\n• Assessment & certification procedures\n• Managing diverse training groups\n\nInstructor candidates are assessed and certified under SRFAC standards.\n\nFor eligibility details and upcoming instructor course dates, please contact:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg", chips:[{ label:"Course fees", q:"How much do the instructor courses cost?" },{ label:"Accreditation info", q:"What accreditations does EFAR hold?" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── What to do at an emergency at an event ────────────────────────────────
-  if (/\b(emergency at event|someone collapse|patient at event|what to do|procedure|protocol|collapse)\b/.test(t))
-    return { msg:"Here's the recommended emergency response procedure at an event with EFAR standby:\n\n🚨 Immediate Steps\n1. Stay calm and call for help — alert nearby staff or the event marshal\n2. Call our standby team immediately (we'll have a dedicated on-site number)\n3. Do NOT move the patient unless they're in immediate danger\n4. If trained, begin CPR if the patient is unresponsive and not breathing normally\n5. Use the nearest AED if available — our team will guide bystanders\n\n🚑 What Our Standby Team Will Do\n• Arrive at the scene within minutes\n• Perform primary & secondary patient assessment\n• Administer emergency treatment on-site\n• Coordinate hospital transport if required\n• Document the incident for official records\n\nFor life-threatening situations, 995 will always be activated in parallel.", chips:[{ label:"Book event standby", q:"How do I book event medical standby?" },{ label:"Our ambulance equipment", q:"What equipment does your ambulance carry?" }] };
-
-  // ── Child first aid / paediatric ──────────────────────────────────────────
-  if (/\b(child|paediatric|pediatric|baby|infant|kid|toddler|choking child|child cpr)\b/.test(t))
-    return { msg:"We offer a dedicated Child First Aid course specifically designed for caregivers, parents, teachers, and childcare workers.\n\n👶 Child First Aid Course\n• Covers CPR for infants (under 1 year) and children (1–8 years)\n• Choking management for children & infants\n• Febrile seizures & managing high fever\n• Accidental poisoning & allergic reactions\n• Burns, wounds & fracture management for children\n• SRFAC-accredited, certificate valid for 2 years\n\nThis course is highly recommended for:\n• Parents and grandparents\n• Childcare educators & teachers\n• Domestic helpers caring for young children\n\nSSG funding and SkillsFuture Credit are applicable for eligible participants.\n\n📞 +65 6993 3993 to register!", chips:[{ label:"Funding available", q:"Is SkillsFuture funding available?" },{ label:"Register now", q:"How do I register for a course?" },{ label:"All courses", q:"What first aid courses do you offer?" }] };
-
-  // ── AED ───────────────────────────────────────────────────────────────────
-  if (/\b(aed|defibrillat|automated external|shock|heart rhythm|vf|ventricular)\b/.test(t))
-    return { msg:"AED (Automated External Defibrillator) training is integrated into several of our courses:\n\n⚡ AED Training is included in:\n• BCLS + AED — for healthcare professionals\n• HeartSaver CPR + AED — for the general public\n• Standard First Aid — AED basics included\n\n🔋 About AED Use\n• AEDs are designed to be used by trained lay rescuers — they give voice instructions\n• Using an AED as early as possible significantly increases survival rates for cardiac arrest\n• AEDs are now widely installed in MRT stations, malls, schools, and offices across Singapore\n\nWe also supply AED devices and provide maintenance services for organisations. Would you like more information on AED procurement?", chips:[{ label:"Buy an AED", q:"Do you sell AED machines?" },{ label:"HeartSaver course", q:"Tell me about the HeartSaver CPR course" },{ label:"BCLS course", q:"Tell me about the BCLS course" }] };
-
-  // ── CPR refresh frequency ─────────────────────────────────────────────────
-  if (/\b(how often|frequency|every|when to renew|renew cpr|refresh cpr|cpr expire)\b/.test(t))
-    return { msg:"It's great that you're thinking about keeping your skills current!\n\n🔄 Recommended Renewal Frequency\n• First Aid certificates (Standard, OFA, Child): Every 2 years — this is also when your certificate expires\n• CPR/AED (BCLS, HeartSaver): Every 2 years for recertification\n• Some healthcare employers require annual CPR competency checks — check with your employer if unsure\n\n💡 Why Renew?\nGuidelines for CPR and first aid are periodically updated by international bodies (e.g. AHA, ILCOR). Refresher courses ensure you're practising the latest evidence-based techniques.\n\nOur refresher courses are shorter in duration than the full courses and are available at subsidised rates. Contact us to find out the next available refresher date!", chips:[{ label:"Book a refresher", q:"How do I register for a course?" },{ label:"SkillsFuture funding", q:"Is SkillsFuture funding available?" }] };
-
-  // ── Does EFAR sell AEDs ───────────────────────────────────────────────────
-  if (/\b(sell aed|buy aed|purchase aed|aed price|aed unit|aed machine|procure aed)\b/.test(t))
-    return { msg:"Yes — we supply AED devices for organisations and individuals!\n\n⚡ AED Supply & Services\n• Supply of AED units from trusted brands\n• Installation and placement advisory\n• Ongoing maintenance & electrode pad replacement\n• Staff training on AED operation (can be bundled with CPR courses)\n\nHaving an AED on your premises significantly improves survival outcomes in a cardiac emergency. Many offices, schools, and commercial buildings are now equipping themselves.\n\nFor pricing, availability, and maintenance packages:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg", chips:[{ label:"CPR+AED training", q:"Tell me about the HeartSaver CPR course" },{ label:"Contact us", q:"How can I contact EFAR?" }] };
-
-  // ── Ambulance booking ─────────────────────────────────────────────────────
-  if (/\b(ambulance|book|dispatch|emergency transport|transfer|inter.?hospital|patient transport)\b/.test(t))
-    return { msg:"We provide 24/7 ambulance services islandwide across Singapore, covering:\n\n• Emergency medical transport\n• Inter-hospital & inter-facility patient transfers\n• Post-discharge transport to home or rehabilitation centre\n• Event & venue medical standby\n\nTo book, please contact us:\n🚑 24/7 Hotline: +65 6560 6060\n📧 Email: info@emergencies.com.sg\n\n💡 For planned transfers, booking in advance is recommended to ensure crew availability.", chips:BOT_CHIPS_FOLLOW };
-
-  // ── General courses overview ──────────────────────────────────────────────
-  if (/\b(first aid|course|training|class|learn|cpr|instructor|what do you offer)\b/.test(t))
-    return { msg:"We offer a wide range of SRFAC & MOM-accredited first aid courses:\n\n• Standard First Aid (~2 days)\n• Child First Aid (~1 day)\n• Occupational First Aid — MOM-recognised (~3 days)\n• BCLS + AED — for healthcare professionals (~8 hrs)\n• HeartSaver CPR + AED — for general public (~4 hrs)\n• Instructor Training\n\nAll courses are conducted by certified instructors with active emergency services backgrounds. Certificates are valid for 2 years.\n\nSSG funding and SkillsFuture Credit are available for eligible participants.", chips:[{ label:"Compare courses", q:"What is the difference between Standard and Occupational First Aid?" },{ label:"SkillsFuture funding", q:"Is SkillsFuture funding available?" },{ label:"Register now", q:"How do I register for a course?" }] };
-
-  // ── SkillsFuture (general) ────────────────────────────────────────────────
-  if (/\b(skillfuture|funding|subsidy|grant|ssg|eligible|citizen|pr)\b/.test(t))
-    return { msg:"Great news — SkillsFuture Credit and SSG funding are available!\n\n• Eligible Singaporeans & PRs may enjoy 50–70% course fee subsidies\n• SkillsFuture Credit can offset remaining payable fees\n• Most of our courses are SSG-approved\n\nFor the exact subsidy applicable to your course, please contact:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg\n\nOur team will walk you through the entire registration and funding process.", chips:[{ label:"How to claim SFC", q:"How do I claim SkillsFuture credit?" },{ label:"Eligible courses", q:"Which courses are SkillsFuture eligible?" }] };
-
-  // ── Certificate validity ──────────────────────────────────────────────────
-  if (/\b(certif|valid|expir|renew|refresh|how long|2 year)\b/.test(t))
-    return { msg:"First aid certifications are valid for 2 years from the date of issue.\n\nAs your certification approaches expiry, we strongly recommend enrolling in a refresher course to:\n• Renew your certification for another 2 years\n• Refresh your skills with updated guidelines\n• Stay compliant with MOM and employer requirements\n\nRefresher courses are shorter than full courses and are still eligible for SSG subsidies.\n\nWould you like to know more about our refresher programmes?", chips:[{ label:"Book a refresher", q:"How do I register for a course?" },{ label:"How often to renew CPR", q:"How often should I renew my CPR certification?" }] };
-
-  // ── Event standby ─────────────────────────────────────────────────────────
-  if (/\b(event|standby|coverage|concert|marathon|sports|wedding|festival|function|gala)\b/.test(t))
-    return { msg:"We provide professional medical standby for events of all sizes:\n\n• Corporate functions, conferences & seminars\n• Sports events, marathons & obstacle races\n• Concerts, festivals & large-scale gatherings\n• School sports days & community events\n• Private functions (weddings, birthday parties)\n\nOur standby packages typically include:\n✅ Certified paramedics on-site\n✅ Fully equipped ambulance on standby\n✅ First aid station setup\n✅ Incident documentation & reporting\n\nFor a tailored quote, please reach us at:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg", chips:[{ label:"Emergency protocol at events", q:"What is the emergency procedure at an event?" },{ label:"Our ambulance equipment", q:"What equipment does your ambulance carry?" }] };
-
-  // ── Corporate ─────────────────────────────────────────────────────────────
-  if (/\b(corporate|company|organisation|organization|workplace|business|employee|staff)\b/.test(t))
-    return { msg:"We offer comprehensive corporate medical solutions tailored to your organisation:\n\n• On-site first aid & CPR training for employees\n• MOM-compliant Occupational First Aid training\n• Corporate medical standby for workplace events\n• Medical equipment supply & AED procurement\n• Annual refresher programmes\n\nWe work with organisations of all sizes — from SMEs to large corporations. Group training at your premises is available for 10+ participants.\n\nContact us at +65 6993 3993 for a customised corporate package and group pricing.", chips:[{ label:"On-site training", q:"Can you conduct training at our premises?" },{ label:"MOM compliance", q:"What course satisfies MOM requirements?" }] };
-
-  // ── Pricing ───────────────────────────────────────────────────────────────
-  if (/\b(price|cost|fee|charge|rate|how much|expensive|affordable)\b/.test(t))
-    return { msg:"Course and service fees vary based on type, duration, and group size.\n\n💰 Good news on costs:\n• SSG subsidies of 50–70% are available for eligible Singaporeans & PRs\n• SkillsFuture Credit can further offset payable fees\n• Group discounts are available for corporate bookings\n\nFor a detailed and personalised price list:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg\n\nOur team will provide a no-obligation quote tailored to your requirements.", chips:[{ label:"SkillsFuture funding", q:"Is SkillsFuture funding available?" },{ label:"Group training", q:"Do you offer group training discounts?" }] };
-
-  // ── Contact ───────────────────────────────────────────────────────────────
-  if (/\b(contact|phone|call|email|reach|hotline|number|get in touch|whatsapp)\b/.test(t))
-    return { msg:"Here are all the ways you can reach us:\n\n🚑 Ambulance / Emergency (24/7): +65 6560 6060\n📞 General Enquiries: +65 6993 3993\n📧 Email: info@emergencies.com.sg\n🌐 Website: emergencies.com.sg\n\nOffice hours:\n• Mon–Fri: 8:00am – 6:00pm\n• Saturday: 8:00am – 1:00pm\n• Emergency dispatch: 24/7, 365 days", chips:BOT_CHIPS_FOLLOW };
-
-  // ── Hours ─────────────────────────────────────────────────────────────────
-  if (/\b(hour|open|timing|operating|available|close|weekend|saturday|sunday|public holiday)\b/.test(t))
-    return { msg:"Our operating hours are:\n\n🚑 Emergency Dispatch: 24 hours, 7 days, 365 days a year\n🏢 Monday – Friday: 8:00am – 6:00pm\n📅 Saturday: 8:00am – 1:00pm\n🔒 Sunday & Public Holidays: Emergency dispatch only\n\nIs there anything else you'd like to know?", chips:BOT_CHIPS_FOLLOW };
-
-  // ── Location ──────────────────────────────────────────────────────────────
-  if (/\b(location|address|where|office|headquarter|find you|based|situated)\b/.test(t))
-    return { msg:"EFAR is based in Singapore and our services cover the entire island — no area is too far!\n\nFor our exact office address or to arrange a visit, please contact:\n📞 +65 6993 3993\n📧 info@emergencies.com.sg\n\nWe'll gladly provide directions and arrange an appointment.", chips:BOT_CHIPS_FOLLOW };
-
-  // ── About EFAR ────────────────────────────────────────────────────────────
-  if (/\b(about|who are|company|history|founded|background|established|when was)\b/.test(t))
-    return { msg:"EFAR (Emergencies First Aid & Rescue) was founded in 2002 by James Teo and Doris Ching, with ambulance operations beginning in 2019.\n\nWe are one of Singapore's trusted private emergency medical services providers, offering:\n\n• 24/7 ambulance services island-wide\n• SRFAC & MOM-accredited first aid & CPR training\n• Medical equipment supply & AED procurement\n\nOur mission: ensuring every individual receives timely, expert care when it matters most.", chips:BOT_CHIPS_DEFAULT };
-
-  // ── Equipment supply ──────────────────────────────────────────────────────
-  if (/\b(equipment|supply|kit|glove|splint|product|buy|purchase)\b/.test(t))
-    return { msg:"We supply a comprehensive range of medical equipment and first aid products:\n\n• First aid kits (various sizes & industry-specific configurations)\n• Splints & immobilisation devices\n• Gloves, masks & PPE\n• AED devices and electrode replacement pads\n• Stretchers and patient handling equipment\n\nFor purchasing enquiries and bulk orders:\n📧 info@emergencies.com.sg\n📞 +65 6993 3993", chips:BOT_CHIPS_FOLLOW };
-
-  // ── Thanks / goodbye ──────────────────────────────────────────────────────
-  if (/\b(thank|thanks|great|awesome|perfect|wonderful|helpful|bye|goodbye|appreciate)\b/.test(t))
-    return { msg:"Thank you so much for reaching out to EFAR! It was truly a pleasure assisting you today. 😊\n\nShould you ever have more questions — whether about our courses, ambulance services, or anything else — please don't hesitate to get back in touch.\n\nWishing you a wonderful day ahead — take care!", chips:BOT_CHIPS_DEFAULT };
-
-  // ── Fallback follow-up ────────────────────────────────────────────────────
-  if (/\b(another|more|anything|other|else|help|question)\b/.test(t))
-    return { msg:"Of course! I'd be happy to help with any other questions. Please go ahead — or choose a topic below.", chips:BOT_CHIPS_DEFAULT };
-
-  return null;
-}
-
-const EMPLOYEES = [
-  { name:"Sarah Tan",   role:"Senior Paramedic",     grad:"linear-gradient(135deg,#0d9488,#16a34a)", light:"#d1fae5", accent:"#0d9488" },
-  { name:"Marcus Wong", role:"Training Coordinator",  grad:"linear-gradient(135deg,#7c3aed,#6366f1)", light:"#ede9fe", accent:"#7c3aed" },
-  { name:"Priya Nair",  role:"Client Relations Exec", grad:"linear-gradient(135deg,#f59e0b,#ef4444)", light:"#fef3c7", accent:"#d97706" },
-];
-
-function EFARChatbot() {
-  const [open, setOpen]           = useState(false);
-  const [msgs, setMsgs]           = useState([{ role:"bot", text:"Hello! Welcome to EFAR — Emergencies First Aid & Rescue 👋\n\nI'm your virtual assistant and I'm here to help 24/7. Ask me anything about our services, or choose a topic below to get started!", chips:BOT_CHIPS_DEFAULT }]);
-  const [input, setInput]         = useState("");
-  const [empLocked, setEmpLocked] = useState(false);
-  const [typing, setTyping]       = useState(false);
-  const [activeEmp, setActiveEmp] = useState(null);
-  const [unread, setUnread]       = useState(0);
-  const bottomRef = useRef(null);
-
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior:"smooth" }); }, [msgs, typing]);
-  useEffect(() => { if (open) setUnread(0); }, [open]);
-
-  function connectEmployee(userQuestion) {
-    const emp = EMPLOYEES[userQuestion.length % EMPLOYEES.length];
-    setActiveEmp(emp);
-    setEmpLocked(true);
-    setMsgs(m => [...m, { role:"redirecting" }]);
-    setTimeout(() => {
-      setMsgs(m => m.filter(x => x.role !== "redirecting"));
-      setTyping(true);
-    }, 3000);
-    setTimeout(() => {
-      setTyping(false);
-      setMsgs(m => [...m, { role:"employee", employee:emp, text:`Hi there! My name is ${emp.name} and I'm EFAR's ${emp.role}. It's so wonderful to connect with you today! 😊\n\nI've been briefed on your enquiry and I'm personally here to make sure you receive the very best assistance. Please give me just a moment while I look into this for you...`, chips:[] }]);
-    }, 6500);
-    setTimeout(() => {
-      setEmpLocked(false);
-      setMsgs(m => [...m, { role:"employee", employee:emp, text:`Thank you so much for your patience — I truly appreciate it! 🙏\n\nFor your specific question, the most accurate and personalised guidance would come from a brief direct conversation with our team. I'd personally recommend:\n\n📞 Call us: +65 6993 3993\n(Mon–Fri 8:00am–6:00pm, Sat 8:00am–1:00pm)\n\n📧 Email: info@emergencies.com.sg\n(We respond within 1 business day)\n\nIf you'd prefer, I can also ensure a senior team member follows up with you personally at a convenient time — just say the word! 😊\n\nIs there anything else I can help clarify for you right now?`, chips:[{ label:"Yes, another question", q:"I have another question" },{ label:"That's all, thank you", q:"thank you" }] }]);
-    }, 9800);
-  }
-
-  function send(text) {
-    const clean = text.trim();
-    if (!clean || empLocked) return;
-    const reply = getBotReply(clean);
-    if (reply) {
-      setMsgs(m => [...m, { role:"user", text:clean }, { role:"bot", text:reply.msg, chips:reply.chips }]);
-      if (!open) setUnread(u => u + 1);
-    } else {
-      setMsgs(m => [...m,
-        { role:"user", text:clean },
-        { role:"bot", text:"Thank you for your question! That's quite a specialised matter and I want to make sure you receive the most accurate guidance possible.\n\nPlease hold on while I connect you with one of our wonderful team members right away. 🙏", chips:[] },
-      ]);
-      connectEmployee(clean);
-    }
-    setInput("");
-  }
-
-  const btnActive = !empLocked && input.trim().length > 0;
-  const PlusIcon = ({w=14}) => <svg width={w} height={w} viewBox="0 0 14 14" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round"><line x1="7" y1="1" x2="7" y2="13"/><line x1="1" y1="7" x2="13" y2="7"/></svg>;
-
-  return (
-    <>
-      <style>{`
-        @keyframes efar-bounce{0%,60%,100%{transform:translateY(0)}30%{transform:translateY(-5px)}}
-        @keyframes efar-spin{to{transform:rotate(360deg)}}
-        @keyframes efar-pop{from{opacity:0;transform:scale(0.9) translateY(16px)}to{opacity:1;transform:scale(1) translateY(0)}}
-      `}</style>
-
-      {/* ── Popup window ── */}
-      {open && (
-        <div style={{ position:"fixed",bottom:90,right:24,width:370,height:560,borderRadius:18,overflow:"hidden",boxShadow:"0 16px 56px rgba(0,0,0,0.22)",zIndex:9998,display:"flex",flexDirection:"column",animation:"efar-pop 0.22s ease-out" }}>
-
-          {/* Header */}
-          <div style={{ background:"linear-gradient(135deg,#6366f1,#7c3aed)",padding:"13px 16px",display:"flex",alignItems:"center",gap:10,flexShrink:0 }}>
-            <div style={{ width:38,height:38,borderRadius:"50%",background: activeEmp ? activeEmp.grad : "rgba(255,255,255,0.18)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,boxShadow:activeEmp?"0 2px 8px rgba(0,0,0,0.2)":"none" }}>
-              <PlusIcon w={15} />
-            </div>
-            <div style={{ flex:1,minWidth:0 }}>
-              <div style={{ fontSize:13.5,fontWeight:700,color:"#fff",lineHeight:1.3 }}>{activeEmp ? activeEmp.name : "EFAR Assistant"}</div>
-              <div style={{ fontSize:10.5,color:"rgba(255,255,255,0.75)",display:"flex",alignItems:"center",gap:5,marginTop:1 }}>
-                <span style={{ width:6,height:6,borderRadius:"50%",background:"#4ade80",flexShrink:0 }} />
-                {activeEmp ? `${activeEmp.role} · EFAR` : "Online · Replies instantly"}
-              </div>
-            </div>
-            <button onClick={()=>setOpen(false)} style={{ background:"rgba(255,255,255,0.15)",border:"none",borderRadius:"50%",width:28,height:28,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0 }}>
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="#fff" strokeWidth="2" strokeLinecap="round"><line x1="1" y1="1" x2="11" y2="11"/><line x1="11" y1="1" x2="1" y2="11"/></svg>
-            </button>
-          </div>
-
-          {/* Messages */}
-          <div style={{ flex:1,overflowY:"auto",padding:"14px 12px",display:"flex",flexDirection:"column",gap:10,background:"#f5f5ff" }}>
-            {msgs.map((m, i) => {
-              if (m.role === "redirecting") return (
-                <div key={i} style={{ display:"flex",alignItems:"center",gap:9,background:"#fff",border:"1.5px solid #e0e7ff",borderRadius:12,padding:"11px 14px",alignSelf:"flex-start",boxShadow:"0 1px 6px rgba(99,102,241,0.08)" }}>
-                  <div style={{ width:16,height:16,border:"2.5px solid #6366f1",borderTopColor:"transparent",borderRadius:"50%",animation:"efar-spin 0.75s linear infinite",flexShrink:0 }} />
-                  <span style={{ fontSize:13,color:"#6366f1",fontWeight:600 }}>Redirecting to employee...</span>
-                </div>
-              );
-              if (m.role === "employee") return (
-                <div key={i} style={{ display:"flex",flexDirection:"column",alignItems:"flex-start",gap:5 }}>
-                  <div style={{ display:"flex",alignItems:"center",gap:8 }}>
-                    <div style={{ width:32,height:32,borderRadius:"50%",background:m.employee.grad,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,boxShadow:"0 2px 8px rgba(0,0,0,0.14)" }}>
-                      <PlusIcon w={12} />
-                    </div>
-                    <div>
-                      <div style={{ fontSize:12,fontWeight:700,color:"#111827" }}>{m.employee.name}</div>
-                      <div style={{ fontSize:10,color:"#9ca3af" }}>{m.employee.role} · EFAR</div>
-                    </div>
-                  </div>
-                  <div style={{ marginLeft:40,background:"#fff",border:`1.5px solid ${m.employee.light}`,borderRadius:"2px 14px 14px 14px",padding:"10px 13px",maxWidth:"85%",fontSize:13,lineHeight:1.65,color:"#374151",whiteSpace:"pre-line",boxShadow:"0 1px 5px rgba(0,0,0,0.05)" }}>
-                    {m.text}
-                  </div>
-                  {m.chips && m.chips.length > 0 && (
-                    <div style={{ display:"flex",flexWrap:"wrap",gap:5,paddingLeft:40 }}>
-                      {m.chips.map(c=>(
-                        <button key={c.label} onClick={()=>send(c.q)} style={{ padding:"4px 12px",borderRadius:20,border:`1.5px solid ${m.employee.accent}`,background:"#fff",color:m.employee.accent,fontSize:11.5,fontWeight:600,cursor:"pointer" }}>{c.label}</button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-              if (m.role === "user") return (
-                <div key={i} style={{ display:"flex",justifyContent:"flex-end" }}>
-                  <div style={{ background:"linear-gradient(135deg,#6366f1,#7c3aed)",color:"#fff",borderRadius:"14px 14px 2px 14px",padding:"9px 13px",maxWidth:"76%",fontSize:13,lineHeight:1.55 }}>{m.text}</div>
-                </div>
-              );
-              return (
-                <div key={i} style={{ display:"flex",flexDirection:"column",alignItems:"flex-start",gap:6 }}>
-                  <div style={{ display:"flex",alignItems:"flex-start",gap:8 }}>
-                    <div style={{ width:28,height:28,borderRadius:"50%",background:"linear-gradient(135deg,#6366f1,#7c3aed)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,marginTop:1 }}>
-                      <PlusIcon w={10} />
-                    </div>
-                    <div style={{ background:"#fff",border:"1px solid #e0e7ff",borderRadius:"2px 14px 14px 14px",padding:"10px 13px",maxWidth:"82%",fontSize:13,lineHeight:1.65,color:"#374151",whiteSpace:"pre-line",boxShadow:"0 1px 4px rgba(99,102,241,0.07)" }}>{m.text}</div>
-                  </div>
-                  {m.chips && m.chips.length > 0 && (
-                    <div style={{ display:"flex",flexWrap:"wrap",gap:5,paddingLeft:36 }}>
-                      {m.chips.map(c=>(
-                        <button key={c.label} onClick={()=>send(c.q)} style={{ padding:"4px 12px",borderRadius:20,border:"1.5px solid #6366f1",background:"#fff",color:"#6366f1",fontSize:11.5,fontWeight:600,cursor:"pointer" }}>{c.label}</button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {typing && activeEmp && (
-              <div style={{ display:"flex",alignItems:"flex-start",gap:8 }}>
-                <div style={{ width:28,height:28,borderRadius:"50%",background:activeEmp.grad,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,marginTop:1 }}>
-                  <PlusIcon w={10} />
-                </div>
-                <div style={{ background:"#fff",border:"1px solid #e0e7ff",borderRadius:"2px 14px 14px 14px",padding:"11px 14px",display:"flex",gap:4,alignItems:"center" }}>
-                  {[0,200,400].map(d=>(
-                    <span key={d} style={{ width:7,height:7,borderRadius:"50%",background:"#9ca3af",display:"inline-block",animation:`efar-bounce 1.2s ease-in-out ${d}ms infinite` }} />
-                  ))}
-                </div>
-              </div>
-            )}
-            <div ref={bottomRef} />
-          </div>
-
-          {/* Input */}
-          <div style={{ padding:"10px 12px",borderTop:"1px solid #e0e7ff",background:"#fff",display:"flex",gap:8,alignItems:"center",flexShrink:0 }}>
-            <input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{ if(e.key==="Enter"&&!e.shiftKey) send(input); }}
-              placeholder={empLocked ? "Connecting you to an agent…" : activeEmp ? `Chatting with ${activeEmp.name}…` : "Type your message…"}
-              disabled={empLocked}
-              style={{ flex:1,border:"1.5px solid #e0e7ff",borderRadius:22,padding:"8px 14px",fontSize:13,outline:"none",background:empLocked?"#f9f9ff":"#fff",color:"#374151" }} />
-            <button onClick={()=>send(input)} disabled={!btnActive}
-              style={{ width:36,height:36,borderRadius:"50%",background:btnActive?"linear-gradient(135deg,#6366f1,#7c3aed)":"#e0e7ff",border:"none",cursor:btnActive?"pointer":"default",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,transition:"background 0.2s" }}>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Floating button ── */}
-      <div style={{ position:"fixed",bottom:24,right:24,zIndex:9999,display:"flex",flexDirection:"column",alignItems:"flex-end",gap:8 }}>
-        {!open && (
-          <div style={{ background:"#1e1b4b",color:"#fff",fontSize:12,fontWeight:500,padding:"7px 13px",borderRadius:10,whiteSpace:"nowrap",boxShadow:"0 2px 10px rgba(0,0,0,0.18)" }}>
-            Chat with us 👋
-          </div>
-        )}
-        <button onClick={()=>setOpen(o=>!o)}
-          style={{ width:56,height:56,borderRadius:"50%",background:"linear-gradient(135deg,#6366f1,#7c3aed)",border:"none",cursor:"pointer",boxShadow:"0 4px 20px rgba(99,102,241,0.45)",display:"flex",alignItems:"center",justifyContent:"center",position:"relative",transition:"transform 0.18s" }}>
-          {unread > 0 && !open && (
-            <span style={{ position:"absolute",top:-3,right:-3,background:"#ef4444",color:"#fff",fontSize:10,fontWeight:700,width:18,height:18,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",border:"2px solid #fff" }}>{unread}</span>
-          )}
-          {open
-            ? <svg width="18" height="18" viewBox="0 0 12 12" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round"><line x1="1" y1="1" x2="11" y2="11"/><line x1="11" y1="1" x2="1" y2="11"/></svg>
-            : <svg width="20" height="20" viewBox="0 0 14 14" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round"><line x1="7" y1="1" x2="7" y2="13"/><line x1="1" y1="7" x2="13" y2="7"/></svg>
-          }
-        </button>
-      </div>
-    </>
-  );
-}
 
 function ContactPage() {
   return (
@@ -604,18 +251,18 @@ function ContactPage() {
           <div style={{ width:56,height:56,borderRadius:"50%",background:"rgba(255,255,255,0.18)",display:"flex",alignItems:"center",justifyContent:"center" }}>
             <svg width="22" height="22" viewBox="0 0 14 14" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round"><line x1="7" y1="1" x2="7" y2="13"/><line x1="1" y1="7" x2="13" y2="7"/></svg>
           </div>
-          <div style={{ fontSize:20,fontWeight:800,color:"#fff",lineHeight:1.3 }}>Chat with Us Live</div>
+          <div style={{ fontSize:20,fontWeight:800,color:"#fff",lineHeight:1.3 }}>Talk to Our Team</div>
           <div style={{ fontSize:13,color:"rgba(255,255,255,0.88)",lineHeight:1.75,maxWidth:260 }}>
-            Have a question? Our virtual assistant replies instantly — and for complex enquiries, a real team member will personally join the chat.
+            Have a question? Call our hotline for immediate assistance, or reach us by email — a real team member will get back to you personally.
           </div>
           <div style={{ display:"flex",flexWrap:"wrap",gap:8,justifyContent:"center",marginTop:4 }}>
-            {["Instant replies","24/7 availability","Live agent support"].map(t=>(
+            {["24/7 hotline","Same-day email reply","Real people, no bots"].map(t=>(
               <span key={t} style={{ background:"rgba(255,255,255,0.16)",padding:"5px 14px",borderRadius:20,fontSize:11.5,color:"#fff",fontWeight:500 }}>{t}</span>
             ))}
           </div>
-          <div style={{ fontSize:11.5,color:"rgba(255,255,255,0.6)",marginTop:4 }}>
-            👇 Click the chat bubble in the bottom-right corner
-          </div>
+          <a href="tel:+6562978000" style={{ fontSize:13,fontWeight:700,color:"#fff",marginTop:4,textDecoration:"underline" }}>
+            📞 +65 6297 8000
+          </a>
         </div>
         <div style={{ display:"flex",flexDirection:"column",gap:14 }}>
           <SCard title="🕐 Operating Hours" g={G.indigoSoft}>
@@ -738,8 +385,7 @@ const TAB_ICONS = {
 const TABS = [
   { id:"dashboard",  label:"Dashboard" },
   { id:"scheduler",  label:"Auto Scheduler" },
-  { id:"roster",     label:"Roster" },
-  { id:"leave",      label:"Leave Management" },
+  { id:"leave",      label:"Leave & Emergency" },
   { id:"conflicts",  label:"Conflict Detection" },
   { id:"employees",  label:"Employee Database" },
 ];
@@ -772,20 +418,6 @@ function SchedulerTab() {
     </div>
   );
 }
-function RosterTab() {
-  return (
-    <div style={{ display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:360,textAlign:"center" }}>
-      <div style={{ fontSize:56,marginBottom:20,opacity:0.15 }}>📋</div>
-      <div style={{ fontSize:20,fontWeight:700,color:C.text,marginBottom:8 }}>Roster Management</div>
-      <div style={{ fontSize:13.5,color:C.muted,maxWidth:380,lineHeight:1.7,marginBottom:24 }}>
-        Staff rosters will be managed here. View weekly and monthly schedules, assign shifts, and track attendance across all ambulance crews.
-      </div>
-      <div style={{ padding:"8px 22px",borderRadius:20,background:`${C.blue}12`,border:`1px solid ${C.blue}40`,fontSize:12.5,fontWeight:600,color:C.blue }}>
-        Coming Soon — Week 15
-      </div>
-    </div>
-  );
-}
 
 function LeaveTab() {
   const WA_NUMBER = "https://wa.me/15556435278";
@@ -795,11 +427,20 @@ function LeaveTab() {
   const [rejectReason, setRejectReason] = useState("");
   const [search, setSearch] = useState("");
 
+  const [staffList, setStaffList] = useState([]);
+  const [broadcasts, setBroadcasts] = useState([]);
+  const [emgForm, setEmgForm]     = useState({ date:"", start:"", end:"", ambulance:"", role:"" });
+  const [emgNotice, setEmgNotice] = useState(null);
+
   function fetchRequests() {
     setLoading(true);
     http.get("/api/leave").then(data => { setRequests(data); setLoading(false); }).catch(()=>setLoading(false));
   }
-  useEffect(() => { fetchRequests(); }, []);
+  function fetchEmergencyData() {
+    http.get("/api/staff").then(setStaffList).catch(()=>{});
+    http.get("/api/emergency").then(setBroadcasts).catch(()=>{});
+  }
+  useEffect(() => { fetchRequests(); fetchEmergencyData(); }, []);
 
   async function approve(id) {
     await http.post(`/api/leave/approve/${id}`);
@@ -810,7 +451,19 @@ function LeaveTab() {
     setRejectId(null); setRejectReason(""); fetchRequests();
   }
 
+  async function broadcastEmergency(e) {
+    e.preventDefault();
+    const res = await http.post("/api/emergency/broadcast", emgForm);
+    if (res?.error) { setEmgNotice({ type:"error", text:res.error }); return; }
+    setEmgForm({ date:"", start:"", end:"", ambulance:"", role:"" });
+    setEmgNotice({ type:"success", text:res.message });
+    fetchEmergencyData();
+  }
+
   const statusColor = { pending: C.yellow, approved: C.green, rejected: C.red };
+  const emgStatusColor = { open:C.yellow, filled:C.green, expired:C.red };
+  const staffName = (id) => staffList.find(s=>s.id===id)?.name || id;
+  const emgInp = { background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none",boxSizing:"border-box" };
 
   return (
     <>
@@ -904,6 +557,50 @@ function LeaveTab() {
           ))}
         </div>
       </SCard>
+
+      <SCard title="🚨 Emergency Replacement" sub="Broadcast an urgent open shift — first eligible staff to reply ACCEPT gets assigned" g={G.orange}>
+        {emgNotice && (
+          <div style={{ background: emgNotice.type==="success" ? `${C.green}12` : `${C.red}12`,border:`1px solid ${emgNotice.type==="success"?C.green:C.red}`,borderRadius:8,padding:"10px 14px",fontSize:12.5,color:emgNotice.type==="success"?C.green:C.red,marginBottom:16 }}>
+            {emgNotice.type==="success" ? "✅" : "❌"} {emgNotice.text}
+          </div>
+        )}
+        <form onSubmit={broadcastEmergency} style={{ display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end",marginBottom:20 }}>
+          <div><label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Date</label>
+            <input type="date" value={emgForm.date} onChange={e=>setEmgForm(f=>({...f,date:e.target.value}))} style={emgInp} required /></div>
+          <div><label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Start</label>
+            <input type="time" value={emgForm.start} onChange={e=>setEmgForm(f=>({...f,start:e.target.value}))} style={emgInp} required /></div>
+          <div><label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>End</label>
+            <input type="time" value={emgForm.end} onChange={e=>setEmgForm(f=>({...f,end:e.target.value}))} style={emgInp} required /></div>
+          <div style={{ flex:"1 1 120px" }}><label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Ambulance</label>
+            <input value={emgForm.ambulance} onChange={e=>setEmgForm(f=>({...f,ambulance:e.target.value}))} placeholder="AMB-02" style={{ ...emgInp,width:"100%" }} required /></div>
+          <div style={{ flex:"1 1 140px" }}><label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Eligible Role</label>
+            <select value={emgForm.role} onChange={e=>setEmgForm(f=>({...f,role:e.target.value}))} style={{ ...emgInp,width:"100%" }}>
+              <option value="">Any role</option><option>Paramedic</option><option>EMT</option><option>Driver</option>
+            </select>
+          </div>
+          <button type="submit" style={{ padding:"10px 22px",borderRadius:8,background:C.red,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer" }}>🚨 Broadcast</button>
+        </form>
+
+        {broadcasts.length===0 ? (
+          <div style={{ textAlign:"center",padding:"16px 0",color:C.muted,fontSize:13 }}>No emergency broadcasts sent yet.</div>
+        ) : (
+          <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
+            <thead><tr>{["Date","Time","Ambulance","Role","Status","Filled By"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+            <tbody>
+              {broadcasts.slice().reverse().map(b=>(
+                <tr key={b.id}>
+                  <td style={TD}>{b.date}</td>
+                  <td style={TD}>{b.start}–{b.end}</td>
+                  <td style={TD}>{b.ambulance}</td>
+                  <td style={TD}>{b.role}</td>
+                  <td style={TD}><Badge label={b.status} color={emgStatusColor[b.status]||C.muted} /></td>
+                  <td style={TD}>{b.claimedBy ? staffName(b.claimedBy) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </SCard>
     </>
   );
 }
@@ -975,18 +672,154 @@ function ConflictsTab() {
   );
 }
 
+const PATTERN_DAYS = [
+  { key:"mon", label:"Monday" }, { key:"tue", label:"Tuesday" }, { key:"wed", label:"Wednesday" },
+  { key:"thu", label:"Thursday" }, { key:"fri", label:"Friday" }, { key:"sat", label:"Saturday" }, { key:"sun", label:"Sunday" },
+];
+const BLANK_PATTERN = Object.fromEntries(PATTERN_DAYS.map(d => [d.key, null]));
+
+function summarizePattern(pattern) {
+  if (!pattern) return "No pattern set";
+  const working = PATTERN_DAYS.filter(d => pattern[d.key]).map(d => d.label.slice(0,3));
+  return working.length ? working.join(", ") : "All days OFF";
+}
+
 function EmployeesTab() {
+  const [staffList, setStaffList] = useState([]);
+  const [loading, setLoading]     = useState(true);
+  const [form, setForm]           = useState({ name:"", phone:"", role:"Paramedic" });
+  const [saving, setSaving]       = useState(false);
+
+  const [editingStaff, setEditingStaff] = useState(null); // staff object being edited, or null
+  const [patternDraft, setPatternDraft] = useState(BLANK_PATTERN);
+  const [savingPattern, setSavingPattern] = useState(false);
+
+  function fetchStaff() {
+    setLoading(true);
+    http.get("/api/staff").then(data => { setStaffList(data); setLoading(false); }).catch(()=>setLoading(false));
+  }
+  useEffect(() => { fetchStaff(); }, []);
+
+  async function addStaff(e) {
+    e.preventDefault();
+    if (!form.name.trim() || !form.phone.trim()) return;
+    setSaving(true);
+    await http.post("/api/staff", form);
+    setForm({ name:"", phone:"", role:"Paramedic" });
+    setSaving(false);
+    fetchStaff();
+  }
+
+  function openPatternEditor(person) {
+    setEditingStaff(person);
+    setPatternDraft(person.pattern || BLANK_PATTERN);
+  }
+
+  function toggleDay(key, working) {
+    setPatternDraft(p => ({ ...p, [key]: working ? { start:"08:00", end:"20:00", ambulance:"AMB-01" } : null }));
+  }
+
+  function updateDaySlot(key, field, value) {
+    setPatternDraft(p => ({ ...p, [key]: { ...p[key], [field]: value } }));
+  }
+
+  async function savePattern() {
+    setSavingPattern(true);
+    await http.put(`/api/staff/${editingStaff.id}/pattern`, { pattern: patternDraft });
+    setSavingPattern(false);
+    setEditingStaff(null);
+    fetchStaff();
+  }
+
+  const inp = { background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none" };
+
   return (
-    <div style={{ display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:360,textAlign:"center" }}>
-      <div style={{ fontSize:56,marginBottom:20,opacity:0.15 }}>👥</div>
-      <div style={{ fontSize:20,fontWeight:700,color:C.text,marginBottom:8 }}>Employee Database</div>
-      <div style={{ fontSize:13.5,color:C.muted,maxWidth:380,lineHeight:1.7,marginBottom:24 }}>
-        The employee management system will store staff profiles, certifications, contact details, and employment records for all EFAR personnel.
-      </div>
-      <div style={{ padding:"8px 22px",borderRadius:20,background:`${C.purple}12`,border:`1px solid ${C.purple}40`,fontSize:12.5,fontWeight:600,color:C.purple }}>
-        Coming Soon — Week 15
-      </div>
-    </div>
+    <>
+      <SCard title="➕ Add Staff Member" sub="Their WhatsApp number is used for leave, schedule, and emergency shift notifications" g={G.purple}>
+        <form onSubmit={addStaff} style={{ display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end" }}>
+          <div style={{ flex:"1 1 180px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Full Name</label>
+            <input value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))} placeholder="e.g. Sarah Lim" style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+          </div>
+          <div style={{ flex:"1 1 160px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>WhatsApp Number</label>
+            <input value={form.phone} onChange={e=>setForm(f=>({...f,phone:e.target.value}))} placeholder="e.g. 6591234567" style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+          </div>
+          <div style={{ flex:"1 1 140px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Role</label>
+            <select value={form.role} onChange={e=>setForm(f=>({...f,role:e.target.value}))} style={{ ...inp,width:"100%" }}>
+              <option>Paramedic</option><option>EMT</option><option>Driver</option>
+            </select>
+          </div>
+          <button type="submit" disabled={saving} style={{ padding:"10px 22px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer" }}>
+            {saving ? "Adding..." : "Add Staff"}
+          </button>
+        </form>
+      </SCard>
+
+      <SCard title="👥 Staff Directory" sub={`${staffList.length} staff on record — set a weekly pattern once and their schedule is sent automatically, every week`} g={G.blue}>
+        {loading ? (
+          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>Loading...</div>
+        ) : staffList.length===0 ? (
+          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>No staff added yet.</div>
+        ) : (
+          <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
+            <thead><tr>{["ID","Name","Role","WhatsApp Number","Weekly Pattern",""].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+            <tbody>
+              {staffList.map(s=>(
+                <tr key={s.id}>
+                  <td style={{ ...TD,fontWeight:700,color:C.muted,fontSize:11 }}>{s.id}</td>
+                  <td style={{ ...TD,fontWeight:600,color:C.text }}>{s.name}</td>
+                  <td style={TD}><Badge label={s.role} color={C.indigo} /></td>
+                  <td style={TD}>{s.phone}</td>
+                  <td style={{ ...TD,fontSize:11.5,color:C.muted }}>{summarizePattern(s.pattern)}</td>
+                  <td style={TD}>
+                    <button onClick={()=>openPatternEditor(s)} style={{ padding:"5px 12px",borderRadius:6,background:C.indigo+"18",border:`1px solid ${C.indigo}`,color:C.indigo,fontSize:11,fontWeight:600,cursor:"pointer" }}>
+                      Set Pattern
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </SCard>
+
+      {editingStaff && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}>
+          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:520,maxHeight:"80vh",overflowY:"auto",boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:4 }}>Weekly Shift Pattern — {editingStaff.name}</div>
+            <div style={{ fontSize:12,color:C.muted,marginBottom:16 }}>This repeats every week. The system auto-sends it to {editingStaff.name} — no manual release needed.</div>
+            {PATTERN_DAYS.map(({ key, label }) => {
+              const slot = patternDraft[key];
+              return (
+                <div key={key} style={{ display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderBottom:`1px solid ${C.border}` }}>
+                  <label style={{ display:"flex",alignItems:"center",gap:6,width:110,fontSize:12.5,color:C.text,cursor:"pointer" }}>
+                    <input type="checkbox" checked={!!slot} onChange={e=>toggleDay(key, e.target.checked)} />
+                    {label}
+                  </label>
+                  {slot ? (
+                    <div style={{ display:"flex",gap:6,flex:1 }}>
+                      <input type="time" value={slot.start} onChange={e=>updateDaySlot(key,"start",e.target.value)} style={{ ...inp,flex:1 }} />
+                      <input type="time" value={slot.end} onChange={e=>updateDaySlot(key,"end",e.target.value)} style={{ ...inp,flex:1 }} />
+                      <input value={slot.ambulance} onChange={e=>updateDaySlot(key,"ambulance",e.target.value)} placeholder="AMB-01" style={{ ...inp,flex:1 }} />
+                    </div>
+                  ) : (
+                    <div style={{ flex:1,fontSize:12,color:C.muted }}>OFF</div>
+                  )}
+                </div>
+              );
+            })}
+            <div style={{ display:"flex",gap:10,marginTop:20,justifyContent:"flex-end" }}>
+              <button onClick={()=>setEditingStaff(null)} style={{ padding:"9px 20px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontSize:13,cursor:"pointer" }}>Cancel</button>
+              <button onClick={savePattern} disabled={savingPattern} style={{ padding:"9px 20px",borderRadius:8,background:C.indigo,border:"none",color:"#fff",fontSize:13,fontWeight:600,cursor:"pointer" }}>
+                {savingPattern ? "Saving..." : "Save Pattern"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -996,9 +829,9 @@ function EmployeesTab() {
 function DashboardShell({ onLogout }) {
   const [tab,setTab]=useState("dashboard");
   const [showSignOut,setShowSignOut]=useState(false);
-  const content = { dashboard:<DashboardTab/>,scheduler:<SchedulerTab/>,roster:<RosterTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
-  const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",roster:"Roster Management",leave:"Leave Management",conflicts:"Conflict Detection",employees:"Employee Database" };
-  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",roster:"Manage weekly and monthly staff rosters",leave:"Manage leave applications via WhatsApp",conflicts:"Auto-detected scheduling conflicts requiring attention",employees:"Staff profiles, certifications and employment records" };
+  const content = { dashboard:<DashboardTab/>,scheduler:<SchedulerTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
+  const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",leave:"Leave & Emergency",conflicts:"Conflict Detection",employees:"Employee Database" };
+  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Auto-detected scheduling conflicts requiring attention",employees:"Staff profiles, certifications and employment records" };
 
   return (
     <div style={{ display:"flex",height:"100vh",background:C.bg,fontFamily:"'Inter','Segoe UI',sans-serif",color:C.text,overflow:"hidden" }} onClick={()=>setShowSignOut(false)}>
@@ -1111,8 +944,8 @@ function PublicNav({ active, onNav, onLoginClick }) {
    PARAMEDIC / DRIVER PORTAL
    ═══════════════════════════════ */
 const MOCK_STAFF = {
-  name:"Bhargavi Venkatesh", role:"Paramedic", station:"Bedok Station",
-  employeeId:"EMP-0124", email:"bhargavi@efar.com.sg",
+  name:"John Tan", role:"Paramedic", station:"Bedok Station",
+  employeeId:"EMP-0124", email:"johntan@efar.com.sg",
   phone:"+65 9123 4567", emergencyContact:"Venkatesh R · +65 8765 4321",
 };
 
@@ -1697,7 +1530,6 @@ export default function App() {
           <ContactPage />
         </section>
       </div>
-      <EFARChatbot />
     </div>
   );
 }
