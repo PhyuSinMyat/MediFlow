@@ -1,5 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, Fragment } from "react";
+import { io } from "socket.io-client";
 import http from "./http.js";
+
+// Single shared socket instance — connects to the page's own origin, which the
+// Vite dev-server proxy (see vite.config.js) forwards to the backend, exactly
+// like http.js's relative-path fetches.
+const socket = io(undefined, { path: "/socket.io", autoConnect: true });
 
 /* ── Light theme: white background + indigo accents ── */
 const C = {
@@ -431,6 +437,7 @@ function LeaveTab() {
   const [broadcasts, setBroadcasts] = useState([]);
   const [emgForm, setEmgForm]     = useState({ date:"", start:"", end:"", ambulance:"", role:"" });
   const [emgNotice, setEmgNotice] = useState(null);
+  const [expandedBroadcast, setExpandedBroadcast] = useState(null); // broadcast id or null
 
   function fetchRequests() {
     setLoading(true);
@@ -441,6 +448,10 @@ function LeaveTab() {
     http.get("/api/emergency").then(setBroadcasts).catch(()=>{});
   }
   useEffect(() => { fetchRequests(); fetchEmergencyData(); }, []);
+  useEffect(() => {
+    socket.on("emergency:updated", fetchEmergencyData);
+    return () => socket.off("emergency:updated", fetchEmergencyData);
+  }, []);
 
   async function approve(id) {
     await http.post(`/api/leave/approve/${id}`);
@@ -585,18 +596,51 @@ function LeaveTab() {
           <div style={{ textAlign:"center",padding:"16px 0",color:C.muted,fontSize:13 }}>No emergency broadcasts sent yet.</div>
         ) : (
           <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-            <thead><tr>{["Date","Time","Ambulance","Role","Status","Filled By"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+            <thead><tr>{["Date","Time","Ambulance","Role","Status","Filled By","Responses"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
             <tbody>
-              {broadcasts.slice().reverse().map(b=>(
-                <tr key={b.id}>
-                  <td style={TD}>{b.date}</td>
-                  <td style={TD}>{b.start}–{b.end}</td>
-                  <td style={TD}>{b.ambulance}</td>
-                  <td style={TD}>{b.role}</td>
-                  <td style={TD}><Badge label={b.status} color={emgStatusColor[b.status]||C.muted} /></td>
-                  <td style={TD}>{b.claimedBy ? staffName(b.claimedBy) : "—"}</td>
-                </tr>
-              ))}
+              {broadcasts.slice().reverse().map(b=>{
+                const responses = b.responses || [];
+                const accepted  = responses.filter(r=>r.status==="accepted").length;
+                const declined  = responses.filter(r=>r.status==="declined").length;
+                const pending   = responses.filter(r=>r.status==="sent").length;
+                const isOpen    = expandedBroadcast === b.id;
+                return (
+                  <Fragment key={b.id}>
+                    <tr onClick={()=>setExpandedBroadcast(isOpen ? null : b.id)} style={{ cursor:"pointer" }}>
+                      <td style={TD}>{b.date}</td>
+                      <td style={TD}>{b.start}–{b.end}</td>
+                      <td style={TD}>{b.ambulance}</td>
+                      <td style={TD}>{b.role}</td>
+                      <td style={TD}><Badge label={b.status} color={emgStatusColor[b.status]||C.muted} /></td>
+                      <td style={TD}>{b.claimedBy ? staffName(b.claimedBy) : "—"}</td>
+                      <td style={{ ...TD,fontSize:11.5 }}>✅ {accepted} · ❌ {declined} · ⏳ {pending} &nbsp; {isOpen ? "▲" : "▼"}</td>
+                    </tr>
+                    {isOpen && (
+                      <tr>
+                        <td colSpan={7} style={{ ...TD,background:C.cardDeep,padding:"12px 20px" }}>
+                          {responses.length === 0 ? (
+                            <div style={{ fontSize:12,color:C.muted }}>No candidates were eligible for this broadcast.</div>
+                          ) : (
+                            <table style={{ width:"100%",borderCollapse:"collapse",fontSize:12.5 }}>
+                              <thead><tr>{["Staff","Status","Sent At","Responded At"].map(h=><th key={h} style={{...TH,padding:"6px 10px"}}>{h}</th>)}</tr></thead>
+                              <tbody>
+                                {responses.map(r=>(
+                                  <tr key={r.staffId}>
+                                    <td style={{...TD,padding:"6px 10px"}}>{staffName(r.staffId)}</td>
+                                    <td style={{...TD,padding:"6px 10px"}}><Badge label={r.status} color={{sent:C.yellow,accepted:C.green,declined:C.red}[r.status]||C.muted} /></td>
+                                    <td style={{...TD,padding:"6px 10px",fontSize:11,color:C.muted}}>{new Date(r.sentAt).toLocaleTimeString()}</td>
+                                    <td style={{...TD,padding:"6px 10px",fontSize:11,color:C.muted}}>{r.respondedAt ? new Date(r.respondedAt).toLocaleTimeString() : "—"}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         )}
