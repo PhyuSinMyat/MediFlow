@@ -4,6 +4,8 @@ import dotenv  from "dotenv";
 import fs      from "fs";
 import path    from "path";
 import { fileURLToPath } from "url";
+import { createServer } from "http";
+import { Server as SocketIOServer } from "socket.io";
 
 dotenv.config();
 
@@ -15,6 +17,16 @@ const PORT = process.env.PORT || 3001;
 
 app.use(cors());
 app.use(express.json());
+
+// ── Live push (Socket.IO) ─────────────────────────────────────────────────────
+// Single global broadcast, no rooms/auth — this is a one-Director-dashboard demo.
+// Events carry no business payload; the client just refetches GET /api/emergency
+// on receipt, so the socket layer never duplicates business logic.
+const httpServer = createServer(app);
+const io = new SocketIOServer(httpServer, { cors: { origin: "*" } });
+function emitUpdate(event, payload = {}) {
+  io.emit(event, payload);
+}
 
 app.get("/", (req, res) => {
   res.send(
@@ -32,7 +44,8 @@ const WA_URL         = `https://graph.facebook.com/v22.0/${PHONE_ID}/messages`;
 const DIRECTOR_PHONE = process.env.DIRECTOR_PHONE  || "";
 
 // ── In-memory stores ──────────────────────────────────────────────────────────
-const sessions      = {};  // phone → { step, data }
+const sessions      = {};  // phone → { step, data } — only the CURRENT in-progress conversation
+const sessionHistory = []; // every past session, archived forever (never deleted)
 const leaveRequests = [];  // all submitted requests
 
 // Staff directory — backs every WhatsApp broadcast (schedule, emergency, reminders).
@@ -56,7 +69,7 @@ const staff = [
 ];
 
 const shifts               = []; // { id, staffId, date, start, end, ambulance, status, released, reminderSent }
-const emergencyBroadcasts  = []; // { id, date, start, end, ambulance, role, candidates:[staffId], status, claimedBy, createdAt }
+const emergencyBroadcasts  = []; // { id, date, start, end, ambulance, role, candidates:[staffId], status, claimedBy, createdAt, responses:[{staffId,status,sentAt,respondedAt}] }
 let   lastAutoReleaseWeekStart = null; // Monday date (YYYY-MM-DD) of the last week auto-sent to staff
 
 // ── Persistence — survives backend restarts (local JSON file, no DB) ─────────
@@ -70,7 +83,14 @@ function loadData() {
     if (saved.leaveRequests)       { leaveRequests.length = 0;       leaveRequests.push(...saved.leaveRequests); }
     if (saved.emergencyBroadcasts) { emergencyBroadcasts.length = 0; emergencyBroadcasts.push(...saved.emergencyBroadcasts); }
     if (saved.sessions) Object.assign(sessions, saved.sessions);
+    if (saved.sessionHistory)      { sessionHistory.length = 0;      sessionHistory.push(...saved.sessionHistory); }
     if (saved.lastAutoReleaseWeekStart) lastAutoReleaseWeekStart = saved.lastAutoReleaseWeekStart;
+
+    // Normalize broadcasts saved before per-candidate response tracking existed.
+    for (const b of emergencyBroadcasts) {
+      if (!Array.isArray(b.responses)) b.responses = [];
+    }
+
     console.log(`💾 Restored data from ${DATA_FILE}`);
   } catch (err) {
     console.error("❌ Failed to load persisted data:", err.message);
@@ -79,7 +99,7 @@ function loadData() {
 
 function saveData() {
   try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify({ staff, shifts, leaveRequests, emergencyBroadcasts, sessions, lastAutoReleaseWeekStart }, null, 2));
+    fs.writeFileSync(DATA_FILE, JSON.stringify({ staff, shifts, leaveRequests, emergencyBroadcasts, sessions, sessionHistory, lastAutoReleaseWeekStart }, null, 2));
   } catch (err) {
     console.error("❌ Failed to save data:", err.message);
   }
@@ -226,6 +246,16 @@ const LABELS = {
   ambulance: "Ambulance", leaveType: "Leave Type", mcDocument: "Document",
 };
 
+// Moves a phone's in-progress session into permanent history instead of
+// discarding it — the active slot still has to clear so the phone can start
+// a new conversation, but the record of what happened is never deleted.
+function archiveSession(phone, reason) {
+  const session = sessions[phone];
+  if (!session) return;
+  sessionHistory.push({ phone, ...session, endedAt: new Date().toISOString(), reason });
+  delete sessions[phone];
+}
+
 // ── Conversation handler ──────────────────────────────────────────────────────
 
 async function handleEmergencyAccept(phone) {
@@ -241,6 +271,12 @@ async function handleEmergencyAccept(phone) {
     broadcast.status    = "filled";
     broadcast.claimedBy = person.id;
     broadcast.filledAt  = new Date().toISOString();
+
+    const winnerResponse = broadcast.responses?.find((r) => r.staffId === person.id);
+    if (winnerResponse) {
+      winnerResponse.status      = "accepted";
+      winnerResponse.respondedAt = new Date().toISOString();
+    }
 
     shifts.push({
       id: `SH-${Date.now()}`, staffId: person.id,
@@ -263,6 +299,30 @@ async function handleEmergencyAccept(phone) {
     );
   } finally {
     saveData();
+    emitUpdate("emergency:updated");
+  }
+}
+
+async function handleEmergencyDecline(phone) {
+  try {
+    const person    = staff.find((s) => s.phone === phone);
+    const broadcast = person && emergencyBroadcasts.find((b) => b.status === "open" && b.candidates.includes(person.id));
+
+    if (!broadcast) {
+      await sendText(phone, "There's no open emergency shift for you to respond to right now.");
+      return;
+    }
+
+    const response = broadcast.responses?.find((r) => r.staffId === person.id);
+    if (response) {
+      response.status      = "declined";
+      response.respondedAt = new Date().toISOString();
+    }
+
+    await sendText(phone, "Thanks for letting us know — you've been marked as unavailable for this shift.");
+  } finally {
+    saveData();
+    emitUpdate("emergency:updated");
   }
 }
 
@@ -273,9 +333,13 @@ async function handleMessage(phone, text, hasMedia) {
 
     console.log(`🤖 handleMessage | phone=${phone} | text="${text}" | hasMedia=${hasMedia} | step=${session?.step ?? "none"}`);
 
-    // ── Emergency shift claim (works regardless of any active leave session) ──
+    // ── Emergency shift claim/decline (works regardless of any active leave session) ──
     if (lower === "accept") {
       await handleEmergencyAccept(phone);
+      return;
+    }
+    if (lower === "decline") {
+      await handleEmergencyDecline(phone);
       return;
     }
 
@@ -302,7 +366,7 @@ async function handleMessage(phone, text, hasMedia) {
     const stepConf = STEPS[step];
 
     if (!stepConf) {
-      delete sessions[phone];
+      archiveSession(phone, "expired");
       await sendText(phone, "Session expired. Type *leave* to start again.");
       return;
     }
@@ -327,7 +391,7 @@ async function handleMessage(phone, text, hasMedia) {
     }
 
     // ── All steps done — submit ──
-    delete sessions[phone];
+    archiveSession(phone, "completed");
 
   const record = {
     id:          `LR-${Date.now()}`,
@@ -483,7 +547,7 @@ app.post("/api/leave/reject/:id", async (req, res) => {
   record.rejectedAt = new Date().toISOString();
   record.reason     = reason;
 
-  delete sessions[record.phone];
+  archiveSession(record.phone, "rejected");
 
   await sendText(record.phone,
     `❌ *Leave Request Update — ${record.fullName}*\n\n` +
@@ -532,25 +596,37 @@ app.get("/api/shifts", (req, res) => res.json(shifts));
 
 app.get("/api/emergency", (req, res) => res.json(emergencyBroadcasts));
 
+// Basic double-booking guard — used by the SOS broadcast eligibility filter below.
+function isAlreadyScheduled(staffId, date) {
+  return shifts.some((s) => s.staffId === staffId && s.date === date && s.status === "scheduled");
+}
+
 app.post("/api/emergency/broadcast", async (req, res) => {
   const { date, start, end, ambulance, role } = req.body || {};
   if (!date || !start || !end || !ambulance)
     return res.status(400).json({ error: "date, start, end, and ambulance are required" });
 
-  const eligible = staff.filter((s) => !role || s.role.toLowerCase() === role.toLowerCase());
-  if (eligible.length === 0) return res.status(400).json({ error: "No eligible staff found for that role" });
+  const eligible = staff.filter((s) => {
+    if (role && s.role.toLowerCase() !== role.toLowerCase()) return false;
+    if (isAlreadyScheduled(s.id, date))                       return false;
+    return true;
+  });
+  if (eligible.length === 0) return res.status(400).json({ error: "No eligible staff found — everyone matching that role is already scheduled that day." });
 
+  const now = new Date().toISOString();
   const broadcast = {
     id: `EM-${Date.now()}`, date, start, end, ambulance, role: role || "Any",
     candidates: eligible.map((s) => s.id),
-    status: "open", claimedBy: null, createdAt: new Date().toISOString(),
+    responses: eligible.map((s) => ({ staffId: s.id, status: "sent", sentAt: now, respondedAt: null })),
+    status: "open", claimedBy: null, createdAt: now,
   };
   emergencyBroadcasts.push(broadcast);
   saveData();
+  emitUpdate("emergency:updated");
 
   for (const person of eligible) {
     await sendText(person.phone,
-      `🚨 *URGENT — Shift Coverage Needed*\n\n📅 ${date}\n⏰ ${start}–${end}\n🚑 ${ambulance}\n\nReply *ACCEPT* within 10 minutes if you can cover this shift. First to reply gets assigned.`
+      `🚨 *URGENT — Shift Coverage Needed*\n\n📅 ${date}\n⏰ ${start}–${end}\n🚑 ${ambulance}\n\nReply *ACCEPT* within 10 minutes if you can cover this shift, or *DECLINE* if you can't. First to reply ACCEPT gets assigned.`
     );
   }
 
@@ -560,6 +636,7 @@ app.post("/api/emergency/broadcast", async (req, res) => {
     if (current && current.status === "open") {
       current.status = "expired";
       saveData();
+      emitUpdate("emergency:updated");
       await notifyDirector(
         `⚠️ *No eligible replacement found*\n\n📅 ${current.date} · ${current.start}–${current.end}\n🚑 ${current.ambulance}\n\nPlease assign manually.`
       );
@@ -696,6 +773,20 @@ app.post("/api/debug/run-reminder-scan", async (req, res) => {
   res.json({ message: `Reminder scan complete.`, sent: await scanShiftReminders() });
 });
 
+app.post("/api/debug/emergency-accept", async (req, res) => {
+  const { phone } = req.body || {};
+  if (!phone) return res.status(400).json({ error: "phone is required" });
+  await handleEmergencyAccept(phone);
+  res.json({ message: "Accept processed." });
+});
+
+app.post("/api/debug/emergency-decline", async (req, res) => {
+  const { phone } = req.body || {};
+  if (!phone) return res.status(400).json({ error: "phone is required" });
+  await handleEmergencyDecline(phone);
+  res.json({ message: "Decline processed." });
+});
+
 // ── Health & debug ────────────────────────────────────────────────────────────
 
 app.get("/healthz", (req, res) => {
@@ -706,6 +797,7 @@ app.get("/healthz", (req, res) => {
     phoneId:           Boolean(PHONE_ID),
     directorPhone:     Boolean(DIRECTOR_PHONE),
     activeSessions:    Object.keys(sessions).length,
+    archivedSessions:  sessionHistory.length,
     totalRequests:     leaveRequests.length,
     totalStaff:        staff.length,
     totalShifts:       shifts.length,
@@ -714,12 +806,13 @@ app.get("/healthz", (req, res) => {
 });
 
 app.get("/debug/sessions", (req, res) => res.json(sessions));
+app.get("/debug/sessions/history", (req, res) => res.json(sessionHistory));
 
 // ── Start ─────────────────────────────────────────────────────────────────────
 
-app.listen(PORT, () => {
+httpServer.listen(PORT, () => {
   console.log(`\n${"=".repeat(55)}`);
-  console.log(`✅  EFAR Bot Server running on port ${PORT}`);
+  console.log(`✅  EFAR Bot Server running on port ${PORT} (Socket.IO attached)`);
   console.log(`${"=".repeat(55)}`);
   console.log(`   VERIFY_TOKEN   : ${VERIFY_TOKEN ? "✓ " + VERIFY_TOKEN : "✗ MISSING"}`);
   console.log(`   ACCESS_TOKEN   : ${API_TOKEN    ? "✓ set"             : "✗ MISSING"}`);

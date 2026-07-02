@@ -8,8 +8,9 @@ export default defineConfig({
     // Vite would otherwise reject as unrecognized.
     allowedHosts: true,
     proxy: {
-      "/api":     "http://localhost:3001",
-      "/webhook": "http://localhost:3001",
+      "/api":       "http://localhost:3001",
+      "/webhook":   "http://localhost:3001",
+      "/socket.io": { target: "http://localhost:3001", ws: true },
     },
   },
 });
