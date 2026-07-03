@@ -1,0 +1,19 @@
+import mongoose from "mongoose";
+
+const leaveRequestSchema = new mongoose.Schema({
+  id:          { type: String, required: true, unique: true },
+  phone:       { type: String, required: true },
+  fullName:    { type: String, required: true },
+  role:        { type: String, required: true },
+  leaveDates:  { type: String, required: true },
+  ambulance:   { type: String, required: true },
+  leaveType:   { type: String, required: true },
+  mcDocument:  { type: String, default: "N/A" },
+  status:      { type: String, default: "pending" }, // pending | approved | rejected
+  submittedAt: { type: Date, default: Date.now },
+  approvedAt:  { type: Date, default: null },
+  rejectedAt:  { type: Date, default: null },
+  reason:      { type: String, default: null },
+});
+
+export default mongoose.model("LeaveRequest", leaveRequestSchema);
