@@ -1,0 +1,24 @@
+import { Router } from "express";
+import * as staffController from "../controllers/staffController.js";
+import { requireRole } from "../middleware/authorize.js";
+import { validateBody } from "../middleware/validate.js";
+
+const router = Router();
+
+const staffFields = {
+  name:  { required: true, type: "string", minLength: 2 },
+  phone: { required: true, type: "string", minLength: 8 },
+  role:  { required: true, enum: ["Paramedic", "Driver", "EMT"] },
+};
+
+// Both portals read the staff directory (the Director manages it; staff
+// portals use it for e.g. showing a partner's name). Only the Director
+// manages it.
+router.get("/",    staffController.list);
+router.get("/:id", staffController.getOne);
+router.post("/",    requireRole("director"), validateBody(staffFields), staffController.create);
+router.put("/:id",  requireRole("director"), validateBody(staffFields), staffController.update);
+router.put("/:id/pattern", requireRole("director"), staffController.updatePattern);
+router.delete("/:id", requireRole("director"), staffController.remove);
+
+export default router;

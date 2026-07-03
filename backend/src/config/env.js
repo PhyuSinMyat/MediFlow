@@ -1,0 +1,20 @@
+// Loads .env and centralizes every environment-derived config value. This
+// file's own dotenv.config() call must run before anything below reads
+// process.env — since it's the first thing this module does, and this
+// module is imported before anything that needs these values, that's
+// guaranteed regardless of where in index.js's import list it appears.
+import dotenv from "dotenv";
+dotenv.config();
+
+export const PORT          = process.env.PORT || 3001;
+export const VERIFY_TOKEN  = process.env.VERIFY_TOKEN    || "EFAR_WEBHOOK_2025";
+export const API_TOKEN     = process.env.ACCESS_TOKEN    || "";
+export const PHONE_ID      = process.env.PHONE_NUMBER_ID || "";
+export const WA_URL        = `https://graph.facebook.com/v22.0/${PHONE_ID}/messages`;
+export const DIRECTOR_PHONE = process.env.DIRECTOR_PHONE || "";
+
+// Comma-separated so both a local dev origin and a deployed frontend domain
+// can be allowed at once, e.g. "http://localhost:5173,https://efar.vercel.app".
+export const ALLOWED_ORIGINS = (process.env.CLIENT_URL || "http://localhost:5173")
+  .split(",")
+  .map((s) => s.trim());
