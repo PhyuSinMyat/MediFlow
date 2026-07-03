@@ -11,13 +11,20 @@ import EmergencyBroadcast from "./models/EmergencyBroadcast.js";
 import Session from "./models/Session.js";
 import SessionHistory from "./models/SessionHistory.js";
 import Meta from "./models/Meta.js";
+import User from "./models/User.js";
+import bcrypt from "bcryptjs";
+import { signToken, requireAuth } from "./middleware/auth.js";
 
 dotenv.config();
 
 const app  = express();
 const PORT = process.env.PORT || 3001;
 
-app.use(cors());
+// Comma-separated list so both a local dev origin and a deployed frontend
+// domain can be allowed at once, e.g. "http://localhost:5173,https://efar.vercel.app".
+const ALLOWED_ORIGINS = (process.env.CLIENT_URL || "http://localhost:5173").split(",").map((s) => s.trim());
+
+app.use(cors({ origin: ALLOWED_ORIGINS }));
 app.use(express.json());
 
 // ── Live push (Socket.IO) ─────────────────────────────────────────────────────
@@ -25,7 +32,7 @@ app.use(express.json());
 // Events carry no business payload; the client just refetches GET /api/emergency
 // on receipt, so the socket layer never duplicates business logic.
 const httpServer = createServer(app);
-const io = new SocketIOServer(httpServer, { cors: { origin: "*" } });
+const io = new SocketIOServer(httpServer, { cors: { origin: ALLOWED_ORIGINS } });
 function emitUpdate(event, payload = {}) {
   io.emit(event, payload);
 }
@@ -465,6 +472,49 @@ app.post("/webhook", async (req, res) => {
   }
 });
 
+// ── Auth ──────────────────────────────────────────────────────────────────────
+// Login is the only public /api route — everything else registered after the
+// requireAuth middleware below needs a valid "Authorization: Bearer <token>".
+
+app.post("/api/auth/login", async (req, res) => {
+  const { email, password } = req.body || {};
+  if (!email || !password) return res.status(400).json({ error: "email and password are required" });
+
+  const user = await User.findOne({ email: email.toLowerCase().trim() });
+  if (!user) return res.status(401).json({ error: "Invalid email or password" });
+
+  const valid = await bcrypt.compare(password, user.passwordHash);
+  if (!valid) return res.status(401).json({ error: "Invalid email or password" });
+
+  const token = signToken(user);
+  res.json({
+    token,
+    user: { id: user.id, email: user.email, name: user.name, portal: user.portal, role: user.role, staffId: user.staffId },
+  });
+});
+
+// Everything below this line under /api or /debug requires a valid token.
+app.use("/api", requireAuth);
+app.use("/debug", requireAuth);
+
+app.get("/api/auth/me", (req, res) => res.json({ user: req.user }));
+
+app.put("/api/auth/password", async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!currentPassword || !newPassword) return res.status(400).json({ error: "currentPassword and newPassword are required" });
+  if (newPassword.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
+
+  const user = await User.findById(req.user.sub);
+  if (!user) return res.status(404).json({ error: "User not found" });
+
+  const valid = await bcrypt.compare(currentPassword, user.passwordHash);
+  if (!valid) return res.status(401).json({ error: "Incorrect current password." });
+
+  user.passwordHash = await bcrypt.hash(newPassword, 10);
+  await user.save();
+  res.json({ message: "Password updated successfully." });
+});
+
 // ── Dashboard API ─────────────────────────────────────────────────────────────
 
 app.get("/api/leave", async (req, res) => {
@@ -845,6 +895,30 @@ await connectDB();
 if ((await Staff.countDocuments()) === 0) {
   await Staff.insertMany(SEED_STAFF);
   console.log(`🌱 Seeded ${SEED_STAFF.length} default staff into an empty database`);
+}
+
+// Demo login accounts — seeded once into an empty User collection. Passwords
+// are for local/demo use only; rotate them before any real deployment.
+if ((await User.countDocuments()) === 0) {
+  await User.insertMany([
+    {
+      email: "director@efar.com.sg",
+      passwordHash: await bcrypt.hash("director123", 10),
+      name: "Operations Director",
+      portal: "director",
+      role: null,
+      staffId: null,
+    },
+    {
+      email: "kumar.raj@efar.com.sg",
+      passwordHash: await bcrypt.hash("paramedic123", 10),
+      name: "Kumar Raj",
+      portal: "staff",
+      role: "Paramedic",
+      staffId: "S-001",
+    },
+  ]);
+  console.log("🌱 Seeded 2 demo login accounts (director@efar.com.sg / kumar.raj@efar.com.sg)");
 }
 
 httpServer.listen(PORT, () => {
