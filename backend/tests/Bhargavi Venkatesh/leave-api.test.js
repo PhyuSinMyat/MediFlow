@@ -100,6 +100,54 @@ describe('validateLeaveRequest — leave type validation', () => {
   })
 })
 
+// ---------------------------------------------------------------------------
+// Bot leave-dates step — year restriction.
+// Mirrors the `leaveDates` field's validate() in the STEPS array, src/index.js.
+// ---------------------------------------------------------------------------
+
+function validateLeaveDatesYear(v) {
+  if (!v || v.trim().length < 5) return { valid: false, error: 'Please enter a valid date or date range.' }
+  if (!/\d/.test(v))             return { valid: false, error: 'Date must include numbers.' }
+
+  const years = v.match(/\b(20\d{2})\b/g)?.map(Number) ?? []
+  if (years.length === 0)          return { valid: false, error: 'Please include the year, e.g. 10 Jul 2026.' }
+  if (years.some((y) => y > 2026)) return { valid: false, error: 'future year' }
+  if (years.some((y) => y < 2026)) return { valid: false, error: 'past year' }
+  return { valid: true }
+}
+
+describe('bot leave-dates step — 2026-only restriction', () => {
+  it('accepts a single 2026 date', () => {
+    assert.equal(validateLeaveDatesYear('10 Jul 2026').valid, true)
+  })
+
+  it('accepts a 2026 date range', () => {
+    assert.equal(validateLeaveDatesYear('10–12 Jul 2026').valid, true)
+  })
+
+  it('rejects a date with no year at all', () => {
+    const result = validateLeaveDatesYear('10 Jul')
+    assert.equal(result.valid, false)
+    assert.match(result.error, /year/i)
+  })
+
+  it('rejects a future year beyond 2026', () => {
+    const result = validateLeaveDatesYear('10 Jul 2027')
+    assert.equal(result.valid, false)
+    assert.equal(result.error, 'future year')
+  })
+
+  it('rejects a past year before 2026', () => {
+    const result = validateLeaveDatesYear('5 Jan 2025')
+    assert.equal(result.valid, false)
+    assert.equal(result.error, 'past year')
+  })
+
+  it('rejects a range spanning into 2027', () => {
+    assert.equal(validateLeaveDatesYear('30 Dec 2026 – 2 Jan 2027').valid, false)
+  })
+})
+
 describe('validateLeaveRequest — date range logic', () => {
   it('rejects end date before start date', () => {
     const result = validateLeaveRequest({
