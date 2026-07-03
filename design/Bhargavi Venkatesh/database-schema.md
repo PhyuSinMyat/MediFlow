@@ -1,105 +1,277 @@
-# Database Schema — Ahmad Faris bin Razali
+# Database Schema — EFAR Backend
 
-## Feature Scope
+**Engine:** MongoDB (Atlas, cloud-hosted) via Mongoose ODM.
+**Location in code:** `backend/src/models/*.js`. Loaded/connected in `backend/src/db.js`.
 
-Tables owned by Ahmad's features: `employees`, `schedules`, `leave_requests`.  
-The `conflicts` table is used read-only by the Paramedic portal and is owned by the Conflict Detection feature.
+This replaces an earlier draft of this document that described a Postgres/SQL
+schema (`employees`, `schedules`, `leave_requests` tables). That schema was
+never implemented — the actual backend uses MongoDB, and the collections below
+reflect the real, running code.
 
----
-
-## Table: `employees`
-
-Stores the profile of every EFAR staff member.
-
-| Column | Type | Constraints | Description |
-|--------|------|-------------|-------------|
-| `id` | `SERIAL` | `PRIMARY KEY` | Auto-increment internal ID |
-| `emp_id` | `VARCHAR(20)` | `UNIQUE NOT NULL` | Human-readable ID (e.g. `EMP-0042`) |
-| `full_name` | `VARCHAR(100)` | `NOT NULL` | Employee's legal full name |
-| `email` | `VARCHAR(150)` | `UNIQUE NOT NULL` | Login email |
-| `phone` | `VARCHAR(20)` | | Singapore mobile (e.g. `+65 9123 4567`) |
-| `role` | `VARCHAR(20)` | `NOT NULL` | `Paramedic`, `Driver`, or `Director` |
-| `station` | `VARCHAR(100)` | | Assigned ambulance station |
-| `ambulance_id` | `VARCHAR(20)` | | Default ambulance unit (e.g. `AMB-15`) |
-| `status` | `VARCHAR(10)` | `DEFAULT 'Active'` | `Active` or `Inactive` |
-| `password_hash` | `TEXT` | `NOT NULL` | bcrypt hash of the user's password |
-| `emergency_contact` | `VARCHAR(20)` | | Emergency contact phone number |
-| `created_at` | `TIMESTAMPTZ` | `DEFAULT NOW()` | Row creation timestamp |
-
-**Indexes:**
-- `UNIQUE INDEX` on `emp_id`
-- `UNIQUE INDEX` on `email`
+MongoDB is a document database, not relational, so there are no foreign-key
+constraints enforced by the database itself. Relationships between
+collections are modeled by storing the referenced document's `id` field
+(a human-readable string like `S-001`, not MongoDB's internal `_id`), and
+integrity is enforced in application code (e.g. `Staff.findOne({ id })`
+before creating a `Shift` that references it).
 
 ---
 
-## Table: `schedules`
+## Collection: `users`
 
-Stores each employee's shift assignment per date.
+Login credentials for the web portal (Director and staff members who have
+portal access). Deliberately separate from `staff` — the Operations Director
+has no operational record (no phone, pattern, or shifts), so auth identity
+and staff-directory identity are modeled independently and linked optionally.
 
-| Column | Type | Constraints | Description |
-|--------|------|-------------|-------------|
-| `id` | `SERIAL` | `PRIMARY KEY` | Auto-increment internal ID |
-| `employee_id` | `INTEGER` | `NOT NULL REFERENCES employees(id)` | FK to the assigned employee |
-| `shift_date` | `DATE` | `NOT NULL` | Calendar date of the shift |
-| `shift_type` | `VARCHAR(10)` | `NOT NULL` | `morning`, `night`, or `rest` |
-| `ambulance_id` | `VARCHAR(20)` | | Ambulance unit assigned for this shift |
-| `paired_with` | `INTEGER` | `REFERENCES employees(id)` | FK to the paired partner (nullable) |
-| `created_at` | `TIMESTAMPTZ` | `DEFAULT NOW()` | Row creation timestamp |
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `email` | `String` | `required, unique, lowercase` | Login email |
+| `passwordHash` | `String` | `required` | bcrypt hash (10 salt rounds) |
+| `name` | `String` | `required` | Display name |
+| `portal` | `String` | `required, enum: ["director","staff"]` | Which UI shell to show after login |
+| `role` | `String` | nullable | `Paramedic` \| `Driver` \| `EMT` \| `null` (director has none) |
+| `staffId` | `String` | nullable, references `staff.id` | Linked staff record, when `portal === "staff"` |
 
-**Constraints:**
-- `UNIQUE (employee_id, shift_date)` — one shift record per employee per day
-
-**Indexes:**
-- Composite index on `(employee_id, shift_date)` for fast monthly lookups
+**Indexes:** unique index on `email` (login lookup).
 
 ---
 
-## Table: `leave_requests`
+## Collection: `staff`
 
-Tracks every leave request from submission through approval/rejection.
+The operational staff directory — every paramedic/driver/EMT who receives
+WhatsApp messages (schedules, leave confirmations, emergency broadcasts).
 
-| Column | Type | Constraints | Description |
-|--------|------|-------------|-------------|
-| `id` | `SERIAL` | `PRIMARY KEY` | Auto-increment internal ID |
-| `employee_id` | `INTEGER` | `NOT NULL REFERENCES employees(id)` | FK to the requesting employee |
-| `start_date` | `DATE` | `NOT NULL` | First day of leave |
-| `end_date` | `DATE` | `NOT NULL CHECK (end_date >= start_date)` | Last day of leave |
-| `leave_type` | `VARCHAR(30)` | `NOT NULL` | `Annual Leave`, `Medical Leave`, `Emergency Leave` |
-| `status` | `VARCHAR(10)` | `DEFAULT 'Pending'` | `Pending`, `Approved`, or `Rejected` |
-| `document_url` | `TEXT` | | Cloudinary URL of the uploaded MC image |
-| `ref_code` | `VARCHAR(30)` | `UNIQUE NOT NULL` | Reference code (e.g. `LR-20260714-042`) |
-| `submitted_at` | `TIMESTAMPTZ` | `DEFAULT NOW()` | When the request was submitted |
-| `reviewed_at` | `TIMESTAMPTZ` | | When it was approved/rejected (nullable) |
-| `reviewed_by` | `INTEGER` | `REFERENCES employees(id)` | FK to the Director who reviewed it (nullable) |
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | Human-readable ID (e.g. `S-001`) |
+| `name` | `String` | `required` | Full name |
+| `phone` | `String` | `required`, indexed | WhatsApp number, digits only (e.g. `6591234567`) |
+| `role` | `String` | `required` | `Paramedic` \| `Driver` \| `EMT` |
+| `pattern` | `Mixed` | nullable | Recurring weekly shift template — see below |
 
-**Constraints:**
-- `CHECK (status IN ('Pending', 'Approved', 'Rejected'))`
-- `CHECK (leave_type IN ('Annual Leave', 'Medical Leave', 'Emergency Leave'))`
-- `UNIQUE` on `ref_code`
+`pattern` shape (not a fixed sub-schema, since any day can be `null`):
+```json
+{
+  "mon": { "start": "08:00", "end": "18:00", "ambulance": "AMB-01" },
+  "tue": null,
+  "wed": { "start": "08:00", "end": "18:00", "ambulance": "AMB-01" },
+  "thu": null, "fri": { "...": "..." }, "sat": null, "sun": null
+}
+```
+The backend projects this template onto real calendar dates every week
+(`runWeeklyScheduleRelease` in `index.js`) and writes the resulting `Shift`
+documents automatically.
 
-**Indexes:**
-- Index on `employee_id` for fast per-employee queries
-- Index on `status` for the pending-approvals dashboard view
+**Indexes:** unique index on `id`; index on `phone` (looked up on every
+inbound WhatsApp message and every emergency accept/decline).
+
+---
+
+## Collection: `shifts`
+
+One document per staff member per scheduled shift — auto-generated from
+`staff.pattern`, or created directly when someone accepts an emergency
+broadcast.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | e.g. `SH-1783062180357-S-001-mon` |
+| `staffId` | `String` | `required`, references `staff.id` | Assigned staff member |
+| `date` | `String` | `required` | `YYYY-MM-DD` |
+| `start` | `String` | `required` | `HH:MM` |
+| `end` | `String` | `required` | `HH:MM` |
+| `ambulance` | `String` | `required` | Ambulance unit, e.g. `AMB-01` |
+| `status` | `String` | default `"scheduled"` | `scheduled` (no `completed`/`cancelled` state exists yet) |
+| `released` | `Boolean` | default `true` | Whether staff have been notified |
+| `reminderSent` | `Boolean` | default `false` | Whether the 2-hour-before reminder has fired |
+
+**Indexes:** unique index on `id`; compound index on `(staffId, date)` (used by
+the double-booking guard and the weekly-release "does this shift already
+exist" check); compound index on `(status, reminderSent)` (used by the
+reminder scan, which runs every 5 minutes).
+
+---
+
+## Collection: `leaverequests`
+
+Every leave application submitted through the WhatsApp bot, from submission
+through approval/rejection.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | e.g. `LR-1783062180357` |
+| `phone` | `String` | `required`, indexed | Applicant's WhatsApp number |
+| `fullName` | `String` | `required` | As entered in the bot flow |
+| `role` | `String` | `required` | `Driver` \| `Paramedic` \| `EMT` |
+| `leaveDates` | `String` | `required` | Free text, e.g. `10–12 Jul 2026`; validated to fall within 2026 |
+| `ambulance` | `String` | `required` | Ambulance ID |
+| `leaveType` | `String` | `required` | `Medical Leave` \| `Annual Leave` \| `Emergency Leave` \| `Unpaid Leave` |
+| `mcDocument` | `String` | default `"N/A"` | `"[Document uploaded]"` or `"N/A"` (no file storage yet — see Known Gaps) |
+| `status` | `String` | default `"pending"`, indexed | `pending` \| `approved` \| `rejected` |
+| `submittedAt` | `Date` | default now | |
+| `approvedAt` | `Date` | nullable | |
+| `rejectedAt` | `Date` | nullable | |
+| `reason` | `String` | nullable | Rejection reason, sent back to staff via WhatsApp |
+
+**Indexes:** unique index on `id`; index on `phone` ("my applications" view
+in the Paramedic/Driver portal); index on `status` (the pending-approvals
+dashboard).
+
+**Known gap:** `mcDocument` stores only a placeholder string, not an actual
+file — there is no file-storage integration (e.g. Cloudinary/S3) yet. This is
+a real gap against "leave requests carry an uploaded MC," not a doc error.
+
+---
+
+## Collection: `emergencybroadcasts`
+
+An urgent open-shift broadcast sent to all eligible staff; tracks each
+candidate's individual response.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | e.g. `EM-1783062180357` |
+| `date` / `start` / `end` / `ambulance` | `String` | `required` | The open shift's details |
+| `role` | `String` | default `"Any"` | Eligibility filter used when broadcasting |
+| `candidates` | `[String]` | indexed | `staff.id`s who were eligible |
+| `responses` | `[Response]` | | Per-candidate response subdocuments (below) |
+| `status` | `String` | default `"open"`, indexed | `open` \| `filled` \| `expired` |
+| `claimedBy` | `String` | nullable, references `staff.id` | Who accepted |
+| `createdAt` | `Date` | default now | |
+| `filledAt` | `Date` | nullable | |
+
+**Subdocument `Response`** (embedded, no separate collection):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `staffId` | `String` | references `staff.id` |
+| `status` | `String` | `sent` \| `accepted` \| `declined` |
+| `sentAt` | `Date` | |
+| `respondedAt` | `Date` | nullable |
+
+**Indexes:** unique index on `id`; multikey index on `candidates` (checking
+"is this staffId eligible for the currently-open broadcast"); index on
+`status`.
+
+---
+
+## Collection: `sessions`
+
+The **current, in-progress** WhatsApp bot conversation for a phone number
+(one active session per phone). This is bot conversation state, unrelated to
+the `users` login sessions above.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `phone` | `String` | `required, unique` | One active session per phone |
+| `step` | `Number` | `required` | Index into the bot's `STEPS` array |
+| `data` | `Mixed` | default `{}` | Answers collected so far |
+
+**Indexes:** unique index on `phone`.
+
+---
+
+## Collection: `sessionhistories`
+
+Permanent archive of every past session — populated instead of deleting a
+session once it completes, expires, or is cancelled by a rejection (see
+`archiveSession()` in `index.js`). Never deleted, so the same phone can
+appear many times.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `phone` | `String` | `required` | |
+| `step` | `Number` | `required` | Step reached before the session ended |
+| `data` | `Mixed` | default `{}` | Whatever was collected |
+| `endedAt` | `Date` | `required` | |
+| `reason` | `String` | `required` | `completed` \| `expired` \| `rejected` |
+
+---
+
+## Collection: `metas`
+
+A generic single-value settings store — currently holds exactly one document.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `key` | `String` | `required, unique` | Currently only `"lastAutoReleaseWeekStart"` |
+| `value` | `Mixed` | nullable | The Monday date (`YYYY-MM-DD`) of the last week whose schedule was auto-sent |
+
+**Indexes:** unique index on `key`.
+
+---
+
+## Relationships
+
+```
+User.staffId        ──> Staff.id            (optional; director accounts have none)
+Shift.staffId        ──> Staff.id            (required)
+LeaveRequest.phone    ─≈ Staff.phone         (soft link — matched by value, not enforced)
+EmergencyBroadcast.candidates[] ──> Staff.id (many)
+EmergencyBroadcast.claimedBy    ──> Staff.id (optional)
+EmergencyBroadcast.responses[].staffId ──> Staff.id (many)
+Session.phone / SessionHistory.phone ─≈ Staff.phone (soft link)
+```
+
+`LeaveRequest.phone` and `Session.phone` are marked as "soft links" because
+they're WhatsApp phone numbers captured at submission time, not enforced
+foreign keys against `staff.phone` — the bot accepts leave applications from
+any phone number that messages it, whether or not that number is already in
+the `staff` directory (see `problem-statement.md` for why: self-service leave
+submission shouldn't require a staff record to exist first).
 
 ---
 
 ## Sample Data
 
-```sql
-INSERT INTO employees (emp_id, full_name, email, phone, role, station, ambulance_id, status, password_hash, emergency_contact)
-VALUES (
-  'EMP-0042',
-  'Ahmad Faris bin Razali',
-  'ahmad.faris@efar.com.sg',
-  '+65 9123 4567',
-  'Paramedic',
-  'Ang Mo Kio Station',
-  'AMB-15',
-  'Active',
-  '$2b$10$...', -- bcrypt hash
-  '+65 6789 0123'
-);
+```js
+// db.users.insertOne(...)
+{
+  email: "director@efar.com.sg",
+  passwordHash: "$2a$10$...",          // bcrypt hash of "director123" (seed/demo only)
+  name: "Operations Director",
+  portal: "director",
+  role: null,
+  staffId: null,
+}
 
-INSERT INTO leave_requests (employee_id, start_date, end_date, leave_type, status, ref_code)
-VALUES (42, '2026-06-11', '2026-06-12', 'Annual Leave', 'Approved', 'LR-20260611-042');
+// db.staff.insertOne(...)
+{
+  id: "S-001",
+  name: "Kumar Raj",
+  phone: "6591234501",
+  role: "Paramedic",
+  pattern: {
+    mon: { start: "08:00", end: "18:00", ambulance: "AMB-01" },
+    tue: null,
+    wed: { start: "08:00", end: "18:00", ambulance: "AMB-01" },
+    thu: null,
+    fri: { start: "08:00", end: "18:00", ambulance: "AMB-02" },
+    sat: null, sun: null,
+  },
+}
+
+// db.leaverequests.insertOne(...)
+{
+  id: "LR-1783047845261",
+  phone: "6583110462",
+  fullName: "Phyu Sin Myat",
+  role: "Driver",
+  leaveDates: "10 Jul 2026",
+  ambulance: "AMB-04",
+  leaveType: "Annual Leave",
+  mcDocument: "N/A",
+  status: "approved",
+  submittedAt: ISODate("2026-07-03T03:04:05.261Z"),
+  approvedAt: ISODate("2026-07-03T03:04:12.870Z"),
+}
 ```

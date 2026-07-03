@@ -5,22 +5,23 @@
 ```mermaid
 graph TD
     subgraph Clients["Client Devices"]
-        B["Browser\n(Operations Director)"]
-        W["WhatsApp\n(Paramedic / Driver)"]
+        B["Browser\n(Director & Staff portals)"]
+        W["WhatsApp\n(Paramedic / Driver / EMT)"]
     end
 
     subgraph FE["Frontend — Vercel"]
-        R["React App\n(Vite build)"]
+        R["React App (Vite build)\nJWT stored client-side, attached\nto every API request"]
     end
 
     subgraph BE["Backend — Render"]
-        E["Express Server\n(Node.js)"]
-        BOT["WhatsApp Bot\nHandler"]
+        E["Express Server (Node.js)"]
+        AUTH["Auth middleware\n(JWT verify on every\n/api & /debug route)"]
+        BOT["WhatsApp Bot Handler\n(leave applications,\nschedule delivery,\nemergency broadcasts)"]
+        IO["Socket.IO\n(live push:\nemergency:updated)"]
     end
 
     subgraph Data["Data Layer"]
-        DB[("Neon PostgreSQL\n(employees, schedules,\nleave requests)")]
-        FS["Cloudinary\n(MC document images)"]
+        DB[("MongoDB Atlas\nusers, staff, shifts,\nleaverequests,\nemergencybroadcasts,\nsessions, sessionhistories, metas")]
     end
 
     subgraph Meta["Meta Platform"]
@@ -28,14 +29,21 @@ graph TD
     end
 
     B -->|HTTPS| R
-    R -->|REST API calls| E
-    E --> DB
-    E --> FS
-    WA -->|"Webhook POST\n/webhook"| E
+    R -->|"REST API calls\n(Authorization: Bearer <jwt>)"| E
+    R -->|WebSocket| IO
+    E --> AUTH
+    AUTH --> DB
+    E --> IO
+    WA -->|"Webhook POST\n/webhook (public, no JWT)"| E
     E -->|"Send message\n(Graph API)"| WA
     WA <-->|Messages| W
     E --- BOT
+    BOT --> DB
 ```
+
+**Known gap (see `architecture.md`):** no file-storage service is wired up
+yet for uploaded MC documents — a real deployment would add e.g. Cloudinary
+or S3 between the WhatsApp Bot Handler and the Data Layer.
 
 ## Export Instructions
 
