@@ -12,4 +12,10 @@ const shiftSchema = new mongoose.Schema({
   reminderSent: { type: Boolean, default: false },
 });
 
+// Double-booking checks and weekly-release "does this shift already exist"
+// checks both query by staffId + date together.
+shiftSchema.index({ staffId: 1, date: 1 });
+// The reminder scan filters by status + reminderSent every 5 minutes.
+shiftSchema.index({ status: 1, reminderSent: 1 });
+
 export default mongoose.model("Shift", shiftSchema);

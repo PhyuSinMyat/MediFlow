@@ -1,61 +1,100 @@
 # ER Diagram
 
+Reflects the actual MongoDB collections in `backend/src/models/`, documented
+in full in `design/Bhargavi Venkatesh/database-schema.md`. Mongo has no
+enforced foreign keys — relationships below are application-level links via
+each document's human-readable `id`/`phone` field, not Mongo's internal
+`_id`.
+
 ## Mermaid Source
 
 ```mermaid
 erDiagram
-    EMPLOYEE {
-        int     id              PK
-        string  emp_id          UK  "e.g. EMP-0042"
-        string  full_name
-        string  email           UK
-        string  phone
-        string  role                "Paramedic | Driver | Director"
-        string  station
-        string  ambulance_id
-        string  status              "Active | Inactive"
-        string  password_hash
-        timestamp created_at
+    USER {
+        string  email          UK
+        string  passwordHash
+        string  name
+        string  portal             "director | staff"
+        string  role               "Paramedic | Driver | EMT | null"
+        string  staffId        FK  "-> STAFF.id, nullable"
     }
 
-    SCHEDULE {
-        int     id              PK
-        int     employee_id     FK
-        date    shift_date
-        string  shift_type          "morning | night | rest"
-        string  ambulance_id
-        int     paired_with     FK  "FK → EMPLOYEE.id"
-        timestamp created_at
+    STAFF {
+        string  id             UK  "e.g. S-001"
+        string  name
+        string  phone              "indexed"
+        string  role               "Paramedic | Driver | EMT"
+        object  pattern            "recurring weekly template, nullable"
+    }
+
+    SHIFT {
+        string  id             UK
+        string  staffId        FK  "-> STAFF.id"
+        string  date               "YYYY-MM-DD"
+        string  start
+        string  end
+        string  ambulance
+        string  status             "scheduled"
+        bool    released
+        bool    reminderSent
     }
 
     LEAVE_REQUEST {
-        int     id              PK
-        int     employee_id     FK
-        date    start_date
-        date    end_date
-        string  leave_type          "Annual Leave | Medical Leave | Emergency Leave"
-        string  status              "Pending | Approved | Rejected"
-        string  document_url
-        string  ref_code        UK  "e.g. LR-20260714-042"
-        timestamp submitted_at
-        timestamp reviewed_at
-        int     reviewed_by     FK  "FK → EMPLOYEE.id (Director)"
+        string  id             UK
+        string  phone              "soft link -> STAFF.phone"
+        string  fullName
+        string  role
+        string  leaveDates
+        string  ambulance
+        string  leaveType          "Medical | Annual | Emergency | Unpaid"
+        string  mcDocument         "placeholder text, no file storage"
+        string  status             "pending | approved | rejected"
+        date    submittedAt
+        date    approvedAt
+        date    rejectedAt
+        string  reason
     }
 
-    CONFLICT {
-        int     id              PK
-        string  conflict_type       "LeaveOverlap | UncoveredUnit | InsufficientCrew"
-        date    conflict_date
-        int     employee_id     FK
-        string  description
-        string  status              "Open | Resolved"
-        timestamp detected_at
+    EMERGENCY_BROADCAST {
+        string  id             UK
+        string  date
+        string  start
+        string  end
+        string  ambulance
+        string  role               "eligibility filter"
+        array   candidates     FK  "-> STAFF.id, many"
+        array   responses          "embedded {staffId FK, status, sentAt, respondedAt}"
+        string  status             "open | filled | expired"
+        string  claimedBy      FK  "-> STAFF.id, nullable"
+        date    createdAt
+        date    filledAt
     }
 
-    EMPLOYEE ||--o{ SCHEDULE       : "is assigned to"
-    EMPLOYEE ||--o{ LEAVE_REQUEST  : "submits"
-    EMPLOYEE ||--o{ CONFLICT       : "is flagged in"
-    EMPLOYEE ||--o{ LEAVE_REQUEST  : "reviews (as Director)"
+    SESSION {
+        string  phone          UK  "soft link -> STAFF.phone"
+        int     step
+        object  data
+    }
+
+    SESSION_HISTORY {
+        string  phone              "soft link -> STAFF.phone"
+        int     step
+        object  data
+        date    endedAt
+        string  reason             "completed | expired | rejected"
+    }
+
+    META {
+        string  key            UK  "e.g. lastAutoReleaseWeekStart"
+        object  value
+    }
+
+    USER              }o--|| STAFF  : "optionally linked to"
+    STAFF             ||--o{ SHIFT  : "is assigned"
+    STAFF             ||--o{ EMERGENCY_BROADCAST : "is a candidate for"
+    LEAVE_REQUEST      }o..o| STAFF : "submitted by (soft link on phone)"
+    SESSION            }o..o| STAFF : "belongs to (soft link on phone)"
+    SESSION_HISTORY    }o..o| STAFF : "archived from (soft link on phone)"
 ```
 
 ## Export Instructions

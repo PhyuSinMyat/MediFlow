@@ -4,15 +4,16 @@
 
 EFAR is a Singapore-based private ambulance provider. Shift scheduling, leave management, and conflict resolution were previously handled informally through WhatsApp and spreadsheets. This project replaces that with:
 
-- A web portal for the **Operations Director** (roster planning, leave approvals, conflict detection, employee management)
-- A self-service dashboard for **Paramedics and Drivers** (schedule view, leave requests, profile)
-- A **WhatsApp bot** for submitting leave requests conversationally
+- A web portal for the **Operations Director** (roster planning, leave approvals, emergency shift broadcasting, employee management)
+- A self-service portal for **Paramedics, Drivers, and EMTs** (schedule view, leave requests, profile, password change)
+- A **WhatsApp bot** for submitting leave requests conversationally, receiving weekly schedules, and responding to emergency shift-coverage broadcasts
+- Real, JWT-based authentication protecting every API route
 
 ## Task Allocation
 
 | Student | Student ID | Responsibilities |
 |---------|-----------|-----------------|
-| Ahmad Faris bin Razali | 253024C | Paramedic/Driver self-service portal, monthly schedule calendar, shift detail view, profile page, settings/password change, sign-out flow |
+| Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal, Operations Director dashboard, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MongoDB data layer, authentication, testing, deployment configuration |
 
 ## How to Run Locally
 
@@ -20,18 +21,37 @@ EFAR is a Singapore-based private ambulance provider. Shift scheduling, leave ma
 
 - Node.js 18 or later
 - npm
+- A MongoDB connection string (see [`deployment.md`](deployment.md) for how to get a free Atlas one in ~5 minutes)
 
-### 1. Start the backend
+### 1. Configure environment variables
 
 ```bash
 cd backend
+cp .env.example .env
+# fill in MONGODB_URI (required) and JWT_SECRET (required — generate with:
+# node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+```
+
+The WhatsApp-related variables (`VERIFY_TOKEN`, `ACCESS_TOKEN`, `PHONE_NUMBER_ID`,
+`DIRECTOR_PHONE`) are only needed if you want real WhatsApp messages to send —
+the app runs fine without them (messages are logged to the console instead).
+
+### 2. Start the backend
+
+```bash
 npm install
 npm run dev
 ```
 
-Server starts on **http://localhost:3001**
+Server starts on **http://localhost:3001**. On first run against an empty
+database, it seeds 4 default staff and 2 demo login accounts:
 
-### 2. Start the frontend
+| Email | Password | Portal |
+|-------|----------|--------|
+| `director@efar.com.sg` | `director123` | Operations Director |
+| `kumar.raj@efar.com.sg` | `paramedic123` | Paramedic/Driver |
+
+### 3. Start the frontend
 
 ```bash
 cd frontend
@@ -39,9 +59,11 @@ npm install
 npm run dev
 ```
 
-App opens at **http://localhost:5173**
+App opens at **http://localhost:5173** — you'll land on the login page (use
+the demo credentials above, or the "Quick Demo Access" buttons which
+pre-fill them).
 
-### 3. Expose the backend for WhatsApp (optional)
+### 4. Expose the backend for WhatsApp (optional)
 
 ```bash
 npm install -g ngrok
@@ -52,18 +74,25 @@ Copy the `https://xxxx.ngrok-free.app` URL, then:
 
 1. Go to Meta Developer Console → Your App → WhatsApp → Configuration
 2. **Callback URL:** `https://xxxx.ngrok-free.app/webhook`
-3. **Verify Token:** `EFAR_WEBHOOK_2025`
+3. **Verify Token:** whatever you set `VERIFY_TOKEN` to
 4. Click **Verify and Save** → tick **messages** → Save
 
-### 4. Run tests
+### 5. Run tests
 
 ```bash
 # Frontend unit tests
 cd frontend && npm test
 
-# Backend unit tests
+# Backend tests — the auth-and-api.test.js suite hits the REAL running
+# backend directly, so start it first (step 2) before running this.
 cd backend && npm test
 ```
+
+## Deploying to the cloud
+
+See [`deployment.md`](deployment.md) for the full Vercel (frontend) + Render
+(backend) + MongoDB Atlas setup, including the `render.yaml` and
+`vercel.json` config files already in this repo.
 
 ## Environment Variables
 
@@ -74,25 +103,36 @@ See [`deployment.md`](deployment.md) for the full variable reference.
 
 ```
 efar_final/
-├── design/                     # System design documentation
+├── design/                          # System design documentation
 │   ├── problem-statement.md
 │   ├── architecture.md
 │   ├── architecture-diagram.md
 │   ├── er-diagram.md
-│   └── ahmad-faris/            # Individual design docs
+│   └── Bhargavi Venkatesh/          # Design docs
 │       ├── use-cases.md
 │       ├── api-documentation.md
 │       └── database-schema.md
 │
-├── frontend/                   # React + Vite application
-│   ├── src/                    # App source code
-│   ├── tests/ahmad-faris/      # Frontend unit tests
+├── Bhargavi Venkatesh/
+│   ├── ai-logs/claude/              # AI usage logs, one file per session
+│   └── ai-reflection.md             # Reflection on AI's role in this project
+│
+├── frontend/                        # React + Vite application
+│   ├── src/                         # App source code (App.jsx, http.js)
+│   ├── tests/Bhargavi Venkatesh/    # Frontend tests
+│   ├── vercel.json                  # Vercel deployment config
 │   ├── package.json
 │   └── .env.example
 │
-├── backend/                    # Node.js + Express API
-│   ├── src/                    # Server source code
-│   ├── tests/ahmad-faris/      # Backend unit tests
+├── backend/                         # Node.js + Express API
+│   ├── src/
+│   │   ├── index.js                 # Routes, WhatsApp bot, Socket.IO
+│   │   ├── db.js                    # MongoDB connection
+│   │   ├── migrate.js               # One-off data.json → MongoDB migration
+│   │   ├── middleware/auth.js       # JWT sign + verify
+│   │   └── models/                  # Mongoose schemas (7 collections)
+│   ├── tests/Bhargavi Venkatesh/    # Backend tests
+│   ├── render.yaml                  # Render deployment config
 │   ├── package.json
 │   └── .env.example
 │

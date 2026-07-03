@@ -6,7 +6,7 @@ import mongoose from "mongoose";
 const staffSchema = new mongoose.Schema({
   id:      { type: String, required: true, unique: true },
   name:    { type: String, required: true },
-  phone:   { type: String, required: true },
+  phone:   { type: String, required: true, index: true }, // looked up on every inbound WhatsApp message
   role:    { type: String, required: true },
   pattern: { type: mongoose.Schema.Types.Mixed, default: null },
 });

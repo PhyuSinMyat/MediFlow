@@ -14,9 +14,9 @@ const emergencyBroadcastSchema = new mongoose.Schema({
   end:        { type: String, required: true },
   ambulance:  { type: String, required: true },
   role:       { type: String, default: "Any" },
-  candidates: { type: [String], default: [] },
+  candidates: { type: [String], default: [], index: true }, // "is this staffId eligible for an open broadcast" lookups
   responses:  { type: [responseSchema], default: [] },
-  status:     { type: String, default: "open" }, // open | filled | expired
+  status:     { type: String, default: "open", index: true }, // open | filled | expired
   claimedBy:  { type: String, default: null },
   createdAt:  { type: Date, default: Date.now },
   filledAt:   { type: Date, default: null },

@@ -76,10 +76,20 @@ function LoginPage({ onLogin }) {
   const [email,setEmail]=useState("");
   const [pw,setPw]=useState("");
   const [err,setErr]=useState("");
+  const [loading,setLoading]=useState(false);
 
-  function handleLogin() {
-    if(!email||!pw){ setErr("Please enter both email and password."); return; }
-    onLogin();
+  async function handleLogin(overrideEmail, overridePw) {
+    const loginEmail = overrideEmail ?? email;
+    const loginPw    = overridePw    ?? pw;
+    if(!loginEmail||!loginPw){ setErr("Please enter both email and password."); return; }
+
+    setErr(""); setLoading(true);
+    const res = await http.post("/api/auth/login", { email: loginEmail, password: loginPw });
+    setLoading(false);
+
+    if (res?.error) { setErr(res.error); return; }
+    http.setToken(res.token);
+    onLogin(res.user);
   }
 
   const inputStyle = {
@@ -117,7 +127,7 @@ function LoginPage({ onLogin }) {
           {err && <div style={{ background:"#fee2e2",border:"1px solid #fca5a5",borderRadius:8,padding:"10px 14px",fontSize:12,color:"#dc2626",marginBottom:14 }}>{err}</div>}
           <div style={{ marginBottom:16 }}>
             <label style={{ fontSize:13,fontWeight:500,color:"#374151",display:"block",marginBottom:6 }}>Email Address</label>
-            <input type="email" placeholder="you@efar.com.my" value={email} onChange={e=>setEmail(e.target.value)} style={inputStyle} />
+            <input type="email" placeholder="you@efar.com.sg" value={email} onChange={e=>setEmail(e.target.value)} style={inputStyle} />
           </div>
           <div style={{ marginBottom:8 }}>
             <label style={{ fontSize:13,fontWeight:500,color:"#374151",display:"block",marginBottom:6 }}>Password</label>
@@ -126,15 +136,18 @@ function LoginPage({ onLogin }) {
           <div style={{ textAlign:"right",marginBottom:26 }}>
             <span style={{ fontSize:13,color:"#6366f1",cursor:"pointer",fontWeight:500 }}>Forgot password?</span>
           </div>
+          <button onClick={()=>handleLogin()} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"#6366f1",color:"#fff",fontWeight:600,fontSize:14,border:"none",cursor:"pointer",marginBottom:20 }}>
+            {loading ? "Signing in..." : "Sign In"}
+          </button>
           <div style={{ display:"flex",alignItems:"center",gap:12,marginBottom:14 }}>
             <div style={{ flex:1,height:1,background:"#e5e7eb" }} />
             <span style={{ fontSize:11,fontWeight:600,color:"#9ca3af",letterSpacing:"0.08em",whiteSpace:"nowrap" }}>QUICK DEMO ACCESS</span>
             <div style={{ flex:1,height:1,background:"#e5e7eb" }} />
           </div>
-          <button onClick={()=>onLogin("paramedic")} style={{ width:"100%",padding:"13px",borderRadius:10,background:"#6366f1",color:"#fff",fontWeight:600,fontSize:14,border:"none",cursor:"pointer",marginBottom:12 }}>
+          <button onClick={()=>handleLogin("kumar.raj@efar.com.sg","paramedic123")} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"transparent",color:"#6366f1",fontWeight:600,fontSize:14,border:"2px solid #6366f1",cursor:"pointer",marginBottom:12 }}>
             Sign In as Paramedic / Driver
           </button>
-          <button onClick={()=>onLogin("director")} style={{ width:"100%",padding:"13px",borderRadius:10,background:"transparent",color:"#6366f1",fontWeight:600,fontSize:14,border:"2px solid #6366f1",cursor:"pointer" }}>
+          <button onClick={()=>handleLogin("director@efar.com.sg","director123")} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"transparent",color:"#6366f1",fontWeight:600,fontSize:14,border:"2px solid #6366f1",cursor:"pointer" }}>
             Sign In as Operations Director
           </button>
         </div>
@@ -1294,12 +1307,18 @@ function PaProfileTab({ staff }) {
 function PaSettingsTab() {
   const [form,setForm] = useState({ current:"",newPw:"",confirm:"" });
   const [msg, setMsg]  = useState(null); // { type:"success"|"error", text }
+  const [saving,setSaving] = useState(false);
 
-  function handleSave() {
+  async function handleSave() {
     if(!form.current||!form.newPw||!form.confirm){ setMsg({type:"error",text:"All fields are required."}); return; }
-    if(form.current!=="password123")              { setMsg({type:"error",text:"Incorrect current password."}); return; }
     if(form.newPw!==form.confirm)                 { setMsg({type:"error",text:"Passwords do not match."}); return; }
     if(form.newPw.length<8)                       { setMsg({type:"error",text:"Password must be at least 8 characters."}); return; }
+
+    setSaving(true);
+    const res = await http.put("/api/auth/password", { currentPassword: form.current, newPassword: form.newPw });
+    setSaving(false);
+
+    if (res?.error) { setMsg({type:"error",text:res.error}); return; }
     setMsg({type:"success",text:"Password updated successfully!"}); setForm({current:"",newPw:"",confirm:""});
   }
 
@@ -1316,7 +1335,7 @@ function PaSettingsTab() {
       <div style={{ marginBottom:14 }}><label style={lbl}>Current Password</label><input type="password" placeholder="••••••••" value={form.current} onChange={e=>setForm(f=>({...f,current:e.target.value}))} style={inp} /></div>
       <div style={{ marginBottom:14 }}><label style={lbl}>New Password</label><input type="password" placeholder="••••••••" value={form.newPw} onChange={e=>setForm(f=>({...f,newPw:e.target.value}))} style={inp} /></div>
       <div style={{ marginBottom:20 }}><label style={lbl}>Confirm New Password</label><input type="password" placeholder="••••••••" value={form.confirm} onChange={e=>setForm(f=>({...f,confirm:e.target.value}))} style={inp} /></div>
-      <button onClick={handleSave} style={{ padding:"11px 28px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:14,border:"none",cursor:"pointer" }}>Save Changes</button>
+      <button onClick={handleSave} disabled={saving} style={{ padding:"11px 28px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:14,border:"none",cursor:"pointer" }}>{saving ? "Saving..." : "Save Changes"}</button>
     </SCard>
   );
 }
@@ -1410,12 +1429,43 @@ function ParamedicShell({ onLogout }) {
    APP ROOT
    ═══════════════════════════════ */
 export default function App() {
-  const [view,setView]=useState("login");
-  const [role,setRole]=useState("director");
+  const [view,setView]=useState("checking"); // checking | login | dashboard
+  const [user,setUser]=useState(null);
 
-  if(view==="dashboard") return role==="paramedic"
-    ? <ParamedicShell onLogout={()=>setView("login")} />
-    : <DashboardShell onLogout={()=>setView("login")} />;
+  // Restore a session from a previously-stored token, verifying it against
+  // the backend rather than trusting the client-side copy — an
+  // expired/tampered token bounces back to the login screen.
+  useEffect(() => {
+    if (!http.getToken()) { setView("login"); return; }
+    http.get("/api/auth/me").then(res => {
+      if (res?.user) {
+        const u = res.user;
+        setUser({ id:u.sub, email:u.email, name:u.name, portal:u.portal, role:u.role, staffId:u.staffId });
+        setView("dashboard");
+      } else {
+        http.clearToken();
+        setView("login");
+      }
+    });
+  }, []);
 
-  return <LoginPage onLogin={(r)=>{ setRole(r); setView("dashboard"); }} />;
+  // Any API call that 401s (expired/invalid token) drops straight back to login.
+  useEffect(() => {
+    function onUnauthorized() { http.clearToken(); setUser(null); setView("login"); }
+    window.addEventListener("auth:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("auth:unauthorized", onUnauthorized);
+  }, []);
+
+  function logout() {
+    http.clearToken();
+    setUser(null);
+    setView("login");
+  }
+
+  if (view==="checking") return null;
+  if (view==="dashboard" && user) return user.portal==="staff"
+    ? <ParamedicShell onLogout={logout} />
+    : <DashboardShell onLogout={logout} />;
+
+  return <LoginPage onLogin={(u)=>{ setUser(u); setView("dashboard"); }} />;
 }
