@@ -1,16 +1,18 @@
 import express from "express";
 import cors    from "cors";
 import dotenv  from "dotenv";
-import fs      from "fs";
-import path    from "path";
-import { fileURLToPath } from "url";
 import { createServer } from "http";
 import { Server as SocketIOServer } from "socket.io";
+import { connectDB } from "./db.js";
+import Staff from "./models/Staff.js";
+import Shift from "./models/Shift.js";
+import LeaveRequest from "./models/LeaveRequest.js";
+import EmergencyBroadcast from "./models/EmergencyBroadcast.js";
+import Session from "./models/Session.js";
+import SessionHistory from "./models/SessionHistory.js";
+import Meta from "./models/Meta.js";
 
 dotenv.config();
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_FILE = path.join(__dirname, "..", "data.json");
 
 const app  = express();
 const PORT = process.env.PORT || 3001;
@@ -43,69 +45,24 @@ const PHONE_ID       = process.env.PHONE_NUMBER_ID || "";
 const WA_URL         = `https://graph.facebook.com/v22.0/${PHONE_ID}/messages`;
 const DIRECTOR_PHONE = process.env.DIRECTOR_PHONE  || "";
 
-// ── In-memory stores ──────────────────────────────────────────────────────────
-const sessions      = {};  // phone → { step, data } — only the CURRENT in-progress conversation
-const sessionHistory = []; // every past session, archived forever (never deleted)
-const leaveRequests = [];  // all submitted requests
-
-// Staff directory — backs every WhatsApp broadcast (schedule, emergency, reminders).
-// `pattern` is a recurring weekly shift template: { mon: {start,end,ambulance}|null, tue: ..., ... }
-// The backend projects this onto real dates each week and sends it automatically — no manual entry.
+// Default weekly shift template, used only to seed a handful of staff into a
+// brand-new (empty) database. Existing data lives in MongoDB, not here.
 const DEFAULT_PATTERN = {
   mon: { start: "08:00", end: "20:00", ambulance: "AMB-01" },
   tue: null,
-  wed: { start: "20:00", end: "08:00", ambulance: "AMB-01" },
+  wed: { start: "08:00", end: "20:00", ambulance: "AMB-01" },
   thu: null,
   fri: { start: "08:00", end: "20:00", ambulance: "AMB-02" },
   sat: null,
   sun: null,
 };
 
-const staff = [
+const SEED_STAFF = [
   { id: "S-001", name: "Kumar Raj",   phone: "6591234501", role: "Paramedic", pattern: DEFAULT_PATTERN },
   { id: "S-002", name: "Nur Aisyah",  phone: "6591234502", role: "Paramedic", pattern: DEFAULT_PATTERN },
   { id: "S-003", name: "Sarah Lim",   phone: "6591234503", role: "EMT",       pattern: DEFAULT_PATTERN },
   { id: "S-004", name: "Marcus Ho",   phone: "6591234504", role: "Driver",    pattern: DEFAULT_PATTERN },
 ];
-
-const shifts               = []; // { id, staffId, date, start, end, ambulance, status, released, reminderSent }
-const emergencyBroadcasts  = []; // { id, date, start, end, ambulance, role, candidates:[staffId], status, claimedBy, createdAt, responses:[{staffId,status,sentAt,respondedAt}] }
-let   lastAutoReleaseWeekStart = null; // Monday date (YYYY-MM-DD) of the last week auto-sent to staff
-
-// ── Persistence — survives backend restarts (local JSON file, no DB) ─────────
-
-function loadData() {
-  if (!fs.existsSync(DATA_FILE)) return;
-  try {
-    const saved = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-    if (saved.staff)              { staff.length = 0;              staff.push(...saved.staff); }
-    if (saved.shifts)              { shifts.length = 0;              shifts.push(...saved.shifts); }
-    if (saved.leaveRequests)       { leaveRequests.length = 0;       leaveRequests.push(...saved.leaveRequests); }
-    if (saved.emergencyBroadcasts) { emergencyBroadcasts.length = 0; emergencyBroadcasts.push(...saved.emergencyBroadcasts); }
-    if (saved.sessions) Object.assign(sessions, saved.sessions);
-    if (saved.sessionHistory)      { sessionHistory.length = 0;      sessionHistory.push(...saved.sessionHistory); }
-    if (saved.lastAutoReleaseWeekStart) lastAutoReleaseWeekStart = saved.lastAutoReleaseWeekStart;
-
-    // Normalize broadcasts saved before per-candidate response tracking existed.
-    for (const b of emergencyBroadcasts) {
-      if (!Array.isArray(b.responses)) b.responses = [];
-    }
-
-    console.log(`💾 Restored data from ${DATA_FILE}`);
-  } catch (err) {
-    console.error("❌ Failed to load persisted data:", err.message);
-  }
-}
-
-function saveData() {
-  try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify({ staff, shifts, leaveRequests, emergencyBroadcasts, sessions, sessionHistory, lastAutoReleaseWeekStart }, null, 2));
-  } catch (err) {
-    console.error("❌ Failed to save data:", err.message);
-  }
-}
-
-loadData();
 
 // ── WhatsApp send helpers ─────────────────────────────────────────────────────
 
@@ -254,21 +211,21 @@ const LABELS = {
 };
 
 // Moves a phone's in-progress session into permanent history instead of
-// discarding it — the active slot still has to clear so the phone can start
-// a new conversation, but the record of what happened is never deleted.
-function archiveSession(phone, reason) {
-  const session = sessions[phone];
+// discarding it — the active session still has to be deleted so the phone can
+// start a new conversation, but the record of what happened is never lost.
+async function archiveSession(phone, reason) {
+  const session = await Session.findOne({ phone });
   if (!session) return;
-  sessionHistory.push({ phone, ...session, endedAt: new Date().toISOString(), reason });
-  delete sessions[phone];
+  await SessionHistory.create({ phone, step: session.step, data: session.data, endedAt: new Date(), reason });
+  await Session.deleteOne({ phone });
 }
 
 // ── Conversation handler ──────────────────────────────────────────────────────
 
 async function handleEmergencyAccept(phone) {
   try {
-    const person    = staff.find((s) => s.phone === phone);
-    const broadcast = person && emergencyBroadcasts.find((b) => b.status === "open" && b.candidates.includes(person.id));
+    const person    = await Staff.findOne({ phone });
+    const broadcast = person && await EmergencyBroadcast.findOne({ status: "open", candidates: person.id });
 
     if (!broadcast) {
       await sendText(phone, "There's no open emergency shift for you to accept right now.");
@@ -277,15 +234,17 @@ async function handleEmergencyAccept(phone) {
 
     broadcast.status    = "filled";
     broadcast.claimedBy = person.id;
-    broadcast.filledAt  = new Date().toISOString();
+    broadcast.filledAt  = new Date();
 
     const winnerResponse = broadcast.responses?.find((r) => r.staffId === person.id);
     if (winnerResponse) {
       winnerResponse.status      = "accepted";
-      winnerResponse.respondedAt = new Date().toISOString();
+      winnerResponse.respondedAt = new Date();
     }
+    broadcast.markModified("responses");
+    await broadcast.save();
 
-    shifts.push({
+    await Shift.create({
       id: `SH-${Date.now()}`, staffId: person.id,
       date: broadcast.date, start: broadcast.start, end: broadcast.end, ambulance: broadcast.ambulance,
       status: "scheduled", released: true, reminderSent: false,
@@ -297,7 +256,7 @@ async function handleEmergencyAccept(phone) {
 
     for (const candId of broadcast.candidates) {
       if (candId === person.id) continue;
-      const cand = staff.find((s) => s.id === candId);
+      const cand = await Staff.findOne({ id: candId });
       if (cand) await sendText(cand.phone, `ℹ️ The urgent shift on ${broadcast.date} (${broadcast.start}–${broadcast.end}) has been filled by another team member. Thanks for responding!`);
     }
 
@@ -305,15 +264,14 @@ async function handleEmergencyAccept(phone) {
       `✅ *Emergency shift filled*\n\n📅 ${broadcast.date} · ${broadcast.start}–${broadcast.end}\n🚑 ${broadcast.ambulance}\n👤 Covered by: ${person.name}\n\nRoster updated successfully.`
     );
   } finally {
-    saveData();
     emitUpdate("emergency:updated");
   }
 }
 
 async function handleEmergencyDecline(phone) {
   try {
-    const person    = staff.find((s) => s.phone === phone);
-    const broadcast = person && emergencyBroadcasts.find((b) => b.status === "open" && b.candidates.includes(person.id));
+    const person    = await Staff.findOne({ phone });
+    const broadcast = person && await EmergencyBroadcast.findOne({ status: "open", candidates: person.id });
 
     if (!broadcast) {
       await sendText(phone, "There's no open emergency shift for you to respond to right now.");
@@ -323,91 +281,93 @@ async function handleEmergencyDecline(phone) {
     const response = broadcast.responses?.find((r) => r.staffId === person.id);
     if (response) {
       response.status      = "declined";
-      response.respondedAt = new Date().toISOString();
+      response.respondedAt = new Date();
     }
+    broadcast.markModified("responses");
+    await broadcast.save();
 
     await sendText(phone, "Thanks for letting us know — you've been marked as unavailable for this shift.");
   } finally {
-    saveData();
     emitUpdate("emergency:updated");
   }
 }
 
 async function handleMessage(phone, text, hasMedia) {
-  try {
-    const lower   = (text || "").trim().toLowerCase();
-    const session = sessions[phone];
+  const lower   = (text || "").trim().toLowerCase();
+  const session = await Session.findOne({ phone });
 
-    console.log(`🤖 handleMessage | phone=${phone} | text="${text}" | hasMedia=${hasMedia} | step=${session?.step ?? "none"}`);
+  console.log(`🤖 handleMessage | phone=${phone} | text="${text}" | hasMedia=${hasMedia} | step=${session?.step ?? "none"}`);
 
-    // ── Emergency shift claim/decline (works regardless of any active leave session) ──
-    if (lower === "accept") {
-      await handleEmergencyAccept(phone);
-      return;
+  // ── Emergency shift claim/decline (works regardless of any active leave session) ──
+  if (lower === "accept") {
+    await handleEmergencyAccept(phone);
+    return;
+  }
+  if (lower === "decline") {
+    await handleEmergencyDecline(phone);
+    return;
+  }
+
+  // ── No active session ──
+  if (!session) {
+    if (lower === "leave") {
+      await Session.create({ phone, step: 0, data: {} });
+      await sendText(phone,
+        "👋 Hello! Welcome to *EFAR Leave Management*.\n\n" +
+        "I will guide you through your application step by step. Let's begin! 😊\n\n" +
+        "━━━━━━━━━━━━━━━━━━━━━"
+      );
+      await sendText(phone, STEPS[0].ask);
+    } else {
+      await sendText(phone,
+        "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" +
+        "Type *leave* to apply for leave."
+      );
     }
-    if (lower === "decline") {
-      await handleEmergencyDecline(phone);
-      return;
-    }
+    return;
+  }
 
-    // ── No active session ──
-    if (!session) {
-      if (lower === "leave") {
-        sessions[phone] = { step: 0, data: {} };
-        await sendText(phone,
-          "👋 Hello! Welcome to *EFAR Leave Management*.\n\n" +
-          "I will guide you through your application step by step. Let's begin! 😊\n\n" +
-          "━━━━━━━━━━━━━━━━━━━━━"
-        );
-        await sendText(phone, STEPS[0].ask);
-      } else {
-        await sendText(phone,
-          "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" +
-          "Type *leave* to apply for leave."
-        );
-      }
-      return;
-    }
+  const { step, data } = session;
+  const stepConf = STEPS[step];
 
-    const { step, data } = session;
-    const stepConf = STEPS[step];
+  if (!stepConf) {
+    await archiveSession(phone, "expired");
+    await sendText(phone, "Session expired. Type *leave* to start again.");
+    return;
+  }
 
-    if (!stepConf) {
-      archiveSession(phone, "expired");
-      await sendText(phone, "Session expired. Type *leave* to start again.");
-      return;
-    }
+  // ── Validate reply ──
+  const error = stepConf.validate ? stepConf.validate(text, data, hasMedia) : null;
+  if (error) {
+    await sendText(phone, `❌ ${error}\n\n${stepConf.ask}`);
+    return;
+  }
 
-    // ── Validate reply ──
-    const error = stepConf.validate ? stepConf.validate(text, data, hasMedia) : null;
-    if (error) {
-      await sendText(phone, `❌ ${error}\n\n${stepConf.ask}`);
-      return;
-    }
+  // ── Store answer ──
+  const cleaned = stepConf.clean ? stepConf.clean(text, hasMedia) : text.trim();
+  data[stepConf.field] = cleaned;
+  session.markModified("data");
+  await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${cleaned}`);
 
-    // ── Store answer ──
-    const cleaned = stepConf.clean ? stepConf.clean(text, hasMedia) : text.trim();
-    data[stepConf.field] = cleaned;
-    await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${cleaned}`);
+  session.step += 1;
+  await session.save();
 
-    session.step += 1;
+  if (session.step < STEPS.length) {
+    await sendText(phone, STEPS[session.step].ask);
+    return;
+  }
 
-    if (session.step < STEPS.length) {
-      await sendText(phone, STEPS[session.step].ask);
-      return;
-    }
-
-    // ── All steps done — submit ──
-    archiveSession(phone, "completed");
+  // ── All steps done — submit ──
+  await archiveSession(phone, "completed");
 
   const record = {
     id:          `LR-${Date.now()}`,
     phone,
     ...data,
     status:      "pending",
-    submittedAt: new Date().toISOString(),
+    submittedAt: new Date(),
   };
-  leaveRequests.push(record);
+  await LeaveRequest.create(record);
   console.log("✅ Leave request saved:", record.id);
 
   // Send confirmation template (best effort)
@@ -429,9 +389,6 @@ async function handleMessage(phone, text, hasMedia) {
     `Your application has been sent to the *Operations Director* for review.\n` +
     `You will receive a WhatsApp notification once a decision is made. 🙏`
   );
-  } finally {
-    saveData();
-  }
 }
 
 // ── WEBHOOK GET — Meta verification ──────────────────────────────────────────
@@ -510,21 +467,22 @@ app.post("/webhook", async (req, res) => {
 
 // ── Dashboard API ─────────────────────────────────────────────────────────────
 
-app.get("/api/leave", (req, res) => {
-  res.json(leaveRequests);
+app.get("/api/leave", async (req, res) => {
+  res.json(await LeaveRequest.find().lean());
 });
 
-app.get("/api/leave/pending", (req, res) => {
-  res.json(leaveRequests.filter((r) => r.status === "pending"));
+app.get("/api/leave/pending", async (req, res) => {
+  res.json(await LeaveRequest.find({ status: "pending" }).lean());
 });
 
 app.post("/api/leave/approve/:id", async (req, res) => {
-  const record = leaveRequests.find((r) => r.id === req.params.id);
+  const record = await LeaveRequest.findOne({ id: req.params.id });
   if (!record)                     return res.status(404).json({ error: "Not found" });
   if (record.status !== "pending") return res.status(400).json({ error: `Already ${record.status}` });
 
   record.status     = "approved";
-  record.approvedAt = new Date().toISOString();
+  record.approvedAt = new Date();
+  await record.save();
 
   try {
     await sendTemplate(record.phone, "leave_approved", [
@@ -540,21 +498,21 @@ app.post("/api/leave/approve/:id", async (req, res) => {
     `Reference ID: *${record.id}*`
   );
 
-  saveData();
   res.json({ message: "Approved. Staff notified.", record });
 });
 
 app.post("/api/leave/reject/:id", async (req, res) => {
-  const record = leaveRequests.find((r) => r.id === req.params.id);
+  const record = await LeaveRequest.findOne({ id: req.params.id });
   if (!record)                     return res.status(404).json({ error: "Not found" });
   if (record.status !== "pending") return res.status(400).json({ error: `Already ${record.status}` });
 
   const reason      = req.body?.reason || "No reason provided.";
   record.status     = "rejected";
-  record.rejectedAt = new Date().toISOString();
+  record.rejectedAt = new Date();
   record.reason     = reason;
+  await record.save();
 
-  archiveSession(record.phone, "rejected");
+  await archiveSession(record.phone, "rejected");
 
   await sendText(record.phone,
     `❌ *Leave Request Update — ${record.fullName}*\n\n` +
@@ -565,47 +523,100 @@ app.post("/api/leave/reject/:id", async (req, res) => {
     `Reference ID: *${record.id}*`
   );
 
-  saveData();
   res.json({ message: "Rejected. Staff notified.", record });
+});
+
+app.delete("/api/leave/:id", async (req, res) => {
+  const result = await LeaveRequest.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: "Not found" });
+  res.json({ message: "Leave request deleted." });
 });
 
 // ── Staff Directory ────────────────────────────────────────────────────────────
 
-app.get("/api/staff", (req, res) => res.json(staff));
+app.get("/api/staff", async (req, res) => res.json(await Staff.find().lean()));
 
-app.post("/api/staff", (req, res) => {
+app.get("/api/staff/:id", async (req, res) => {
+  const person = await Staff.findOne({ id: req.params.id }).lean();
+  if (!person) return res.status(404).json({ error: "Staff not found" });
+  res.json(person);
+});
+
+app.post("/api/staff", async (req, res) => {
   const { name, phone, role, pattern } = req.body || {};
   if (!name || !phone || !role) return res.status(400).json({ error: "name, phone, and role are required" });
 
   const record = { id: `S-${Date.now()}`, name, phone: phone.replace(/\D/g, ""), role, pattern: pattern || null };
-  staff.push(record);
-  saveData();
+  await Staff.create(record);
   res.json(record);
 });
 
-app.put("/api/staff/:id/pattern", (req, res) => {
-  const person = staff.find((s) => s.id === req.params.id);
+app.put("/api/staff/:id", async (req, res) => {
+  const { name, phone, role } = req.body || {};
+  if (!name || !phone || !role) return res.status(400).json({ error: "name, phone, and role are required" });
+
+  const person = await Staff.findOneAndUpdate(
+    { id: req.params.id },
+    { name, phone: phone.replace(/\D/g, ""), role },
+    { new: true }
+  );
   if (!person) return res.status(404).json({ error: "Staff not found" });
-
-  const pattern = req.body?.pattern;
-  if (!pattern || typeof pattern !== "object") return res.status(400).json({ error: "pattern object is required" });
-
-  person.pattern = pattern;
-  saveData();
   res.json(person);
 });
 
-// ── Roster / Shifts (read-only — generated automatically from staff patterns) ─
+app.put("/api/staff/:id/pattern", async (req, res) => {
+  const pattern = req.body?.pattern;
+  if (!pattern || typeof pattern !== "object") return res.status(400).json({ error: "pattern object is required" });
 
-app.get("/api/shifts", (req, res) => res.json(shifts));
+  const person = await Staff.findOneAndUpdate({ id: req.params.id }, { pattern }, { new: true });
+  if (!person) return res.status(404).json({ error: "Staff not found" });
+  res.json(person);
+});
+
+app.delete("/api/staff/:id", async (req, res) => {
+  const result = await Staff.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: "Staff not found" });
+  res.json({ message: "Staff member deleted." });
+});
+
+// ── Roster / Shifts (auto-generated weekly from staff patterns, editable) ────
+
+app.get("/api/shifts", async (req, res) => res.json(await Shift.find().lean()));
+
+app.put("/api/shifts/:id", async (req, res) => {
+  const { date, start, end, ambulance, status } = req.body || {};
+  const update = {};
+  if (date)      update.date      = date;
+  if (start)     update.start     = start;
+  if (end)       update.end       = end;
+  if (ambulance) update.ambulance = ambulance;
+  if (status)    update.status    = status;
+
+  const shift = await Shift.findOneAndUpdate({ id: req.params.id }, update, { new: true });
+  if (!shift) return res.status(404).json({ error: "Shift not found" });
+  res.json(shift);
+});
+
+app.delete("/api/shifts/:id", async (req, res) => {
+  const result = await Shift.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: "Shift not found" });
+  res.json({ message: "Shift deleted." });
+});
 
 // ── Emergency Replacement ─────────────────────────────────────────────────────
 
-app.get("/api/emergency", (req, res) => res.json(emergencyBroadcasts));
+app.get("/api/emergency", async (req, res) => res.json(await EmergencyBroadcast.find().lean()));
+
+app.delete("/api/emergency/:id", async (req, res) => {
+  const result = await EmergencyBroadcast.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: "Not found" });
+  emitUpdate("emergency:updated");
+  res.json({ message: "Broadcast deleted." });
+});
 
 // Basic double-booking guard — used by the SOS broadcast eligibility filter below.
-function isAlreadyScheduled(staffId, date) {
-  return shifts.some((s) => s.staffId === staffId && s.date === date && s.status === "scheduled");
+async function isAlreadyScheduled(staffId, date) {
+  return Boolean(await Shift.findOne({ staffId, date, status: "scheduled" }));
 }
 
 app.post("/api/emergency/broadcast", async (req, res) => {
@@ -613,22 +624,23 @@ app.post("/api/emergency/broadcast", async (req, res) => {
   if (!date || !start || !end || !ambulance)
     return res.status(400).json({ error: "date, start, end, and ambulance are required" });
 
-  const eligible = staff.filter((s) => {
-    if (role && s.role.toLowerCase() !== role.toLowerCase()) return false;
-    if (isAlreadyScheduled(s.id, date))                       return false;
-    return true;
-  });
+  const allStaff = await Staff.find().lean();
+  const eligible = [];
+  for (const s of allStaff) {
+    if (role && s.role.toLowerCase() !== role.toLowerCase()) continue;
+    if (await isAlreadyScheduled(s.id, date))                continue;
+    eligible.push(s);
+  }
   if (eligible.length === 0) return res.status(400).json({ error: "No eligible staff found — everyone matching that role is already scheduled that day." });
 
-  const now = new Date().toISOString();
+  const now = new Date();
   const broadcast = {
     id: `EM-${Date.now()}`, date, start, end, ambulance, role: role || "Any",
     candidates: eligible.map((s) => s.id),
     responses: eligible.map((s) => ({ staffId: s.id, status: "sent", sentAt: now, respondedAt: null })),
     status: "open", claimedBy: null, createdAt: now,
   };
-  emergencyBroadcasts.push(broadcast);
-  saveData();
+  await EmergencyBroadcast.create(broadcast);
   emitUpdate("emergency:updated");
 
   for (const person of eligible) {
@@ -639,10 +651,10 @@ app.post("/api/emergency/broadcast", async (req, res) => {
 
   const CLAIM_WINDOW_MS = 10 * 60 * 1000;
   setTimeout(async () => {
-    const current = emergencyBroadcasts.find((b) => b.id === broadcast.id);
+    const current = await EmergencyBroadcast.findOne({ id: broadcast.id });
     if (current && current.status === "open") {
       current.status = "expired";
-      saveData();
+      await current.save();
       emitUpdate("emergency:updated");
       await notifyDirector(
         `⚠️ *No eligible replacement found*\n\n📅 ${current.date} · ${current.start}–${current.end}\n🚑 ${current.ambulance}\n\nPlease assign manually.`
@@ -679,35 +691,43 @@ async function runWeeklyScheduleRelease() {
   const weekDates = getUpcomingWeekDates();
   const weekStart = weekDates[0].date;
 
-  if (lastAutoReleaseWeekStart === weekStart) {
+  const meta = await Meta.findOne({ key: "lastAutoReleaseWeekStart" });
+  if (meta?.value === weekStart) {
     return { message: "Already sent for this week.", weekStart, notified: 0 };
   }
 
   let notified = 0;
-  for (const person of staff) {
+  const allStaff = await Staff.find().lean();
+  for (const person of allStaff) {
     if (!person.pattern) continue;
 
-    const lines = weekDates.map(({ weekday, date }) => {
+    const lines = [];
+    for (const { weekday, date } of weekDates) {
       const slot = person.pattern[weekday];
-      if (!slot) return `${WEEKDAY_LABELS[weekday]}: OFF`;
+      if (!slot) { lines.push(`${WEEKDAY_LABELS[weekday]}: OFF`); continue; }
 
-      const exists = shifts.some((s) => s.staffId === person.id && s.date === date);
+      const exists = await Shift.findOne({ staffId: person.id, date });
       if (!exists) {
-        shifts.push({
-          id: `SH-${Date.now()}-${person.id}`, staffId: person.id, date,
+        // weekday suffix keeps this unique even when Date.now() collides across
+        // iterations of this loop within the same millisecond (see git history).
+        await Shift.create({
+          id: `SH-${Date.now()}-${person.id}-${weekday}`, staffId: person.id, date,
           start: slot.start, end: slot.end, ambulance: slot.ambulance,
           status: "scheduled", released: true, reminderSent: false,
         });
       }
-      return `${WEEKDAY_LABELS[weekday]}: ${slot.start}–${slot.end} · ${slot.ambulance}`;
-    });
+      lines.push(`${WEEKDAY_LABELS[weekday]}: ${slot.start}–${slot.end} · ${slot.ambulance}`);
+    }
 
     await sendText(person.phone, `📅 *Your schedule for next week is ready, ${person.name}!*\n\n${lines.join("\n")}\n\nSee you on shift! 🚑`);
     notified++;
   }
 
-  lastAutoReleaseWeekStart = weekStart;
-  saveData();
+  await Meta.findOneAndUpdate(
+    { key: "lastAutoReleaseWeekStart" },
+    { key: "lastAutoReleaseWeekStart", value: weekStart },
+    { upsert: true }
+  );
   return { message: `Weekly schedule auto-sent to ${notified} staff.`, weekStart, notified };
 }
 
@@ -734,24 +754,23 @@ const REMINDER_SCAN_MS   = 5 * 60 * 1000;      // scan every 5 minutes
 async function scanShiftReminders() {
   const now = Date.now();
   let sent = 0;
-  for (const shift of shifts) {
-    if (shift.reminderSent || shift.status !== "scheduled") continue;
-
+  const candidates = await Shift.find({ reminderSent: false, status: "scheduled" });
+  for (const shift of candidates) {
     const startTime = new Date(`${shift.date}T${shift.start}`).getTime();
     if (Number.isNaN(startTime)) continue;
 
     if (startTime > now && startTime - now <= REMINDER_WINDOW_MS) {
-      const person = staff.find((s) => s.id === shift.staffId);
+      const person = await Staff.findOne({ id: shift.staffId });
       if (!person) continue;
 
       shift.reminderSent = true;
+      await shift.save();
       sent++;
       await sendText(person.phone,
         `⏰ *Shift Reminder*\n\nYour shift starts soon.\n\n📅 ${shift.date}\n⏰ ${shift.start}–${shift.end}\n🚑 ${shift.ambulance}\n\nSee you there!`
       );
     }
   }
-  if (sent > 0) saveData();
   return sent;
 }
 
@@ -762,17 +781,15 @@ setInterval(() => {
 // Test-only endpoints — NOT exposed in the UI, used only to demo features that
 // otherwise depend on real-world timing (a real Sunday, a real 2-hour window).
 
-app.post("/api/debug/create-shift", (req, res) => {
+app.post("/api/debug/create-shift", async (req, res) => {
   const { staffId, date, start, end, ambulance } = req.body || {};
   if (!staffId || !date || !start || !end || !ambulance)
     return res.status(400).json({ error: "staffId, date, start, end, and ambulance are required" });
 
-  const person = staff.find((s) => s.id === staffId);
+  const person = await Staff.findOne({ id: staffId });
   if (!person) return res.status(404).json({ error: "Staff not found" });
 
-  const shift = { id: `SH-${Date.now()}`, staffId, date, start, end, ambulance, status: "scheduled", released: true, reminderSent: false };
-  shifts.push(shift);
-  saveData();
+  const shift = await Shift.create({ id: `SH-${Date.now()}`, staffId, date, start, end, ambulance, status: "scheduled", released: true, reminderSent: false });
   res.json(shift);
 });
 
@@ -796,26 +813,39 @@ app.post("/api/debug/emergency-decline", async (req, res) => {
 
 // ── Health & debug ────────────────────────────────────────────────────────────
 
-app.get("/healthz", (req, res) => {
+app.get("/healthz", async (req, res) => {
   res.json({
     ok:                true,
     verifyToken:       Boolean(VERIFY_TOKEN),
     apiToken:          Boolean(API_TOKEN),
     phoneId:           Boolean(PHONE_ID),
     directorPhone:     Boolean(DIRECTOR_PHONE),
-    activeSessions:    Object.keys(sessions).length,
-    archivedSessions:  sessionHistory.length,
-    totalRequests:     leaveRequests.length,
-    totalStaff:        staff.length,
-    totalShifts:       shifts.length,
-    openEmergencies:   emergencyBroadcasts.filter((b) => b.status === "open").length,
+    activeSessions:    await Session.countDocuments(),
+    archivedSessions:  await SessionHistory.countDocuments(),
+    totalRequests:     await LeaveRequest.countDocuments(),
+    totalStaff:        await Staff.countDocuments(),
+    totalShifts:       await Shift.countDocuments(),
+    openEmergencies:   await EmergencyBroadcast.countDocuments({ status: "open" }),
   });
 });
 
-app.get("/debug/sessions", (req, res) => res.json(sessions));
-app.get("/debug/sessions/history", (req, res) => res.json(sessionHistory));
+app.get("/debug/sessions", async (req, res) => {
+  const all = await Session.find().lean();
+  const byPhone = {};
+  for (const s of all) byPhone[s.phone] = { step: s.step, data: s.data };
+  res.json(byPhone);
+});
+
+app.get("/debug/sessions/history", async (req, res) => res.json(await SessionHistory.find().lean()));
 
 // ── Start ─────────────────────────────────────────────────────────────────────
+
+await connectDB();
+
+if ((await Staff.countDocuments()) === 0) {
+  await Staff.insertMany(SEED_STAFF);
+  console.log(`🌱 Seeded ${SEED_STAFF.length} default staff into an empty database`);
+}
 
 httpServer.listen(PORT, () => {
   console.log(`\n${"=".repeat(55)}`);

@@ -1,0 +1,14 @@
+import mongoose from "mongoose";
+
+// `pattern` is a recurring weekly shift template: { mon: {start,end,ambulance}|null, tue: ..., ... }
+// or null if the staff member has no recurring pattern set yet. Shape is intentionally
+// loose (Mixed) since individual days can be null and the object has no fixed sub-schema.
+const staffSchema = new mongoose.Schema({
+  id:      { type: String, required: true, unique: true },
+  name:    { type: String, required: true },
+  phone:   { type: String, required: true },
+  role:    { type: String, required: true },
+  pattern: { type: mongoose.Schema.Types.Mixed, default: null },
+});
+
+export default mongoose.model("Staff", staffSchema);
