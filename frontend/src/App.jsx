@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, Fragment } from "react";
 import { io } from "socket.io-client";
 import http from "./http.js";
+import { showToast } from "./toast.js";
 
 // Single shared socket instance — connects to the page's own origin, which the
 // Vite dev-server proxy (see vite.config.js) forwards to the backend, exactly
@@ -236,30 +237,40 @@ function LeaveTab() {
   }, []);
 
   async function approve(id) {
-    await http.post(`/api/leave/approve/${id}`);
+    const res = await http.post(`/api/leave/approve/${id}`);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Leave request approved.", "success");
     fetchRequests();
   }
   async function reject(id) {
-    await http.post(`/api/leave/reject/${id}`, { reason: rejectReason || "No reason provided." });
-    setRejectId(null); setRejectReason(""); fetchRequests();
+    const res = await http.post(`/api/leave/reject/${id}`, { reason: rejectReason || "No reason provided." });
+    setRejectId(null); setRejectReason("");
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Leave request rejected.", "success");
+    fetchRequests();
   }
   async function deleteRequest(id) {
     if (!confirm("Delete this leave request record permanently?")) return;
-    await http.del(`/api/leave/${id}`);
+    const res = await http.del(`/api/leave/${id}`);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Leave request deleted.", "success");
     fetchRequests();
   }
   async function deleteBroadcast(id) {
     if (!confirm("Delete this emergency broadcast record permanently?")) return;
-    await http.del(`/api/emergency/${id}`);
+    const res = await http.del(`/api/emergency/${id}`);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Broadcast deleted.", "success");
     fetchEmergencyData();
   }
 
   async function broadcastEmergency(e) {
     e.preventDefault();
     const res = await http.post("/api/emergency/broadcast", emgForm);
-    if (res?.error) { setEmgNotice({ type:"error", text:res.error }); return; }
+    if (res?.error) { setEmgNotice({ type:"error", text:res.error }); showToast(res.error, "error"); return; }
     setEmgForm({ date:"", start:"", end:"", ambulance:"", role:"" });
     setEmgNotice({ type:"success", text:res.message });
+    showToast(res.message, "success");
     fetchEmergencyData();
   }
 
@@ -410,20 +421,96 @@ function LeaveTab() {
   );
 }
 
+const CONFLICT_TYPES = ["Double Booking", "Overtime Breach", "Rest Period Breach", "Understaffed Crew", "Skill Mismatch"];
+const SEVERITY_COLOR  = { High: "#dc2626", Medium: "#ea580c", Low: "#d97706" };
+const BLANK_CONFLICT  = { type: CONFLICT_TYPES[0], staff: "", shift1: "", shift2: "", date: "", severity: "High" };
+
+// The two free-text detail fields (stored as shift1/shift2) mean something
+// different per conflict type — only Double Booking and Rest Period Breach
+// are actually comparing two shifts. Labels/placeholders adapt so the form
+// reads naturally regardless of type; the underlying fields stay the same.
+const CONFLICT_FIELD_META = {
+  "Double Booking":     { label1: "Shift 1",           ph1: "AMB-01 08:00–20:00", label2: "Shift 2",       ph2: "AMB-03 07:00–19:00" },
+  "Overtime Breach":    { label1: "Scheduled Shift",    ph1: "AMB-02 07:00–19:00", label2: "Overtime",      ph2: "Extended +2hrs" },
+  "Rest Period Breach": { label1: "Shift End",          ph1: "AMB-01 20:00 end",   label2: "Next Shift",    ph2: "Next shift 04:00" },
+  "Understaffed Crew":  { label1: "Shift",              ph1: "06:00–18:00",        label2: "Missing Role",  ph2: "Missing medic" },
+  "Skill Mismatch":     { label1: "Assigned Slot",      ph1: "AMB-04 driver slot", label2: "Requirement",   ph2: "Req. paramedic" },
+};
+
 function ConflictsTab() {
-  const conflicts = [
-    { id:"C-001",type:"Double Booking",     staff:"Nur Aisyah",  shift1:"AMB-01 08:00–20:00",shift2:"AMB-03 07:00–19:00",date:"25 May 2025",severity:"High",   sc:C.red },
-    { id:"C-002",type:"Overtime Breach",    staff:"Kumar Raj",   shift1:"AMB-02 07:00–19:00",shift2:"Extended +2hrs",    date:"25 May 2025",severity:"Medium", sc:C.orange },
-    { id:"C-003",type:"Rest Period Breach", staff:"Daniel Tan",  shift1:"AMB-01 20:00 end",   shift2:"Next shift 04:00", date:"26 May 2025",severity:"High",   sc:C.red },
-    { id:"C-004",type:"Understaffed Crew",  staff:"AMB-04 crew", shift1:"06:00–18:00",         shift2:"Missing medic",    date:"25 May 2025",severity:"Medium", sc:C.orange },
-    { id:"C-005",type:"Skill Mismatch",     staff:"Reza Malik",  shift1:"AMB-04 driver slot",  shift2:"Req. paramedic",  date:"27 May 2025",severity:"Low",    sc:C.yellow },
-  ];
+  const [conflicts, setConflicts] = useState([]);
+  const [loading, setLoading]     = useState(true);
+  const [form, setForm]           = useState(BLANK_CONFLICT);
+  const [saving, setSaving]       = useState(false);
+
+  const [editingConflict, setEditingConflict] = useState(null); // conflict object being edited, or null
+  const [editDraft, setEditDraft] = useState(BLANK_CONFLICT);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  function fetchConflicts() {
+    setLoading(true);
+    http.get("/api/conflicts").then(data => { setConflicts(data); setLoading(false); }).catch(() => setLoading(false));
+  }
+  useEffect(() => { fetchConflicts(); }, []);
+
+  async function addConflict(e) {
+    e.preventDefault();
+    setSaving(true);
+    const res = await http.post("/api/conflicts", form);
+    setSaving(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    setForm(BLANK_CONFLICT);
+    showToast("Conflict logged.", "success");
+    fetchConflicts();
+  }
+
+  function openEditor(conflict) {
+    setEditingConflict(conflict);
+    setEditDraft({ type: conflict.type, staff: conflict.staff, shift1: conflict.shift1, shift2: conflict.shift2, date: conflict.date, severity: conflict.severity });
+  }
+
+  async function saveEdit() {
+    setSavingEdit(true);
+    const res = await http.put(`/api/conflicts/${editingConflict.id}`, editDraft);
+    setSavingEdit(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast("Conflict updated.", "success");
+    setEditingConflict(null);
+    fetchConflicts();
+  }
+
+  async function toggleResolved(conflict) {
+    const nextStatus = conflict.status === "resolved" ? "open" : "resolved";
+    const res = await http.put(`/api/conflicts/${conflict.id}`, { status: nextStatus });
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(nextStatus === "resolved" ? "Conflict marked resolved." : "Conflict reopened.", "success");
+    fetchConflicts();
+  }
+
+  async function deleteConflict(conflict) {
+    if (!confirm(`Delete conflict ${conflict.id} permanently?`)) return;
+    const res = await http.del(`/api/conflicts/${conflict.id}`);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Conflict deleted.", "success");
+    fetchConflicts();
+  }
+
+  const openConflicts = conflicts.filter(c => c.status !== "resolved");
   const summary = [
-    { count:2,label:"High Severity",col:C.red },
-    { count:2,label:"Medium Severity",col:C.orange },
-    { count:1,label:"Low Severity",col:C.yellow },
-    { count:5,label:"Total Conflicts",col:C.indigo },
+    { count: openConflicts.filter(c => c.severity === "High").length,   label: "High Severity",   col: C.red },
+    { count: openConflicts.filter(c => c.severity === "Medium").length, label: "Medium Severity", col: C.orange },
+    { count: openConflicts.filter(c => c.severity === "Low").length,    label: "Low Severity",    col: C.yellow },
+    { count: openConflicts.length,                                     label: "Open Conflicts",  col: C.indigo },
   ];
+  const breakdown = CONFLICT_TYPES.map(type => ({
+    type, count: openConflicts.filter(c => c.type === type).length, col: SEVERITY_COLOR[openConflicts.find(c => c.type === type)?.severity || "Low"],
+  })).filter(b => b.count > 0);
+  const maxBreakdown = Math.max(1, ...breakdown.map(b => b.count));
+
+  const inp = { background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none" };
+  const fieldMeta     = CONFLICT_FIELD_META[form.type] || CONFLICT_FIELD_META["Double Booking"];
+  const editFieldMeta = CONFLICT_FIELD_META[editDraft.type] || CONFLICT_FIELD_META["Double Booking"];
+
   return (
     <>
       <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:14,marginBottom:20 }}>
@@ -434,45 +521,147 @@ function ConflictsTab() {
           </Card>
         ))}
       </div>
-      <SCard title="⚠️ Active Scheduling Conflicts" sub="Auto-detected conflicts requiring immediate attention" g={G.orange}>
-        <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-          <thead><tr>{["ID","Type","Staff / Unit","Shift 1","Shift 2","Date","Severity"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
-          <tbody>
-            {conflicts.map(r=>(
-              <tr key={r.id}>
-                <td style={{ ...TD,fontWeight:700,color:C.muted,fontSize:11 }}>{r.id}</td>
-                <td style={{ ...TD,fontWeight:600,color:C.text }}>{r.type}</td>
-                <td style={TD}>{r.staff}</td>
-                <td style={{ ...TD,fontSize:12 }}>{r.shift1}</td>
-                <td style={{ ...TD,fontSize:12 }}>{r.shift2}</td>
-                <td style={{ ...TD,fontSize:12,color:C.muted }}>{r.date}</td>
-                <td style={TD}><Badge label={r.severity} color={r.sc} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+      <SCard title="➕ Log a Conflict" sub="Manually record a scheduling conflict for tracking and resolution" g={G.orange}>
+        <form onSubmit={addConflict} style={{ display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end" }}>
+          <div style={{ flex:"1 1 160px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Type</label>
+            <select value={form.type} onChange={e=>setForm(f=>({...f,type:e.target.value}))} style={{ ...inp,width:"100%" }}>
+              {CONFLICT_TYPES.map(t=><option key={t}>{t}</option>)}
+            </select>
+          </div>
+          <div style={{ flex:"1 1 140px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Staff / Unit</label>
+            <input value={form.staff} onChange={e=>setForm(f=>({...f,staff:e.target.value}))} placeholder="e.g. Nur Aisyah" style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+          </div>
+          <div style={{ flex:"1 1 140px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{fieldMeta.label1}</label>
+            <input value={form.shift1} onChange={e=>setForm(f=>({...f,shift1:e.target.value}))} placeholder={fieldMeta.ph1} style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+          </div>
+          <div style={{ flex:"1 1 140px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{fieldMeta.label2}</label>
+            <input value={form.shift2} onChange={e=>setForm(f=>({...f,shift2:e.target.value}))} placeholder={fieldMeta.ph2} style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+          </div>
+          <div>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Date</label>
+            <input type="date" value={form.date} onChange={e=>setForm(f=>({...f,date:e.target.value}))} style={inp} required />
+          </div>
+          <div style={{ flex:"1 1 120px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Severity</label>
+            <select value={form.severity} onChange={e=>setForm(f=>({...f,severity:e.target.value}))} style={{ ...inp,width:"100%" }}>
+              <option>High</option><option>Medium</option><option>Low</option>
+            </select>
+          </div>
+          <button type="submit" disabled={saving} style={{ padding:"10px 22px",borderRadius:8,background:C.orange,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer" }}>
+            {saving ? "Logging..." : "Log Conflict"}
+          </button>
+        </form>
       </SCard>
-      <SCard title="📊 Conflict Breakdown by Type" g={G.blue}>
-        <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:12 }}>
-          {[
-            { type:"Double Booking",count:1,pct:60,col:C.red },
-            { type:"Overtime Breach",count:1,pct:40,col:C.orange },
-            { type:"Rest Period Breach",count:1,pct:80,col:C.red },
-            { type:"Understaffed Crew",count:1,pct:50,col:C.orange },
-            { type:"Skill Mismatch",count:1,pct:30,col:C.yellow },
-          ].map(b=>(
-            <div key={b.type} style={{ background:C.cardDeep,borderRadius:10,padding:"14px",border:`1px solid ${C.border}` }}>
-              <div style={{ display:"flex",justifyContent:"space-between",marginBottom:8 }}>
-                <span style={{ fontSize:12.5,fontWeight:600,color:C.text }}>{b.type}</span>
-                <span style={{ fontSize:12,color:b.col,fontWeight:700 }}>{b.count}</span>
+
+      <SCard title="⚠️ Scheduling Conflicts" sub="Manually logged conflicts requiring attention" g={G.orange}>
+        {loading ? (
+          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>Loading...</div>
+        ) : conflicts.length===0 ? (
+          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>No conflicts logged.</div>
+        ) : (
+          <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
+            <thead><tr>{["ID","Type","Staff / Unit","Detail 1","Detail 2","Date","Severity","Status",""].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+            <tbody>
+              {conflicts.map(r=>(
+                <tr key={r.id} style={{ opacity: r.status==="resolved" ? 0.6 : 1 }}>
+                  <td style={{ ...TD,fontWeight:700,color:C.muted,fontSize:11 }}>{r.id}</td>
+                  <td style={{ ...TD,fontWeight:600,color:C.text }}>{r.type}</td>
+                  <td style={TD}>{r.staff}</td>
+                  <td style={{ ...TD,fontSize:12 }}>{r.shift1}</td>
+                  <td style={{ ...TD,fontSize:12 }}>{r.shift2}</td>
+                  <td style={{ ...TD,fontSize:12,color:C.muted }}>{r.date}</td>
+                  <td style={TD}><Badge label={r.severity} color={SEVERITY_COLOR[r.severity]} /></td>
+                  <td style={TD}><Badge label={r.status==="resolved"?"Resolved":"Open"} color={r.status==="resolved"?C.green:C.yellow} /></td>
+                  <td style={TD}>
+                    <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
+                      <button onClick={()=>toggleResolved(r)} style={{ padding:"5px 12px",borderRadius:6,background:C.green+"18",border:`1px solid ${C.green}`,color:C.green,fontSize:11,fontWeight:600,cursor:"pointer" }}>
+                        {r.status==="resolved" ? "Reopen" : "Resolve"}
+                      </button>
+                      <button onClick={()=>openEditor(r)} style={{ padding:"5px 12px",borderRadius:6,background:C.indigo+"18",border:`1px solid ${C.indigo}`,color:C.indigo,fontSize:11,fontWeight:600,cursor:"pointer" }}>
+                        Edit
+                      </button>
+                      <button onClick={()=>deleteConflict(r)} style={{ padding:"5px 12px",borderRadius:6,background:C.red+"18",border:`1px solid ${C.red}`,color:C.red,fontSize:11,fontWeight:600,cursor:"pointer" }}>
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </SCard>
+
+      {breakdown.length > 0 && (
+        <SCard title="📊 Open Conflicts by Type" g={G.blue}>
+          <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:12 }}>
+            {breakdown.map(b=>(
+              <div key={b.type} style={{ background:C.cardDeep,borderRadius:10,padding:"14px",border:`1px solid ${C.border}` }}>
+                <div style={{ display:"flex",justifyContent:"space-between",marginBottom:8 }}>
+                  <span style={{ fontSize:12.5,fontWeight:600,color:C.text }}>{b.type}</span>
+                  <span style={{ fontSize:12,color:b.col,fontWeight:700 }}>{b.count}</span>
+                </div>
+                <div style={{ height:6,borderRadius:3,background:C.border,overflow:"hidden" }}>
+                  <div style={{ height:"100%",width:`${(b.count/maxBreakdown)*100}%`,background:b.col,borderRadius:3 }} />
+                </div>
               </div>
-              <div style={{ height:6,borderRadius:3,background:C.border,overflow:"hidden" }}>
-                <div style={{ height:"100%",width:`${b.pct}%`,background:b.col,borderRadius:3 }} />
+            ))}
+          </div>
+        </SCard>
+      )}
+
+      {editingConflict && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}>
+          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:460,boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:16 }}>Edit Conflict — {editingConflict.id}</div>
+            <div style={{ display:"flex",flexDirection:"column",gap:12 }}>
+              <div>
+                <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Type</label>
+                <select value={editDraft.type} onChange={e=>setEditDraft(d=>({...d,type:e.target.value}))} style={{ ...inp,width:"100%" }}>
+                  {CONFLICT_TYPES.map(t=><option key={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Staff / Unit</label>
+                <input value={editDraft.staff} onChange={e=>setEditDraft(d=>({...d,staff:e.target.value}))} style={{ ...inp,width:"100%",boxSizing:"border-box" }} />
+              </div>
+              <div style={{ display:"flex",gap:10 }}>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{editFieldMeta.label1}</label>
+                  <input value={editDraft.shift1} onChange={e=>setEditDraft(d=>({...d,shift1:e.target.value}))} placeholder={editFieldMeta.ph1} style={{ ...inp,width:"100%",boxSizing:"border-box" }} />
+                </div>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{editFieldMeta.label2}</label>
+                  <input value={editDraft.shift2} onChange={e=>setEditDraft(d=>({...d,shift2:e.target.value}))} placeholder={editFieldMeta.ph2} style={{ ...inp,width:"100%",boxSizing:"border-box" }} />
+                </div>
+              </div>
+              <div style={{ display:"flex",gap:10 }}>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Date</label>
+                  <input type="date" value={editDraft.date} onChange={e=>setEditDraft(d=>({...d,date:e.target.value}))} style={{ ...inp,width:"100%",boxSizing:"border-box" }} />
+                </div>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Severity</label>
+                  <select value={editDraft.severity} onChange={e=>setEditDraft(d=>({...d,severity:e.target.value}))} style={{ ...inp,width:"100%" }}>
+                    <option>High</option><option>Medium</option><option>Low</option>
+                  </select>
+                </div>
               </div>
             </div>
-          ))}
+            <div style={{ display:"flex",gap:10,marginTop:20,justifyContent:"flex-end" }}>
+              <button onClick={()=>setEditingConflict(null)} style={{ padding:"9px 20px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontSize:13,cursor:"pointer" }}>Cancel</button>
+              <button onClick={saveEdit} disabled={savingEdit} style={{ padding:"9px 20px",borderRadius:8,background:C.indigo,border:"none",color:"#fff",fontSize:13,fontWeight:600,cursor:"pointer" }}>
+                {savingEdit ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </div>
         </div>
-      </SCard>
+      )}
     </>
   );
 }
@@ -513,9 +702,11 @@ function EmployeesTab() {
     e.preventDefault();
     if (!form.name.trim() || !form.phone.trim()) return;
     setSaving(true);
-    await http.post("/api/staff", form);
-    setForm({ name:"", phone:"", role:"Paramedic" });
+    const res = await http.post("/api/staff", form);
     setSaving(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    setForm({ name:"", phone:"", role:"Paramedic" });
+    showToast(`${res.name} added to the staff directory.`, "success");
     fetchStaff();
   }
 
@@ -534,8 +725,10 @@ function EmployeesTab() {
 
   async function savePattern() {
     setSavingPattern(true);
-    await http.put(`/api/staff/${editingStaff.id}/pattern`, { pattern: patternDraft });
+    const res = await http.put(`/api/staff/${editingStaff.id}/pattern`, { pattern: patternDraft });
     setSavingPattern(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(`Weekly pattern updated for ${editingStaff.name}.`, "success");
     setEditingStaff(null);
     fetchStaff();
   }
@@ -547,15 +740,19 @@ function EmployeesTab() {
 
   async function saveInfo() {
     setSavingInfo(true);
-    await http.put(`/api/staff/${editingInfo.id}`, infoDraft);
+    const res = await http.put(`/api/staff/${editingInfo.id}`, infoDraft);
     setSavingInfo(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(`${res.name}'s details updated.`, "success");
     setEditingInfo(null);
     fetchStaff();
   }
 
   async function deleteStaff(person) {
     if (!confirm(`Remove ${person.name} from the staff directory? This cannot be undone.`)) return;
-    await http.del(`/api/staff/${person.id}`);
+    const res = await http.del(`/api/staff/${person.id}`);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || `${person.name} removed.`, "success");
     fetchStaff();
   }
 
@@ -1428,6 +1625,36 @@ function ParamedicShell({ onLogout }) {
 /* ═══════════════════════════════
    APP ROOT
    ═══════════════════════════════ */
+/* ── Global toast notifications — immediate feedback for key actions ── */
+function ToastHost() {
+  const [toasts, setToasts] = useState([]);
+
+  useEffect(() => {
+    function onToast(e) {
+      const toast = e.detail;
+      setToasts(t => [...t, toast]);
+      setTimeout(() => setToasts(t => t.filter(x => x.id !== toast.id)), 3500);
+    }
+    window.addEventListener("app:toast", onToast);
+    return () => window.removeEventListener("app:toast", onToast);
+  }, []);
+
+  if (toasts.length === 0) return null;
+
+  const colors = { success: C.green, error: C.red, info: C.blue };
+  const icons  = { success: "✅", error: "❌", info: "ℹ️" };
+
+  return (
+    <div style={{ position:"fixed",top:20,right:20,zIndex:1000,display:"flex",flexDirection:"column",gap:8 }}>
+      {toasts.map(t=>(
+        <div key={t.id} style={{ padding:"12px 18px",borderRadius:10,fontSize:13,fontWeight:600,color:"#fff",background:colors[t.type]||C.green,boxShadow:"0 8px 24px rgba(0,0,0,0.18)",maxWidth:340 }}>
+          {icons[t.type]||"✅"} {t.message}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function App() {
   const [view,setView]=useState("checking"); // checking | login | dashboard
   const [user,setUser]=useState(null);
@@ -1462,10 +1689,16 @@ export default function App() {
     setView("login");
   }
 
-  if (view==="checking") return null;
-  if (view==="dashboard" && user) return user.portal==="staff"
-    ? <ParamedicShell onLogout={logout} />
-    : <DashboardShell onLogout={logout} />;
+  if (view==="checking") return <ToastHost />;
 
-  return <LoginPage onLogin={(u)=>{ setUser(u); setView("dashboard"); }} />;
+  return (
+    <>
+      {view==="dashboard" && user ? (
+        user.portal==="staff" ? <ParamedicShell onLogout={logout} /> : <DashboardShell onLogout={logout} />
+      ) : (
+        <LoginPage onLogin={(u)=>{ setUser(u); setView("dashboard"); }} />
+      )}
+      <ToastHost />
+    </>
+  );
 }

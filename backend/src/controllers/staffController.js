@@ -1,0 +1,44 @@
+import Staff from "../models/Staff.js";
+
+export async function list(req, res) {
+  res.json(await Staff.find().lean());
+}
+
+export async function getOne(req, res) {
+  const person = await Staff.findOne({ id: req.params.id }).lean();
+  if (!person) return res.status(404).json({ error: "Staff not found" });
+  res.json(person);
+}
+
+export async function create(req, res) {
+  const { name, phone, role, pattern } = req.body || {};
+  const record = { id: `S-${Date.now()}`, name, phone: phone.replace(/\D/g, ""), role, pattern: pattern || null };
+  await Staff.create(record);
+  res.json(record);
+}
+
+export async function update(req, res) {
+  const { name, phone, role } = req.body || {};
+  const person = await Staff.findOneAndUpdate(
+    { id: req.params.id },
+    { name, phone: phone.replace(/\D/g, ""), role },
+    { new: true }
+  );
+  if (!person) return res.status(404).json({ error: "Staff not found" });
+  res.json(person);
+}
+
+export async function updatePattern(req, res) {
+  const pattern = req.body?.pattern;
+  if (!pattern || typeof pattern !== "object") return res.status(400).json({ error: "pattern object is required" });
+
+  const person = await Staff.findOneAndUpdate({ id: req.params.id }, { pattern }, { new: true });
+  if (!person) return res.status(404).json({ error: "Staff not found" });
+  res.json(person);
+}
+
+export async function remove(req, res) {
+  const result = await Staff.deleteOne({ id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: "Staff not found" });
+  res.json({ message: "Staff member deleted." });
+}

@@ -29,14 +29,22 @@ async function api(path, opts = {}) {
 }
 
 let directorToken
+let staffToken
 
 before(async () => {
-  const { status, body } = await api('/api/auth/login', {
+  const dirLogin = await api('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email: 'director@efar.com.sg', password: 'director123' }),
   })
-  assert.equal(status, 200, 'setup: director login must succeed for the rest of this suite to run')
-  directorToken = body.token
+  assert.equal(dirLogin.status, 200, 'setup: director login must succeed for the rest of this suite to run')
+  directorToken = dirLogin.body.token
+
+  const staffLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: 'kumar.raj@efar.com.sg', password: 'paramedic123' }),
+  })
+  assert.equal(staffLogin.status, 200, 'setup: staff login must succeed for the rest of this suite to run')
+  staffToken = staffLogin.body.token
 })
 
 describe('POST /api/auth/login', () => {
@@ -108,6 +116,51 @@ describe('GET /api/auth/me', () => {
     assert.equal(status, 200)
     assert.equal(body.user.email, 'director@efar.com.sg')
     assert.equal(body.user.portal, 'director')
+  })
+})
+
+describe('role-based authorization (director-only routes reject staff tokens)', () => {
+  it('staff cannot create a staff member (403), director can', async () => {
+    const denied = await api('/api/staff', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${staffToken}` },
+      body: JSON.stringify({ name: 'Should Not Be Created', phone: '6500000002', role: 'EMT' }),
+    })
+    assert.equal(denied.status, 403)
+    assert.match(denied.body.error, /forbidden|permission/i)
+  })
+
+  it('staff cannot approve/reject/delete a leave request (403)', async () => {
+    const approve = await api('/api/leave/approve/LR-does-not-exist', { method: 'POST', headers: { Authorization: `Bearer ${staffToken}` } })
+    assert.equal(approve.status, 403)
+
+    const reject = await api('/api/leave/reject/LR-does-not-exist', { method: 'POST', headers: { Authorization: `Bearer ${staffToken}` } })
+    assert.equal(reject.status, 403)
+
+    const del = await api('/api/leave/LR-does-not-exist', { method: 'DELETE', headers: { Authorization: `Bearer ${staffToken}` } })
+    assert.equal(del.status, 403)
+  })
+
+  it('staff cannot broadcast an emergency (403)', async () => {
+    const { status } = await api('/api/emergency/broadcast', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${staffToken}` },
+      body: JSON.stringify({ date: '2026-08-01', start: '08:00', end: '20:00', ambulance: 'AMB-01' }),
+    })
+    assert.equal(status, 403)
+  })
+
+  it('staff CAN still read staff/leave/shifts/emergency lists (read access is shared)', async () => {
+    for (const path of ['/api/staff', '/api/leave', '/api/shifts', '/api/emergency']) {
+      const { status } = await api(path, { headers: { Authorization: `Bearer ${staffToken}` } })
+      assert.equal(status, 200, `expected 200 reading ${path} as staff`)
+    }
+  })
+
+  it('director is not blocked by role checks on the same routes (gets past 403 to real business logic)', async () => {
+    const { status, body } = await api('/api/leave/approve/LR-does-not-exist', { method: 'POST', headers: { Authorization: `Bearer ${directorToken}` } })
+    assert.equal(status, 404) // 404 "Not found", not 403 — proves the role check passed
+    assert.equal(body.error, 'Not found')
   })
 })
 
@@ -223,6 +276,83 @@ describe('Emergency broadcast validation', () => {
     })
     assert.equal(status, 404)
     assert.equal(body.error, 'Not found')
+  })
+})
+
+describe('Conflict Detection CRUD (full cycle, self-cleaning, director-only)', () => {
+  let createdId
+
+  it('staff cannot even read conflicts (403) — Director-only feature, unlike staff/leave/shifts', async () => {
+    const { status } = await api('/api/conflicts', { headers: { Authorization: `Bearer ${staffToken}` } })
+    assert.equal(status, 403)
+  })
+
+  it('creates a conflict', async () => {
+    const { status, body } = await api('/api/conflicts', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${directorToken}` },
+      body: JSON.stringify({ type: 'Double Booking', staff: 'Test Runner', shift1: 'AMB-01 08:00', shift2: 'AMB-02 09:00', date: '2026-08-01', severity: 'High' }),
+    })
+    assert.equal(status, 200)
+    assert.equal(body.status, 'open')
+    assert.ok(body.id.startsWith('C-'))
+    createdId = body.id
+  })
+
+  it('rejects creation with a missing required field', async () => {
+    const { status, body } = await api('/api/conflicts', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${directorToken}` },
+      body: JSON.stringify({ type: 'Double Booking' }),
+    })
+    assert.equal(status, 400)
+    assert.match(body.error, /required/i)
+  })
+
+  it('rejects creation with an invalid severity', async () => {
+    const { status, body } = await api('/api/conflicts', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${directorToken}` },
+      body: JSON.stringify({ type: 'Double Booking', staff: 'Test Staff', shift1: 'a', shift2: 'b', date: '2026-08-01', severity: 'Critical' }),
+    })
+    assert.equal(status, 400)
+    assert.match(body.error, /one of/i)
+  })
+
+  it('reads the conflict list and finds the created one', async () => {
+    const { status, body } = await api('/api/conflicts', { headers: { Authorization: `Bearer ${directorToken}` } })
+    assert.equal(status, 200)
+    assert.ok(body.some(c => c.id === createdId))
+  })
+
+  it('updates the conflict (resolve)', async () => {
+    const { status, body } = await api(`/api/conflicts/${createdId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${directorToken}` },
+      body: JSON.stringify({ status: 'resolved' }),
+    })
+    assert.equal(status, 200)
+    assert.equal(body.status, 'resolved')
+    assert.ok(body.resolvedAt)
+  })
+
+  it('deletes the conflict', async () => {
+    const { status, body } = await api(`/api/conflicts/${createdId}`, { method: 'DELETE', headers: { Authorization: `Bearer ${directorToken}` } })
+    assert.equal(status, 200)
+    assert.match(body.message, /deleted/i)
+  })
+
+  it('404s reading the now-deleted conflict via update', async () => {
+    const { status } = await api(`/api/conflicts/${createdId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${directorToken}` },
+      body: JSON.stringify({ status: 'open' }),
+    })
+    assert.equal(status, 404)
+  })
+
+  after(async () => {
+    if (createdId) await api(`/api/conflicts/${createdId}`, { method: 'DELETE', headers: { Authorization: `Bearer ${directorToken}` } }).catch(() => {})
   })
 })
 
