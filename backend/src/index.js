@@ -197,6 +197,13 @@ const STEPS = [
     validate(v) {
       if (!v || v.trim().length < 5) return "Please enter a valid date or date range.";
       if (!/\d/.test(v))             return "Date must include numbers.";
+
+      const years = v.match(/\b(20\d{2})\b/g)?.map(Number) ?? [];
+      if (years.length === 0)       return "Please include the year, e.g. 10 Jul 2026.";
+      if (years.some((y) => y > 2026))
+        return `❌ Leave can only be applied for dates in *2026*. "${v.trim()}" falls in a future year — please enter a 2026 date.`;
+      if (years.some((y) => y < 2026))
+        return `❌ Leave can only be applied for dates in *2026*. Please enter a 2026 date.`;
       return null;
     },
     clean: (v) => v.trim(),
