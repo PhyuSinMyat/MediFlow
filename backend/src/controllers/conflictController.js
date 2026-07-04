@@ -1,7 +1,18 @@
 import Conflict from "../models/Conflict.js";
+import { detectConflicts } from "../services/scheduleService.js";
 
 export async function list(req, res) {
   res.json(await Conflict.find().lean());
+}
+
+export async function scan(req, res) {
+  const result = await detectConflicts();
+  res.json({
+    message: result.newConflicts > 0
+      ? `Scan complete — ${result.newConflicts} new conflict(s) found across ${result.scanned} scheduled shift(s).`
+      : `Scan complete — no new conflicts found across ${result.scanned} scheduled shift(s).`,
+    ...result,
+  });
 }
 
 export async function create(req, res) {

@@ -20,6 +20,7 @@ const conflictFields = {
 };
 
 router.get("/", conflictController.list);
+router.post("/scan", conflictController.scan);
 router.post("/", validateBody(conflictFields), conflictController.create);
 router.put("/:id", validateBody({
   type:     { required: false, type: "string", minLength: 2 },

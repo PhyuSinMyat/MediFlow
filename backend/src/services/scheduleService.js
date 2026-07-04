@@ -1,7 +1,9 @@
 import Staff from "../models/Staff.js";
 import Shift from "../models/Shift.js";
 import Meta from "../models/Meta.js";
-import { sendText } from "./whatsappService.js";
+import Conflict from "../models/Conflict.js";
+import { sendText, notifyDirector } from "./whatsappService.js";
+import { emitUpdate } from "./realtimeService.js";
 
 // No manual "assign shift" form and no "release" button — each staff member's
 // recurring weekly pattern (set once in the Employee Database) is projected onto
@@ -65,6 +67,8 @@ export async function runWeeklyScheduleRelease() {
     { key: "lastAutoReleaseWeekStart", value: weekStart },
     { upsert: true }
   );
+
+  await detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
   return { message: `Weekly schedule auto-sent to ${notified} staff.`, weekStart, notified };
 }
 
@@ -99,8 +103,82 @@ export async function scanShiftReminders() {
   return sent;
 }
 
+// ── Auto conflict detection ─────────────────────────────────────────────────
+// Scans every staff member's scheduled shifts for two real hazard classes:
+//   • Double Booking     — two shifts overlap on the same window
+//   • Rest Period Breach — under MIN_REST_HOURS between consecutive shifts
+// Both are genuine fatigue/safety risks for ambulance crews, not just
+// scheduling noise. Detected issues are upserted into the existing Conflict
+// collection under a deterministic id built from the two shift ids, so
+// re-running the scan is idempotent — it never duplicates an open conflict
+// and never re-opens one the Director already resolved.
+const MIN_REST_HOURS = 8;
+
+function toMs(date, time) {
+  const ms = new Date(`${date}T${time}`).getTime();
+  return Number.isNaN(ms) ? null : ms;
+}
+
+async function upsertConflict(record) {
+  const exists = await Conflict.findOne({ id: record.id });
+  if (exists) return false;
+
+  await Conflict.create({ ...record, status: "open" });
+  emitUpdate("conflicts:updated");
+  if (record.severity === "High") {
+    await notifyDirector(
+      `⚠️ *Auto-detected conflict: ${record.type}*\n\n👤 ${record.staff}\n${record.shift1}\nvs\n${record.shift2}`
+    ).catch(() => {});
+  }
+  return true;
+}
+
+export async function detectConflicts() {
+  const shifts = await Shift.find({ status: "scheduled" }).lean();
+  const staff  = await Staff.find().lean();
+  const nameOf = Object.fromEntries(staff.map((s) => [s.id, s.name]));
+
+  const byStaff = {};
+  for (const s of shifts) (byStaff[s.staffId] ??= []).push(s);
+
+  let created = 0;
+  for (const [staffId, list] of Object.entries(byStaff)) {
+    list.sort((a, b) => toMs(a.date, a.start) - toMs(b.date, b.start));
+
+    for (let i = 0; i < list.length - 1; i++) {
+      const a = list[i], b = list[i + 1];
+      const aEnd   = toMs(a.date, a.end);
+      const bStart = toMs(b.date, b.start);
+      if (aEnd === null || bStart === null) continue;
+
+      const staffName = nameOf[staffId] || staffId;
+      const detail1 = `${a.date} ${a.start}–${a.end} · ${a.ambulance}`;
+      const detail2 = `${b.date} ${b.start}–${b.end} · ${b.ambulance}`;
+
+      if (bStart < aEnd) {
+        if (await upsertConflict({
+          id: `AUTO-DB-${a.id}-${b.id}`, type: "Double Booking", staff: staffName,
+          shift1: detail1, shift2: detail2, date: b.date, severity: "High",
+        })) created++;
+        continue;
+      }
+
+      const restHours = (bStart - aEnd) / (1000 * 60 * 60);
+      if (restHours < MIN_REST_HOURS) {
+        if (await upsertConflict({
+          id: `AUTO-RB-${a.id}-${b.id}`, type: "Rest Period Breach", staff: staffName,
+          shift1: detail1, shift2: detail2, date: b.date,
+          severity: restHours < 4 ? "High" : "Medium",
+        })) created++;
+      }
+    }
+  }
+  return { scanned: shifts.length, newConflicts: created };
+}
+
 const WEEKLY_RELEASE_CHECK_MS = 60 * 60 * 1000; // check hourly
 const REMINDER_SCAN_MS        = 5 * 60 * 1000;  // scan every 5 minutes
+const CONFLICT_SCAN_MS        = 15 * 60 * 1000; // scan every 15 minutes
 
 export function startBackgroundJobs() {
   setInterval(() => {
@@ -113,4 +191,10 @@ export function startBackgroundJobs() {
   setInterval(() => {
     scanShiftReminders().catch((err) => console.error("❌ reminder scan error:", err.message));
   }, REMINDER_SCAN_MS);
+
+  setInterval(() => {
+    detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
+  }, CONFLICT_SCAN_MS);
+
+  detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
 }

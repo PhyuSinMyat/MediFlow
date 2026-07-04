@@ -6,6 +6,7 @@ import Session from "../models/Session.js";
 import SessionHistory from "../models/SessionHistory.js";
 import { sendText, sendTemplate, notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
+import { detectConflicts } from "./scheduleService.js";
 
 // ── Bot step definitions ──────────────────────────────────────────────────────
 
@@ -129,6 +130,11 @@ export async function handleEmergencyAccept(phone) {
       date: broadcast.date, start: broadcast.start, end: broadcast.end, ambulance: broadcast.ambulance,
       status: "scheduled", released: true, reminderSent: false,
     });
+
+    // Slotting an emergency shift next to the crew member's existing roster
+    // can breach their rest period even though the eligibility filter already
+    // ruled out same-day double-booking — rescan right away.
+    detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
 
     await sendText(phone,
       `✅ *You're confirmed!*\n\n📅 ${broadcast.date}\n⏰ ${broadcast.start}–${broadcast.end}\n🚑 ${broadcast.ambulance}\n\nThank you for stepping up! 🙏`

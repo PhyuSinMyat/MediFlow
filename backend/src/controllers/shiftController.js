@@ -1,4 +1,5 @@
 import Shift from "../models/Shift.js";
+import { detectConflicts } from "../services/scheduleService.js";
 
 export async function list(req, res) {
   res.json(await Shift.find().lean());
@@ -16,6 +17,11 @@ export async function update(req, res) {
   const shift = await Shift.findOneAndUpdate({ id: req.params.id }, update, { new: true });
   if (!shift) return res.status(404).json({ error: "Shift not found" });
   res.json(shift);
+
+  // Editing a shift's date/time can create or resolve a double-booking or
+  // rest-period breach — rescan right away rather than waiting for the
+  // periodic background scan.
+  detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
 }
 
 export async function remove(req, res) {
