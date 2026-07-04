@@ -79,13 +79,11 @@ function LoginPage({ onLogin }) {
   const [err,setErr]=useState("");
   const [loading,setLoading]=useState(false);
 
-  async function handleLogin(overrideEmail, overridePw) {
-    const loginEmail = overrideEmail ?? email;
-    const loginPw    = overridePw    ?? pw;
-    if(!loginEmail||!loginPw){ setErr("Please enter both email and password."); return; }
+  async function handleLogin() {
+    if(!email||!pw){ setErr("Please enter both email and password."); return; }
 
     setErr(""); setLoading(true);
-    const res = await http.post("/api/auth/login", { email: loginEmail, password: loginPw });
+    const res = await http.post("/api/auth/login", { email, password: pw });
     setLoading(false);
 
     if (res?.error) { setErr(res.error); return; }
@@ -139,17 +137,6 @@ function LoginPage({ onLogin }) {
           </div>
           <button onClick={()=>handleLogin()} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"#6366f1",color:"#fff",fontWeight:600,fontSize:14,border:"none",cursor:"pointer",marginBottom:20 }}>
             {loading ? "Signing in..." : "Sign In"}
-          </button>
-          <div style={{ display:"flex",alignItems:"center",gap:12,marginBottom:14 }}>
-            <div style={{ flex:1,height:1,background:"#e5e7eb" }} />
-            <span style={{ fontSize:11,fontWeight:600,color:"#9ca3af",letterSpacing:"0.08em",whiteSpace:"nowrap" }}>QUICK DEMO ACCESS</span>
-            <div style={{ flex:1,height:1,background:"#e5e7eb" }} />
-          </div>
-          <button onClick={()=>handleLogin("kumar.raj@efar.com.sg","paramedic123")} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"transparent",color:"#6366f1",fontWeight:600,fontSize:14,border:"2px solid #6366f1",cursor:"pointer",marginBottom:12 }}>
-            Sign In as Paramedic / Driver
-          </button>
-          <button onClick={()=>handleLogin("director@efar.com.sg","director123")} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"transparent",color:"#6366f1",fontWeight:600,fontSize:14,border:"2px solid #6366f1",cursor:"pointer" }}>
-            Sign In as Operations Director
           </button>
         </div>
       </div>
@@ -319,25 +306,33 @@ function DirectorMonthlyTab() {
   const now = new Date();
   const [year,setYear]   = useState(now.getFullYear());
   const [month,setMonth] = useState(now.getMonth()+1);
-  const [role,setRole]   = useState("Driver");
-  const [rota,setRota]   = useState(null);
+  const [view,setView]   = useState("calendar"); // "calendar" = combined Driver+Paramedic | "grid" = per-role, editable
+  const [role,setRole]   = useState("Driver");   // which role the grid view shows/edits
+  const [rotas,setRotas] = useState(null);       // { Driver: rota|null, Paramedic: rota|null }
   const [err,setErr]     = useState(null);
+  const [selDay,setSelDay] = useState(null);     // "YYYY-MM-DD" selected in the calendar
   const [editMode,setEditMode] = useState(false);
   const [publishing,setPublishing] = useState(false);
 
   function load() {
-    setRota(null); setErr(null);
-    http.get(`/api/rota?year=${year}&month=${month}&role=${role}`).then(res=>{
-      if (res?.error) setErr(res.error); else setRota(res);
+    setRotas(null); setErr(null); setSelDay(null);
+    Promise.all([
+      http.get(`/api/rota?year=${year}&month=${month}&role=Driver`),
+      http.get(`/api/rota?year=${year}&month=${month}&role=Paramedic`),
+    ]).then(([d,p])=>{
+      const driver    = d && !d.error ? d : null;
+      const paramedic = p && !p.error ? p : null;
+      if (!driver && !paramedic) { setErr(d?.error || "No rota generated for this month"); return; }
+      setRotas({ Driver: driver, Paramedic: paramedic });
     });
   }
-  useEffect(load, [year,month,role]);
+  useEffect(load, [year,month]);
 
   async function editCell(date, slot, current) {
     const next = CELL_CYCLE[(CELL_CYCLE.indexOf(current)+1)%CELL_CYCLE.length];
     const res = await http.put("/api/rota/cell", { year, month, role, date, slot, value: next });
     if (res?.error) { showToast(res.error, "error"); return; }
-    setRota(res);
+    setRotas(r=>({ ...r, [role]: res }));
     if (res.status === "draft") showToast("Edited — schedule is back to DRAFT. Publish again when done.", "info");
   }
 
@@ -363,11 +358,42 @@ function DirectorMonthlyTab() {
   }
 
   const slots = Array.from({length:9},(_,i)=>"D"+(i+1));
-  const published = rota?.status === "published";
+  const rota = rotas?.[role]; // rota shown in the per-role grid view
+  const existing = rotas ? Object.values(rotas).filter(Boolean) : [];
+  const published = existing.length>0 && existing.every(r=>r.status==="published");
+
+  // ── Combined calendar data (both roles merged per date/ambulance) ──
+  const byDate = { Driver:{}, Paramedic:{} };
+  ["Driver","Paramedic"].forEach(r=>{ (rotas?.[r]?.roster||[]).forEach(row=>{ byDate[r][row.date]=row; }); });
+
+  // Everyone rostered on a date: crews per ambulance (slot n = AMB-0n pairs the
+  // Driver and Paramedic of the same slot), plus anyone on approved leave.
+  function crewsFor(dateStr) {
+    const crews = [], onLeave = [];
+    for (let n=1;n<=9;n++){
+      const slot = "D"+n;
+      const entry = { amb:`AMB-0${n}`, slot, standby:n===9 };
+      let working = false;
+      for (const r of ["Driver","Paramedic"]) {
+        const v = byDate[r][dateStr]?.[slot];
+        const name = rotas?.[r]?.slotMap?.[slot]?.name;
+        if (v==="W") { entry[r] = name || slot; working = true; }
+        if (v==="L" && name) onLeave.push({ name, role:r });
+      }
+      if (working) crews.push(entry);
+    }
+    return { crews, onLeave };
+  }
+
+  const firstDay  = new Date(year,month-1,1).getDay();
+  const daysInMo  = new Date(year,month,0).getDate();
+  const calCells  = Array(firstDay).fill(null).concat(Array.from({length:daysInMo},(_,i)=>i+1));
+  while(calCells.length%7) calCells.push(null);
+  const dstr = d => `${year}-${String(month).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
 
   return (
     <>
-      <SCard title={`📋 ${ROTA_MONTHS[month-1]} ${year} — ${role}s`} g={G.indigo}
+      <SCard title={`📋 ${ROTA_MONTHS[month-1]} ${year} — Monthly Schedule`} g={G.indigo}
         sub={
           <div style={{ display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginTop:6 }}>
             <select value={month} onChange={e=>setMonth(+e.target.value)} style={{ padding:"6px 10px",borderRadius:6,border:`1px solid ${C.border}`,fontSize:12.5,background:"#fff" }}>
@@ -376,7 +402,15 @@ function DirectorMonthlyTab() {
             <select value={year} onChange={e=>setYear(+e.target.value)} style={{ padding:"6px 10px",borderRadius:6,border:`1px solid ${C.border}`,fontSize:12.5,background:"#fff" }}>
               {[year-1,year,year+1].filter((v,i,a)=>a.indexOf(v)===i).map(y=><option key={y} value={y}>{y}</option>)}
             </select>
-            {["Driver","Paramedic"].map(r=>(
+            <div style={{ display:"flex",borderRadius:6,overflow:"hidden",border:`1px solid ${C.border}` }}>
+              {[["calendar","📅 Calendar"],["grid","✏️ Role Grid"]].map(([v,label])=>(
+                <button key={v} onClick={()=>setView(v)}
+                  style={{ padding:"6px 14px",border:"none",background:view===v?C.indigo:"#fff",color:view===v?"#fff":C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {view==="grid" && ["Driver","Paramedic"].map(r=>(
               <button key={r} onClick={()=>setRole(r)}
                 style={{ padding:"6px 14px",borderRadius:6,border:`1px solid ${role===r?C.indigo:C.border}`,background:role===r?C.indigo:"#fff",color:role===r?"#fff":C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
                 {r}s
@@ -393,7 +427,11 @@ function DirectorMonthlyTab() {
           </div>
         )}
 
-        {rota && (
+        {!err && !rotas && (
+          <div style={{ textAlign:"center",padding:"40px 0",color:C.muted,fontSize:13 }}>Loading schedule…</div>
+        )}
+
+        {rotas && (
           <>
             {/* Status + actions */}
             <div style={{ display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:14 }}>
@@ -402,20 +440,70 @@ function DirectorMonthlyTab() {
                 {published?"● PUBLISHED — visible to staff":"● DRAFT — hidden from staff"}
               </span>
               <div style={{ flex:1 }} />
-              <button onClick={()=>setEditMode(v=>!v)}
-                style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${editMode?C.indigo:C.border}`,background:editMode?`${C.indigo}12`:"#fff",color:editMode?C.indigo:C.sub,fontSize:12.5,fontWeight:700,cursor:"pointer" }}>
-                {editMode?"✓ Done Editing":"✏️ Edit Schedule"}
-              </button>
-              <button onClick={downloadCsv}
-                style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
-                ⬇ CSV
-              </button>
+              {view==="grid" && (
+                <>
+                  <button onClick={()=>setEditMode(v=>!v)}
+                    style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${editMode?C.indigo:C.border}`,background:editMode?`${C.indigo}12`:"#fff",color:editMode?C.indigo:C.sub,fontSize:12.5,fontWeight:700,cursor:"pointer" }}>
+                    {editMode?"✓ Done Editing":"✏️ Edit Schedule"}
+                  </button>
+                  <button onClick={downloadCsv}
+                    style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
+                    ⬇ CSV
+                  </button>
+                </>
+              )}
               <button onClick={publish} disabled={published||publishing}
                 style={{ padding:"7px 20px",borderRadius:7,border:"none",background:published?C.muted:C.green,color:"#fff",fontSize:12.5,fontWeight:700,cursor:published?"default":"pointer",opacity:publishing?0.6:1 }}>
                 {published?"Published ✓":publishing?"Publishing…":"🚀 Publish Schedule"}
               </button>
             </div>
 
+            {/* ── Combined calendar: Drivers + Paramedics per ambulance, per day ── */}
+            {view==="calendar" && (
+              <>
+                <div style={{ display:"flex",gap:14,flexWrap:"wrap",alignItems:"center",marginBottom:10 }}>
+                  <span style={{ display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.sub }}>
+                    <span style={{ width:10,height:10,borderRadius:2,background:C.indigo,display:"inline-block" }} />Driver
+                  </span>
+                  <span style={{ display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.sub }}>
+                    <span style={{ width:10,height:10,borderRadius:2,background:C.teal,display:"inline-block" }} />Paramedic
+                  </span>
+                  <span style={{ fontSize:11,color:C.muted }}>A1–A9 = AMB-01…AMB-09 (A9 standby) · click a day for the full crew list</span>
+                </div>
+                <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:3 }}>
+                  {DAY_NAMES.map(d=><div key={d} style={{ textAlign:"center",fontSize:11,fontWeight:600,color:C.muted,padding:"4px 0" }}>{d}</div>)}
+                </div>
+                <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3 }}>
+                  {calCells.map((day,i)=>{
+                    if(!day) return <div key={`e${i}`} />;
+                    const date = dstr(day);
+                    const { crews } = crewsFor(date);
+                    const isSel = selDay===date;
+                    return (
+                      <div key={date} onClick={()=>setSelDay(isSel?null:date)}
+                        style={{ minHeight:100,borderRadius:8,padding:"5px 6px",background:isSel?`${C.indigo}14`:(crews.length?"#fff":"#f9fafb"),border:`1.5px solid ${isSel?C.indigo:C.border}`,cursor:"pointer",overflow:"hidden" }}>
+                        <div style={{ fontSize:11,fontWeight:700,color:C.text,marginBottom:3 }}>{day}</div>
+                        {crews.length===0 && <div style={{ fontSize:9.5,color:C.muted }}>No crews rostered</div>}
+                        {crews.map(c=>(
+                          <div key={c.amb} style={{ display:"flex",gap:4,alignItems:"baseline",whiteSpace:"nowrap",overflow:"hidden",lineHeight:1.55 }}>
+                            <span style={{ fontSize:8.5,fontWeight:800,color:C.text,flexShrink:0 }}>{c.amb.replace("AMB-0","A")}</span>
+                            <span style={{ fontSize:8.5,fontWeight:600,color:C.indigo,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Driver||"—"}</span>
+                            <span style={{ fontSize:8.5,fontWeight:600,color:C.teal,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Paramedic||"—"}</span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {view==="grid" && !rota && (
+              <div style={{ textAlign:"center",padding:"30px 0",color:C.muted,fontSize:13 }}>No {role} rota generated for this month yet.</div>
+            )}
+
+            {view==="grid" && rota && (
+              <>
             {editMode && (
               <div style={{ fontSize:12,color:C.indigo,background:`${C.indigo}08`,border:`1px solid ${C.indigo}25`,borderRadius:8,padding:"8px 12px",marginBottom:12 }}>
                 Edit mode: click any cell to cycle its value → Working (W) → Rest (—) → Public Holiday (PH) → Leave (L). Edits put the schedule back into draft.
@@ -486,9 +574,42 @@ function DirectorMonthlyTab() {
                 );
               })}
             </div>
+              </>
+            )}
           </>
         )}
       </SCard>
+
+      {/* Day detail — full crew list for the selected calendar day */}
+      {view==="calendar" && selDay && rotas && (()=>{
+        const { crews, onLeave } = crewsFor(selDay);
+        const d = new Date(selDay+"T00:00:00");
+        return (
+          <SCard title={`🚑 Crews on ${d.toLocaleDateString("en-SG",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}`} g={G.indigo}>
+            {crews.length===0 ? (
+              <div style={{ fontSize:13,color:C.muted }}>No crews rostered on this day.</div>
+            ) : (
+              <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
+                <thead><tr>{["Ambulance","Driver","Paramedic"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {crews.map(c=>(
+                    <tr key={c.amb}>
+                      <td style={{ ...TD,fontWeight:700,color:C.text }}>{c.amb}{c.standby && <span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</td>
+                      <td style={TD}>{c.Driver ? <><span style={{ fontWeight:600,color:C.text }}>{c.Driver}</span> <Badge label="Driver" color={C.indigo} /></> : <span style={{ color:C.muted }}>—</span>}</td>
+                      <td style={TD}>{c.Paramedic ? <><span style={{ fontWeight:600,color:C.text }}>{c.Paramedic}</span> <Badge label="Paramedic" color={C.teal} /></> : <span style={{ color:C.muted }}>—</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {onLeave.length>0 && (
+              <div style={{ marginTop:12,fontSize:12,color:C.sub }}>
+                🌴 On approved leave: {onLeave.map(p=>`${p.name} (${p.role})`).join(", ")}
+              </div>
+            )}
+          </SCard>
+        );
+      })()}
     </>
   );
 }
@@ -1194,8 +1315,9 @@ function EmployeesTab() {
 /* ═══════════════════════════════
    DASHBOARD SHELL
    ═══════════════════════════════ */
-function DashboardShell({ onLogout }) {
+function DashboardShell({ user, onLogout }) {
   const [tab,setTab]=useState("dashboard");
+  const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
   const content = { dashboard:<DashboardTab/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",conflicts:"Conflict Detection",employees:"Employee Database" };
@@ -1235,7 +1357,7 @@ function DashboardShell({ onLogout }) {
           <div style={{ position:"relative" }} onClick={e=>{ e.stopPropagation(); setShowSignOut(v=>!v); }}>
             <div style={{ display:"flex",alignItems:"center",gap:8,cursor:"pointer",padding:"4px 6px",borderRadius:8,transition:"background 0.15s" }}>
               <div style={{ textAlign:"right" }}>
-                <div style={{ fontSize:12,fontWeight:600,color:C.text }}>MediFlow</div>
+                <div style={{ fontSize:12,fontWeight:600,color:C.text }}>{directorName}</div>
                 <div style={{ fontSize:10,color:C.muted }}>Operations Director</div>
               </div>
               <div style={{ width:34,height:34,borderRadius:"50%",background:C.indigo,display:"flex",alignItems:"center",justifyContent:"center" }}>
@@ -1245,7 +1367,7 @@ function DashboardShell({ onLogout }) {
             {showSignOut && (
               <div style={{ position:"absolute",top:"calc(100% + 6px)",right:0,background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:10,boxShadow:"0 8px 24px rgba(0,0,0,0.12)",minWidth:160,zIndex:100,overflow:"hidden" }}>
                 <div style={{ padding:"10px 14px 6px",borderBottom:`1px solid ${C.border}` }}>
-                  <div style={{ fontSize:11,fontWeight:600,color:C.text }}>MediFlow</div>
+                  <div style={{ fontSize:11,fontWeight:600,color:C.text }}>{directorName}</div>
                   <div style={{ fontSize:10,color:C.muted }}>Operations Director</div>
                 </div>
                 <div style={{ padding:"6px" }}>
@@ -1273,12 +1395,6 @@ function DashboardShell({ onLogout }) {
 /* ═══════════════════════════════
    PARAMEDIC / DRIVER PORTAL
    ═══════════════════════════════ */
-const MOCK_STAFF = {
-  name:"John Tan", role:"Paramedic", station:"Bedok Station",
-  employeeId:"EMP-0124", email:"johntan@efar.com.sg",
-  phone:"+65 9123 4567", emergencyContact:"Venkatesh R · +65 8765 4321",
-};
-
 const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const DAY_NAMES   = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
@@ -1535,7 +1651,8 @@ function PaLeaveTab({ staff }) {
   const [loading, setLoading]       = useState(true);
 
   useEffect(() => {
-    const myPhone = staff.phone.replace(/\D/g, "");
+    const myPhone = (staff.phone || "").replace(/\D/g, "");
+    if (!myPhone) { setMyRequests([]); setLoading(false); return; } // staff record still loading / no phone on file
     http.get("/api/leave")
       .then(data => setMyRequests(data.filter(r => r.phone === myPhone)))
       .finally(() => setLoading(false));
@@ -1896,16 +2013,34 @@ const PA_TABS = [
   { id:"settings",  label:"Settings"        },
 ];
 
-function ParamedicShell({ onLogout }) {
+function ParamedicShell({ user, onLogout }) {
   const [tab,setTab] = useState("dashboard");
   const [showSignOut,setShowSignOut] = useState(false);
+  const [staffRec,setStaffRec] = useState(null); // Staff record from the DB (phone, etc.)
+
+  useEffect(() => {
+    if (!user?.staffId) return;
+    http.get(`/api/staff/${user.staffId}`).then(res => { if (res && !res.error) setStaffRec(res); });
+  }, [user?.staffId]);
+
+  // Real identity comes from the logged-in account + their Staff record;
+  // station/emergency contact aren't stored in the DB yet, so keep defaults.
+  const staff = {
+    name:  user?.name  || staffRec?.name || "Staff Member",
+    role:  user?.role  || staffRec?.role || "Staff",
+    email: user?.email || "—",
+    employeeId: user?.staffId || "—",
+    phone: staffRec?.phone ? String(staffRec.phone) : "",
+    station: "Bedok Station",
+    emergencyContact: "—",
+  };
 
   function renderContent() {
-    if(tab==="dashboard") return <PaDashboardTab staff={MOCK_STAFF} />;
+    if(tab==="dashboard") return <PaDashboardTab staff={staff} />;
     if(tab==="schedule")  return <PaScheduleTab />;
-    if(tab==="profile")   return <PaProfileTab staff={MOCK_STAFF} />;
+    if(tab==="profile")   return <PaProfileTab staff={staff} />;
     if(tab==="settings")  return <PaSettingsTab />;
-    if(tab==="leave")     return <PaLeaveTab staff={MOCK_STAFF} />;
+    if(tab==="leave")     return <PaLeaveTab staff={staff} />;
   }
 
   const titles = { dashboard:"My Dashboard",schedule:"Monthly Schedule",leave:"Apply for Leave",profile:"My Profile",settings:"Settings" };
@@ -1918,8 +2053,8 @@ function ParamedicShell({ onLogout }) {
           <div style={{ width:38,height:38,borderRadius:"50%",background:"rgba(255,255,255,0.15)",marginBottom:8,display:"flex",alignItems:"center",justifyContent:"center" }}>
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><line x1="7" y1="1" x2="7" y2="13"/><line x1="1" y1="7" x2="13" y2="7"/></svg>
           </div>
-          <div style={{ fontSize:13,fontWeight:700,color:"#ffffff",lineHeight:1.2 }}>{MOCK_STAFF.name}</div>
-          <div style={{ fontSize:10.5,color:"rgba(255,255,255,0.4)",marginTop:2 }}>{MOCK_STAFF.role} · {MOCK_STAFF.station}</div>
+          <div style={{ fontSize:13,fontWeight:700,color:"#ffffff",lineHeight:1.2 }}>{staff.name}</div>
+          <div style={{ fontSize:10.5,color:"rgba(255,255,255,0.4)",marginTop:2 }}>{staff.role} · {staff.station}</div>
         </div>
         <nav style={{ flex:1,padding:"10px 8px" }}>
           {PA_TABS.map(t=>(
@@ -1938,8 +2073,8 @@ function ParamedicShell({ onLogout }) {
           <div style={{ position:"relative" }} onClick={e=>{ e.stopPropagation(); setShowSignOut(v=>!v); }}>
             <div style={{ display:"flex",alignItems:"center",gap:8,cursor:"pointer",padding:"4px 6px",borderRadius:8 }}>
               <div style={{ textAlign:"right" }}>
-                <div style={{ fontSize:12,fontWeight:600,color:C.text }}>{MOCK_STAFF.name}</div>
-                <div style={{ fontSize:10,color:C.muted }}>{MOCK_STAFF.role}</div>
+                <div style={{ fontSize:12,fontWeight:600,color:C.text }}>{staff.name}</div>
+                <div style={{ fontSize:10,color:C.muted }}>{staff.role}</div>
               </div>
               <div style={{ width:34,height:34,borderRadius:"50%",background:C.indigo,display:"flex",alignItems:"center",justifyContent:"center" }}>
                 <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><line x1="7" y1="1" x2="7" y2="13"/><line x1="1" y1="7" x2="13" y2="7"/></svg>
@@ -1949,8 +2084,8 @@ function ParamedicShell({ onLogout }) {
             {showSignOut && (
               <div style={{ position:"absolute",top:"calc(100% + 6px)",right:0,background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:10,boxShadow:"0 8px 24px rgba(0,0,0,0.12)",minWidth:160,zIndex:100,overflow:"hidden" }}>
                 <div style={{ padding:"10px 14px 6px",borderBottom:`1px solid ${C.border}` }}>
-                  <div style={{ fontSize:11,fontWeight:600,color:C.text }}>{MOCK_STAFF.name}</div>
-                  <div style={{ fontSize:10,color:C.muted }}>{MOCK_STAFF.role}</div>
+                  <div style={{ fontSize:11,fontWeight:600,color:C.text }}>{staff.name}</div>
+                  <div style={{ fontSize:10,color:C.muted }}>{staff.role}</div>
                 </div>
                 <div style={{ padding:"6px" }}>
                   <button onClick={onLogout} style={{ width:"100%",padding:"8px 10px",borderRadius:7,border:"none",background:"transparent",color:"#e53e3e",fontSize:12,fontWeight:500,cursor:"pointer",display:"flex",alignItems:"center",gap:7,textAlign:"left" }}>
@@ -2044,7 +2179,7 @@ export default function App() {
   return (
     <>
       {view==="dashboard" && user ? (
-        user.portal==="staff" ? <ParamedicShell onLogout={logout} /> : <DashboardShell onLogout={logout} />
+        user.portal==="staff" ? <ParamedicShell user={user} onLogout={logout} /> : <DashboardShell user={user} onLogout={logout} />
       ) : (
         <LoginPage onLogin={(u)=>{ setUser(u); setView("dashboard"); }} />
       )}
