@@ -442,6 +442,7 @@ function ConflictsTab() {
   const [loading, setLoading]     = useState(true);
   const [form, setForm]           = useState(BLANK_CONFLICT);
   const [saving, setSaving]       = useState(false);
+  const [scanning, setScanning]   = useState(false);
 
   const [editingConflict, setEditingConflict] = useState(null); // conflict object being edited, or null
   const [editDraft, setEditDraft] = useState(BLANK_CONFLICT);
@@ -452,6 +453,23 @@ function ConflictsTab() {
     http.get("/api/conflicts").then(data => { setConflicts(data); setLoading(false); }).catch(() => setLoading(false));
   }
   useEffect(() => { fetchConflicts(); }, []);
+
+  // The background job already scans automatically every 15 minutes and
+  // after any shift change — this listener just keeps the table live when
+  // that happens instead of requiring a manual refresh.
+  useEffect(() => {
+    socket.on("conflicts:updated", fetchConflicts);
+    return () => socket.off("conflicts:updated", fetchConflicts);
+  }, []);
+
+  async function runScan() {
+    setScanning(true);
+    const res = await http.post("/api/conflicts/scan");
+    setScanning(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message, res.newConflicts > 0 ? "success" : "info");
+    fetchConflicts();
+  }
 
   async function addConflict(e) {
     e.preventDefault();
@@ -558,7 +576,12 @@ function ConflictsTab() {
         </form>
       </SCard>
 
-      <SCard title="⚠️ Scheduling Conflicts" sub="Manually logged conflicts requiring attention" g={G.orange}>
+      <SCard title="⚠️ Scheduling Conflicts" sub="Auto-detected double-bookings and rest-period breaches, plus anything logged manually above" g={G.orange}>
+        <div style={{ display:"flex",justifyContent:"flex-end",marginBottom:14 }}>
+          <button onClick={runScan} disabled={scanning} style={{ padding:"8px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
+            {scanning ? "Scanning..." : "🔍 Run Auto-Detection Now"}
+          </button>
+        </div>
         {loading ? (
           <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>Loading...</div>
         ) : conflicts.length===0 ? (
