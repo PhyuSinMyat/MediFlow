@@ -6,7 +6,7 @@
 
 import Staff from "../models/Staff.js";
 import Roster from "../models/Roster.js";
-import { getISOWeek, getDayName, getWorkingGroup, getGroupMembers } from "../utils/rotaUtils.js";
+import { getISOWeek, getDayName, getWorkingGroup, getGroupMembers } from "../../utils/rotaUtils.js";
 import { allocatePublicHolidays, allocateStandbyPublicHolidays } from "./rotaHolidayService.js";
 
 // ── Pure generation logic (same rules as the assignment spec) ─────────────
@@ -127,7 +127,7 @@ export function calculateSummary(roster) {
 // ── Persistence + staff mapping (new — this is the FSA integration) ───────
 
 import LeaveRequest from "../models/LeaveRequest.js";
-import { parseLeaveDates } from "../utils/rotaLeaveDates.js";
+import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 
 // Shift pattern shown to staff: groups alternate Morning/Night by ISO week
 // (matches the design: week 1 morning 08:00-20:00, week 2 night 20:00-08:00...).

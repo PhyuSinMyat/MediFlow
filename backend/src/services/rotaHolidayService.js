@@ -5,7 +5,7 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { getGroupMembers } from "../utils/rotaUtils.js";
+import { getGroupMembers } from "../../utils/rotaUtils.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 

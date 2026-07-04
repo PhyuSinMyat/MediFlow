@@ -7,7 +7,7 @@
 import {
   generateMonth, getSavedRota, editRotaCell, publishMonth, getMyMonth,
 } from "../services/rotaService.js";
-import { rosterToCSV } from "../utils/rotaCsvUtils.js";
+import { rosterToCSV } from "../../utils/rotaCsvUtils.js";
 import { queryRosterWithAI } from "../services/rotaAiService.js";
 
 function parseYearMonth(source) {
