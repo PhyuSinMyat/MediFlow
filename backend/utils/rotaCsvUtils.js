@@ -1,66 +1,29 @@
-// services/rotaAiService.js
-// Optional AI analysis of a generated rota (ported from Schedule-main's
-// aiService.js). Rewritten to use the built-in fetch API against
-// OpenRouter's OpenAI-compatible REST endpoint, so no `openai` npm package
-// needs to be added to this project. Requires OPENROUTER_API_KEY in .env.
+// utils/rotaCsvUtils.js
+// CSV conversion for the auto-rota (ported from Schedule-main's csvUtils.js).
+// Enhancement: if a slotMap is provided, slot columns are labelled with the
+// real staff member's name, e.g. "D1 (Marcus Ho)".
 
-export async function queryRosterWithAI(roster, summary, question) {
-  if (!process.env.OPENROUTER_API_KEY) {
-    throw new Error("AI query unavailable: OPENROUTER_API_KEY is not set in .env");
-  }
+function slotLabel(slotKey, slotMap) {
+  const mapped = slotMap && slotMap[slotKey];
+  return mapped ? `${slotKey} (${mapped.name})` : slotKey;
+}
 
-  const rosterDataString = JSON.stringify(roster, null, 2);
+export function rosterToCSV(roster, summary, slotMap = {}) {
+  const slotKeys = [];
+  for (let i = 1; i <= 9; i++) slotKeys.push("D" + i);
 
-  const systemPrompt = [
-    "You are a data analyst for a staff work roster. Analyze ONLY the provided data.",
-    "",
-    "DATA LEGEND:",
-    '- "W" = Working day',
-    '- "PH" = Public Holiday (staff member is off)',
-    "- Empty/blank = Off day",
-    "- D1-D9 are staff slot IDs",
-    "",
-    "ANALYSIS INSTRUCTIONS:",
-    '1. Count EXACTLY how many "W", "PH", and off days each slot has',
-    "2. Count weekend days (Saturday/Sunday worked) per slot",
-    "3. Report ONLY facts with specific numbers from the data",
-    "4. Do NOT assume patterns - state what you actually see",
-    "",
-    "FULL ROSTER DATA:",
-    rosterDataString,
-    "",
-    "RESPONSE FORMAT:",
-    "- Start with a brief 1-2 sentence summary",
-    "- Then provide key findings as bullet points (•)",
-    "- Each bullet point should have specific numbers",
-  ].join("\n");
+  const headers = ["Date", "Day", "WOY", ...slotKeys.map((k) => slotLabel(k, slotMap))];
+  let csv = headers.join(",") + "\n";
 
-  const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-      "X-Title": "EFAR Auto-Rota",
-    },
-    body: JSON.stringify({
-      model: process.env.AI_MODEL || "openai/gpt-oss-120b:free",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: question },
-      ],
-      temperature: 0.3,
-      max_tokens: 800,
-    }),
+  roster.forEach((row) => {
+    const line = [row.date, row.day, row.WOY, ...slotKeys.map((k) => row[k])].join(",");
+    csv += line + "\n";
   });
 
-  if (!resp.ok) {
-    const text = await resp.text().catch(() => "");
-    throw new Error(`AI query failed: HTTP ${resp.status} ${text.slice(0, 200)}`);
-  }
+  csv += "\nSummary\nSlot,Working Days,Off Days\n";
+  slotKeys.forEach((k) => {
+    csv += `${slotLabel(k, slotMap)},${summary[k].workingDays},${summary[k].offDays}\n`;
+  });
 
-  const data = await resp.json();
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) throw new Error("AI query failed: no content in response");
-
-  return content;
+  return csv;
 }

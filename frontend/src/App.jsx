@@ -175,6 +175,7 @@ const TAB_ICONS = {
 const TABS = [
   { id:"dashboard",  label:"Dashboard" },
   { id:"scheduler",  label:"Auto Scheduler" },
+  { id:"monthly",    label:"Monthly Schedule" },
   { id:"leave",      label:"Leave & Emergency" },
   { id:"conflicts",  label:"Conflict Detection" },
   { id:"employees",  label:"Employee Database" },
@@ -194,18 +195,301 @@ function DashboardTab() {
     </div>
   );
 }
-function SchedulerTab() {
+/* ═══════════════════════════════
+   AUTO SCHEDULER (Ops Director) — generates the monthly rota via /api/rota
+   ═══════════════════════════════ */
+const ROTA_MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+
+// Visible pipeline of what the backend is actually doing during generation —
+// reading staff + approved leave from MongoDB, applying the rotation rules.
+const GEN_STEPS = [
+  "Reading staff database (Drivers & Paramedics)…",
+  "Loading approved leave requests from database…",
+  "Applying 4-group weekend rotation (ISO weeks)…",
+  "Adding Friday/Monday rest days around weekend shifts…",
+  "Allocating flexible public holidays (Tue/Wed/Thu)…",
+  "Applying standby (D9) holiday & leave-cover rules…",
+  "Saving draft rota to database…",
+];
+
+function SchedulerTab({ goToMonthly }) {
+  const now = new Date();
+  const [year,setYear]   = useState(now.getFullYear());
+  const [month,setMonth] = useState(now.getMonth()+1); // 1-12
+  const [running,setRunning] = useState(false);
+  const [stepIdx,setStepIdx] = useState(-1);
+  const [result,setResult]   = useState(null);
+
+  async function generate() {
+    setRunning(true); setResult(null); setStepIdx(0);
+    // Animate through the pipeline steps while the request runs
+    const timer = setInterval(()=>setStepIdx(i=>Math.min(i+1, GEN_STEPS.length-1)), 550);
+    const res = await http.post("/api/rota/generate", { year, month });
+    clearInterval(timer);
+    setStepIdx(GEN_STEPS.length-1);
+    setTimeout(()=>{
+      setRunning(false); setStepIdx(-1);
+      if (res?.error) { showToast(res.error, "error"); return; }
+      setResult(res);
+      showToast(`Draft schedule generated for ${ROTA_MONTHS[month-1]} ${year}.`, "success");
+    }, 450);
+  }
+
+  const mappedCount = (rota) => Object.keys(rota?.slotMap||{}).length;
+  const leaveDays   = (rota) => Object.values(rota?.summary||{}).reduce((a,s)=>a+(s.leaveDays||0),0);
+
   return (
-    <div style={{ display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:360,textAlign:"center" }}>
-      <div style={{ fontSize:56,marginBottom:20,opacity:0.15 }}>🗓</div>
-      <div style={{ fontSize:20,fontWeight:700,color:C.text,marginBottom:8 }}>Auto Scheduler</div>
-      <div style={{ fontSize:13.5,color:C.muted,maxWidth:380,lineHeight:1.7,marginBottom:24 }}>
-        AI-powered scheduling will automatically assign manpower based on availability, demand patterns, and operational constraints.
-      </div>
-      <div style={{ padding:"8px 22px",borderRadius:20,background:`${C.indigo}12`,border:`1px solid ${C.indigo}40`,fontSize:12.5,fontWeight:600,color:C.indigo }}>
-        Coming Soon — Week 15
-      </div>
-    </div>
+    <>
+      <SCard title="🗓 Generate Monthly Schedule" g={G.indigo}
+        sub="Generates the full month for Drivers and Paramedics using the 4-group weekend rotation, public-holiday allocation and approved-leave data — saved as a DRAFT until you publish it.">
+        <div style={{ display:"flex",gap:12,alignItems:"flex-end",flexWrap:"wrap",marginBottom:18 }}>
+          <div>
+            <div style={{ fontSize:11,fontWeight:600,color:C.muted,marginBottom:4 }}>MONTH</div>
+            <select value={month} onChange={e=>setMonth(+e.target.value)} disabled={running}
+              style={{ padding:"9px 12px",borderRadius:8,border:`1px solid ${C.border}`,fontSize:13,background:"#fff" }}>
+              {ROTA_MONTHS.map((m,i)=><option key={m} value={i+1}>{m}</option>)}
+            </select>
+          </div>
+          <div>
+            <div style={{ fontSize:11,fontWeight:600,color:C.muted,marginBottom:4 }}>YEAR</div>
+            <select value={year} onChange={e=>setYear(+e.target.value)} disabled={running}
+              style={{ padding:"9px 12px",borderRadius:8,border:`1px solid ${C.border}`,fontSize:13,background:"#fff" }}>
+              {[year-1,year,year+1].filter((v,i,a)=>a.indexOf(v)===i).map(y=><option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+          <button onClick={generate} disabled={running}
+            style={{ padding:"10px 26px",borderRadius:8,border:"none",background:running?C.muted:C.indigo,color:"#fff",fontWeight:700,fontSize:13.5,cursor:running?"default":"pointer" }}>
+            {running ? "Generating…" : "⚡ Generate Schedule"}
+          </button>
+        </div>
+
+        {running && (
+          <div style={{ borderRadius:10,border:`1px solid ${C.indigo}30`,background:`${C.indigo}06`,padding:"14px 18px" }}>
+            {GEN_STEPS.map((s,i)=>(
+              <div key={s} style={{ display:"flex",alignItems:"center",gap:9,padding:"4px 0",fontSize:12.5,
+                color:i<stepIdx?C.green:i===stepIdx?C.indigo:C.muted,fontWeight:i===stepIdx?700:500,opacity:i>stepIdx?0.45:1 }}>
+                <span style={{ width:16,textAlign:"center" }}>{i<stepIdx?"✓":i===stepIdx?"◌":"·"}</span>{s}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {result && (
+          <div style={{ borderRadius:10,border:`1px solid ${C.green}40`,background:`${C.green}08`,padding:"16px 18px" }}>
+            <div style={{ fontSize:14,fontWeight:800,color:C.green,marginBottom:10 }}>
+              ✅ Draft generated for {ROTA_MONTHS[month-1]} {year}
+            </div>
+            <div style={{ display:"flex",gap:20,flexWrap:"wrap",marginBottom:14 }}>
+              {[["Drivers mapped to slots", mappedCount(result.driver)],
+                ["Paramedics mapped to slots", mappedCount(result.paramedic)],
+                ["Days in roster", result.driver?.roster?.length||0],
+                ["Approved-leave days applied", leaveDays(result.driver)+leaveDays(result.paramedic)]].map(([l,v])=>(
+                <div key={l}>
+                  <div style={{ fontSize:20,fontWeight:800,color:C.text }}>{v}</div>
+                  <div style={{ fontSize:11,color:C.muted }}>{l}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{ fontSize:12,color:C.sub,marginBottom:12 }}>
+              Status: <strong style={{ color:"#d97706" }}>DRAFT — not visible to staff.</strong> Review it in Monthly Schedule, edit if needed, then publish.
+            </div>
+            <button onClick={goToMonthly}
+              style={{ padding:"9px 20px",borderRadius:8,border:"none",background:C.indigo,color:"#fff",fontWeight:700,fontSize:13,cursor:"pointer" }}>
+              Review in Monthly Schedule →
+            </button>
+          </div>
+        )}
+      </SCard>
+    </>
+  );
+}
+
+/* ═══════════════════════════════
+   MONTHLY SCHEDULE (Ops Director) — review, edit, publish
+   ═══════════════════════════════ */
+const CELL_STYLES = {
+  "W":  { label:"W",   bg:"#6366f1", fg:"#fff",    title:"Working" },
+  "PH": { label:"PH",  bg:"#0d9488", fg:"#fff",    title:"Public Holiday (off)" },
+  "L":  { label:"L",   bg:"#16a34a", fg:"#fff",    title:"Approved Leave" },
+  "":   { label:"—",   bg:"#f3f4f6", fg:"#9ca3af", title:"Rest day" },
+};
+const CELL_CYCLE = ["W","","PH","L"];
+
+function DirectorMonthlyTab() {
+  const now = new Date();
+  const [year,setYear]   = useState(now.getFullYear());
+  const [month,setMonth] = useState(now.getMonth()+1);
+  const [role,setRole]   = useState("Driver");
+  const [rota,setRota]   = useState(null);
+  const [err,setErr]     = useState(null);
+  const [editMode,setEditMode] = useState(false);
+  const [publishing,setPublishing] = useState(false);
+
+  function load() {
+    setRota(null); setErr(null);
+    http.get(`/api/rota?year=${year}&month=${month}&role=${role}`).then(res=>{
+      if (res?.error) setErr(res.error); else setRota(res);
+    });
+  }
+  useEffect(load, [year,month,role]);
+
+  async function editCell(date, slot, current) {
+    const next = CELL_CYCLE[(CELL_CYCLE.indexOf(current)+1)%CELL_CYCLE.length];
+    const res = await http.put("/api/rota/cell", { year, month, role, date, slot, value: next });
+    if (res?.error) { showToast(res.error, "error"); return; }
+    setRota(res);
+    if (res.status === "draft") showToast("Edited — schedule is back to DRAFT. Publish again when done.", "info");
+  }
+
+  async function publish() {
+    if (!confirm(`Publish the ${ROTA_MONTHS[month-1]} ${year} schedule?\n\nDrivers AND Paramedics will be published together, and all staff will be able to see their shifts.`)) return;
+    setPublishing(true);
+    const res = await http.post("/api/rota/publish", { year, month });
+    setPublishing(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Schedule published.", "success");
+    load();
+  }
+
+  async function downloadCsv() {
+    const resp = await fetch(`/api/rota/csv?year=${year}&month=${month}&role=${role}`,
+      { headers: { Authorization: `Bearer ${http.getToken()}` } });
+    if (!resp.ok) { showToast("CSV download failed", "error"); return; }
+    const blob = await resp.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `rota-${role.toLowerCase()}-${year}-${month}.csv`;
+    a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  const slots = Array.from({length:9},(_,i)=>"D"+(i+1));
+  const published = rota?.status === "published";
+
+  return (
+    <>
+      <SCard title={`📋 ${ROTA_MONTHS[month-1]} ${year} — ${role}s`} g={G.indigo}
+        sub={
+          <div style={{ display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginTop:6 }}>
+            <select value={month} onChange={e=>setMonth(+e.target.value)} style={{ padding:"6px 10px",borderRadius:6,border:`1px solid ${C.border}`,fontSize:12.5,background:"#fff" }}>
+              {ROTA_MONTHS.map((m,i)=><option key={m} value={i+1}>{m}</option>)}
+            </select>
+            <select value={year} onChange={e=>setYear(+e.target.value)} style={{ padding:"6px 10px",borderRadius:6,border:`1px solid ${C.border}`,fontSize:12.5,background:"#fff" }}>
+              {[year-1,year,year+1].filter((v,i,a)=>a.indexOf(v)===i).map(y=><option key={y} value={y}>{y}</option>)}
+            </select>
+            {["Driver","Paramedic"].map(r=>(
+              <button key={r} onClick={()=>setRole(r)}
+                style={{ padding:"6px 14px",borderRadius:6,border:`1px solid ${role===r?C.indigo:C.border}`,background:role===r?C.indigo:"#fff",color:role===r?"#fff":C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
+                {r}s
+              </button>
+            ))}
+          </div>
+        }>
+
+        {err && (
+          <div style={{ textAlign:"center",padding:"40px 0",color:C.muted }}>
+            <div style={{ fontSize:40,opacity:0.2,marginBottom:12 }}>🗓</div>
+            <div style={{ fontSize:14,fontWeight:600,color:C.sub,marginBottom:4 }}>{err}</div>
+            <div style={{ fontSize:12 }}>Generate it first from the Auto Scheduler tab.</div>
+          </div>
+        )}
+
+        {rota && (
+          <>
+            {/* Status + actions */}
+            <div style={{ display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:14 }}>
+              <span style={{ padding:"4px 12px",borderRadius:14,fontSize:11.5,fontWeight:800,letterSpacing:"0.04em",
+                background:published?`${C.green}15`:"#fef3c7",color:published?C.green:"#d97706",border:`1px solid ${published?C.green+"50":"#fcd34d"}` }}>
+                {published?"● PUBLISHED — visible to staff":"● DRAFT — hidden from staff"}
+              </span>
+              <div style={{ flex:1 }} />
+              <button onClick={()=>setEditMode(v=>!v)}
+                style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${editMode?C.indigo:C.border}`,background:editMode?`${C.indigo}12`:"#fff",color:editMode?C.indigo:C.sub,fontSize:12.5,fontWeight:700,cursor:"pointer" }}>
+                {editMode?"✓ Done Editing":"✏️ Edit Schedule"}
+              </button>
+              <button onClick={downloadCsv}
+                style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
+                ⬇ CSV
+              </button>
+              <button onClick={publish} disabled={published||publishing}
+                style={{ padding:"7px 20px",borderRadius:7,border:"none",background:published?C.muted:C.green,color:"#fff",fontSize:12.5,fontWeight:700,cursor:published?"default":"pointer",opacity:publishing?0.6:1 }}>
+                {published?"Published ✓":publishing?"Publishing…":"🚀 Publish Schedule"}
+              </button>
+            </div>
+
+            {editMode && (
+              <div style={{ fontSize:12,color:C.indigo,background:`${C.indigo}08`,border:`1px solid ${C.indigo}25`,borderRadius:8,padding:"8px 12px",marginBottom:12 }}>
+                Edit mode: click any cell to cycle its value → Working (W) → Rest (—) → Public Holiday (PH) → Leave (L). Edits put the schedule back into draft.
+              </div>
+            )}
+
+            {/* Legend */}
+            <div style={{ display:"flex",gap:14,flexWrap:"wrap",marginBottom:10 }}>
+              {Object.entries(CELL_STYLES).map(([k,s])=>(
+                <span key={k||"off"} style={{ display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.sub }}>
+                  <span style={{ width:14,height:14,borderRadius:3,background:s.bg,display:"inline-block" }} />{s.title}
+                </span>
+              ))}
+            </div>
+
+            {/* Grid */}
+            <div style={{ overflowX:"auto" }}>
+              <table style={{ borderCollapse:"separate",borderSpacing:2,width:"100%",fontSize:11.5 }}>
+                <thead>
+                  <tr>
+                    <th style={{ textAlign:"left",padding:"6px 8px",color:C.muted,fontSize:10.5,minWidth:86 }}>DATE</th>
+                    {slots.map(s=>(
+                      <th key={s} style={{ padding:"6px 4px",color:C.sub,fontSize:10.5,minWidth:72 }}>
+                        <div style={{ fontWeight:800 }}>{s}{s==="D9"&&<span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</div>
+                        <div style={{ fontWeight:500,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:90 }}>
+                          {rota.slotMap?.[s]?.name || "unassigned"}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rota.roster.map(row=>{
+                    const weekend = row.day==="Sat"||row.day==="Sun";
+                    return (
+                      <tr key={row.date}>
+                        <td style={{ padding:"4px 8px",whiteSpace:"nowrap",color:weekend?C.indigo:C.sub,fontWeight:weekend?700:500,background:weekend?`${C.indigo}08`:"transparent",borderRadius:6 }}>
+                          {row.date.slice(8)} {row.day} <span style={{ color:C.muted,fontSize:9.5 }}>w{row.WOY}</span>
+                        </td>
+                        {slots.map(s=>{
+                          const v = row[s] ?? "";
+                          const st = CELL_STYLES[v] || CELL_STYLES[""];
+                          return (
+                            <td key={s} onClick={()=>editMode&&editCell(row.date,s,v)} title={st.title}
+                              style={{ textAlign:"center",padding:"5px 0",borderRadius:5,background:st.bg,color:st.fg,fontWeight:700,cursor:editMode?"pointer":"default",userSelect:"none" }}>
+                              {st.label}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Summary */}
+            <div style={{ display:"flex",gap:14,flexWrap:"wrap",marginTop:16 }}>
+              {slots.map(s=>{
+                const sum = rota.summary?.[s]; if(!sum) return null;
+                return (
+                  <div key={s} style={{ borderRadius:8,border:`1px solid ${C.border}`,padding:"8px 12px",minWidth:110 }}>
+                    <div style={{ fontSize:11,fontWeight:800,color:C.text }}>{rota.slotMap?.[s]?.name || s}</div>
+                    <div style={{ fontSize:10.5,color:C.muted }}>
+                      {sum.workingDays} work · {sum.offDays} off{sum.phDays?` · ${sum.phDays} PH`:""}{sum.leaveDays?` · ${sum.leaveDays} leave`:""}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </SCard>
+    </>
   );
 }
 
@@ -913,9 +1197,9 @@ function EmployeesTab() {
 function DashboardShell({ onLogout }) {
   const [tab,setTab]=useState("dashboard");
   const [showSignOut,setShowSignOut]=useState(false);
-  const content = { dashboard:<DashboardTab/>,scheduler:<SchedulerTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
-  const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",leave:"Leave & Emergency",conflicts:"Conflict Detection",employees:"Employee Database" };
-  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Auto-detected scheduling conflicts requiring attention",employees:"Staff profiles, certifications and employment records" };
+  const content = { dashboard:<DashboardTab/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
+  const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",conflicts:"Conflict Detection",employees:"Employee Database" };
+  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Auto-detected scheduling conflicts requiring attention",employees:"Staff profiles, certifications and employment records" };
 
   return (
     <div style={{ display:"flex",height:"100vh",background:C.bg,fontFamily:"'Inter','Segoe UI',sans-serif",color:C.text,overflow:"hidden" }} onClick={()=>setShowSignOut(false)}>
@@ -1348,19 +1632,40 @@ function PaLeaveTab({ staff }) {
 
 /* ── Paramedic: Monthly Schedule tab ── */
 function PaScheduleTab() {
-  const [year,setYear]   = useState(2026);
-  const [month,setMonth] = useState(5); // 0-indexed; 5 = June
-  const [sel,setSel]     = useState(null);
+  const now = new Date();
+  const [year,setYear]   = useState(now.getFullYear());
+  const [month,setMonth] = useState(now.getMonth()); // 0-indexed for the calendar math
+  const [data,setData]   = useState(null);   // published rota payload from /api/rota/my
+  const [errMsg,setErrMsg] = useState(null); // "Schedule not published yet" etc.
+  const [sel,setSel]     = useState(null);   // selected day entry
 
-  function prevMonth(){ if(month===0){setMonth(11);setYear(y=>y-1);}else setMonth(m=>m-1); setSel(null); }
-  function nextMonth(){ if(month===11){setMonth(0);setYear(y=>y+1);}else setMonth(m=>m+1); setSel(null); }
+  function load(y,m0) {
+    setData(null); setErrMsg(null); setSel(null);
+    http.get(`/api/rota/my?year=${y}&month=${m0+1}`).then(res=>{
+      if (res?.error) setErrMsg(res.error); else setData(res);
+    });
+  }
+  useEffect(()=>{ load(year,month); }, [year,month]);
 
-  const firstDay  = new Date(year,month,1).getDay();
-  const daysInMo  = new Date(year,month+1,0).getDate();
+  function prevMonth(){ if(month===0){setMonth(11);setYear(y=>y-1);}else setMonth(m=>m-1); }
+  function nextMonth(){ if(month===11){setMonth(0);setYear(y=>y+1);}else setMonth(m=>m+1); }
+
+  const firstDay = new Date(year,month,1).getDay();
+  const daysInMo = new Date(year,month+1,0).getDate();
   const cells = Array(firstDay).fill(null).concat(Array.from({length:daysInMo},(_,i)=>i+1));
   while(cells.length%7) cells.push(null);
 
-  const typeColor = { morning:C.indigo, leave_approved:C.green, leave_pending:C.yellow };
+  const byDate = {};
+  (data?.days||[]).forEach(d=>{ byDate[d.date] = d; });
+
+  const todayKey = dateKey(now.getFullYear(), now.getMonth(), now.getDate());
+
+  const dayColor = (entry) => {
+    if (!entry || entry.status==="rest") return C.muted;
+    if (entry.status==="leave") return C.green;
+    if (entry.status==="ph") return C.teal;
+    return entry.shift?.type==="Night" ? "#4338ca" : C.indigo; // work
+  };
 
   return (
     <>
@@ -1370,62 +1675,85 @@ function PaScheduleTab() {
           <div style={{ display:"flex",gap:12,alignItems:"center",marginTop:4 }}>
             <button onClick={prevMonth} style={{ padding:"5px 14px",borderRadius:6,background:C.cardDeep,border:`1px solid ${C.border}`,cursor:"pointer",fontSize:13 }}>‹ Prev</button>
             <button onClick={nextMonth} style={{ padding:"5px 14px",borderRadius:6,background:C.cardDeep,border:`1px solid ${C.border}`,cursor:"pointer",fontSize:13 }}>Next ›</button>
+            {data && (
+              <span style={{ fontSize:11.5,fontWeight:700,color:C.green,background:`${C.green}12`,border:`1px solid ${C.green}40`,borderRadius:12,padding:"3px 11px" }}>
+                ● Published{data.ambulance?` · ${data.ambulance}`:""}
+              </span>
+            )}
           </div>
         }>
-        {/* Legend */}
-        <div style={{ display:"flex",gap:12,flexWrap:"wrap",marginBottom:16 }}>
-          {[["Working Day","#6366f1"],["Approved Leave","#16a34a"],["Pending Leave","#d97706"],["Rest","#9ca3af"]].map(([l,c])=>(
-            <span key={l} style={{ display:"flex",alignItems:"center",gap:5,fontSize:11.5,color:C.sub }}>
-              <span style={{ width:10,height:10,borderRadius:2,background:c,display:"inline-block" }} />{l}
-            </span>
-          ))}
-        </div>
-        {/* Day headers */}
-        <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:3 }}>
-          {DAY_NAMES.map(d=><div key={d} style={{ textAlign:"center",fontSize:11,fontWeight:600,color:C.muted,padding:"4px 0" }}>{d}</div>)}
-        </div>
-        {/* Calendar cells */}
-        <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3 }}>
-          {cells.map((day,i)=>{
-            if(!day) return <div key={`e${i}`} />;
-            const key = dateKey(year,month,day);
-            const entry = SCHEDULE[key];
-            const type  = entry?.type || "rest";
-            const col   = typeColor[type] || C.muted;
-            const isSelected = sel===key;
-            const isToday = key==="2026-06-30";
-            return (
-              <div key={key} onClick={()=>{ if(type!=="rest") setSel(isSelected?null:key); }}
-                style={{ minHeight:64,borderRadius:8,padding:"6px 8px",background:isSelected?`${col}25`:`${col}10`,border:`1.5px solid ${isSelected?col:col+"40"}`,cursor:type==="rest"?"default":"pointer",position:"relative",transition:"all 0.12s" }}>
-                <div style={{ fontSize:11,fontWeight:700,color:isToday?C.indigo:C.text,marginBottom:2 }}>
-                  {day}{isToday&&<span style={{ fontSize:9,marginLeft:3,color:C.indigo,fontWeight:800 }}>TODAY</span>}
-                </div>
-                {entry && (
-                  <div style={{ fontSize:10,fontWeight:600,color:col,lineHeight:1.4 }}>
-                    {type==="leave_approved"?"✅ Leave":type==="leave_pending"?"⏳ Pending":""}
-                    {entry.ambulance && (() => {
-                      const extra = getDayCrews(key, entry.ambulance);
-                      return (
-                        <div style={{ marginTop:2 }}>
+
+        {/* Not published yet (or no rota) — staff can only see PUBLISHED schedules */}
+        {errMsg && (
+          <div style={{ textAlign:"center",padding:"48px 0",color:C.muted }}>
+            <div style={{ fontSize:44,opacity:0.18,marginBottom:14 }}>🔒</div>
+            <div style={{ fontSize:15,fontWeight:700,color:C.sub,marginBottom:6 }}>
+              {errMsg==="Schedule not published yet" ? `The ${MONTH_NAMES[month]} ${year} schedule hasn't been published yet` : errMsg}
+            </div>
+            <div style={{ fontSize:12.5,maxWidth:360,margin:"0 auto",lineHeight:1.6 }}>
+              Your roster will appear here once the Operations Director publishes it. Check back later.
+            </div>
+          </div>
+        )}
+
+        {!errMsg && !data && (
+          <div style={{ textAlign:"center",padding:"48px 0",color:C.muted,fontSize:13 }}>Loading your schedule…</div>
+        )}
+
+        {data && (
+          <>
+            {/* Legend */}
+            <div style={{ display:"flex",gap:12,flexWrap:"wrap",marginBottom:16 }}>
+              {[["Morning Shift",C.indigo],["Night Shift","#4338ca"],["Approved Leave",C.green],["Public Holiday",C.teal],["Rest Day","#9ca3af"]].map(([l,c])=>(
+                <span key={l} style={{ display:"flex",alignItems:"center",gap:5,fontSize:11.5,color:C.sub }}>
+                  <span style={{ width:10,height:10,borderRadius:2,background:c,display:"inline-block" }} />{l}
+                </span>
+              ))}
+            </div>
+            {/* Day headers */}
+            <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:3 }}>
+              {DAY_NAMES.map(d=><div key={d} style={{ textAlign:"center",fontSize:11,fontWeight:600,color:C.muted,padding:"4px 0" }}>{d}</div>)}
+            </div>
+            {/* Calendar cells */}
+            <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3 }}>
+              {cells.map((day,i)=>{
+                if(!day) return <div key={`e${i}`} />;
+                const key = dateKey(year,month,day);
+                const entry = byDate[key];
+                const status = entry?.status || "rest";
+                const col = dayColor(entry);
+                const isSelected = sel?.date===key;
+                const isToday = key===todayKey;
+                return (
+                  <div key={key} onClick={()=>{ if(status!=="rest") setSel(isSelected?null:entry); }}
+                    style={{ minHeight:72,borderRadius:8,padding:"6px 8px",background:isSelected?`${col}28`:`${col}10`,border:`1.5px solid ${isSelected?col:col+"40"}`,cursor:status==="rest"?"default":"pointer",transition:"all 0.12s" }}>
+                    <div style={{ fontSize:11,fontWeight:700,color:isToday?C.indigo:C.text,marginBottom:2 }}>
+                      {day}{isToday&&<span style={{ fontSize:9,marginLeft:3,color:C.indigo,fontWeight:800 }}>TODAY</span>}
+                    </div>
+                    <div style={{ fontSize:10,fontWeight:600,color:col,lineHeight:1.45 }}>
+                      {status==="work" && (
+                        <>
+                          <div>{entry.shift.type}</div>
+                          <div style={{ fontWeight:700 }}>{entry.shift.start}–{entry.shift.end}</div>
                           <div style={{ color:C.teal,fontWeight:700,fontSize:9 }}>{entry.ambulance}</div>
-                          {extra.map(c=>(
-                            <div key={c.ambulance} style={{ color:C.muted,fontWeight:400,fontSize:9 }}>{c.ambulance}</div>
-                          ))}
-                        </div>
-                      );
-                    })()}
+                          {entry.partner && <div style={{ color:C.sub,fontWeight:600,fontSize:9 }}>{entry.partner.name.split(" ")[0]}</div>}
+                        </>
+                      )}
+                      {status==="leave" && <div>✅ Leave<br/><span style={{ fontSize:9 }}>Approved</span></div>}
+                      {status==="ph" && <div>🎉 Public Holiday</div>}
+                      {status==="rest" && <div style={{ color:C.muted,fontWeight:500 }}>Rest Day</div>}
+                    </div>
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </SCard>
 
-      {/* Detail panel */}
-      {sel && SCHEDULE[sel] && (()=>{
-        const e=SCHEDULE[sel]; const m=shiftMeta(e.type);
-        const d=new Date(sel+"T00:00:00");
+      {/* Detail panel — who you're working with that day */}
+      {sel && (()=>{
+        const d = new Date(sel.date+"T00:00:00");
         return (
           <SCard title="Shift Details" g={G.indigo}>
             <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",flexWrap:"wrap",gap:12 }}>
@@ -1433,44 +1761,43 @@ function PaScheduleTab() {
                 <div style={{ fontSize:18,fontWeight:800,color:C.text,marginBottom:6 }}>
                   {d.toLocaleDateString("en-SG",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}
                 </div>
-                <div style={{ display:"flex",gap:8,flexWrap:"wrap",marginBottom:10 }}>
-                  {e.ambulance && <Badge label={e.ambulance} color={C.teal} />}
-                  {m.time && <Badge label={m.time} color={C.sub} />}
-                </div>
-                {e.partner && (() => {
-                  const extra = getDayCrews(sel, e.ambulance);
-                  const allCrews = [
-                    { ambulance:e.ambulance, members:[{ name:MOCK_STAFF.name, role:MOCK_STAFF.role }, { name:e.partner, role:e.partnerRole }], mine:true },
-                    ...extra.map(c=>({ ambulance:c.ambulance, members:c.members, mine:false })),
-                  ];
-                  return (
-                    <div style={{ display:"flex",flexDirection:"column",gap:10,marginTop:10 }}>
-                      <div style={{ fontSize:12,fontWeight:700,color:C.muted,textTransform:"uppercase",letterSpacing:"0.05em" }}>All Crews on Duty</div>
-                      {allCrews.map(c=>(
-                        <div key={c.ambulance} style={{ borderRadius:10,border:`1.5px solid ${c.mine?C.indigo+"60":C.border}`,background:c.mine?`${C.indigo}08`:"#fafafa",overflow:"hidden" }}>
-                          <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",padding:"8px 14px",background:c.mine?`${C.indigo}15`:"#f3f4f6",borderBottom:`1px solid ${c.mine?C.indigo+"30":C.border}` }}>
-                            <span style={{ fontSize:12,fontWeight:700,color:c.mine?C.indigo:C.sub }}>{c.ambulance}</span>
-                            {c.mine && <span style={{ fontSize:10,background:C.indigo,color:"#fff",borderRadius:4,padding:"1px 7px",fontWeight:600 }}>My Crew</span>}
+                {sel.status==="work" && (
+                  <>
+                    <div style={{ display:"inline-block",padding:"7px 18px",borderRadius:18,background:`${C.indigo}12`,color:C.indigo,fontWeight:800,fontSize:13.5,marginBottom:12 }}>
+                      {sel.shift.type} Shift
+                    </div>
+                    <div style={{ display:"flex",gap:26,flexWrap:"wrap",marginBottom:14 }}>
+                      <div>
+                        <div style={{ fontSize:10.5,fontWeight:700,color:C.muted,letterSpacing:"0.05em" }}>SHIFT HOURS</div>
+                        <div style={{ fontSize:15,fontWeight:700,color:C.text }}>{sel.shift.start} – {sel.shift.end}</div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize:10.5,fontWeight:700,color:C.muted,letterSpacing:"0.05em" }}>AMBULANCE UNIT</div>
+                        <div style={{ fontSize:15,fontWeight:700,color:C.text }}>{sel.ambulance}</div>
+                      </div>
+                    </div>
+                    {sel.partner ? (
+                      <div style={{ borderRadius:10,background:`${C.indigo}08`,border:`1px solid ${C.indigo}25`,padding:"12px 16px",maxWidth:340 }}>
+                        <div style={{ fontSize:10.5,fontWeight:700,color:C.muted,letterSpacing:"0.05em",marginBottom:8 }}>
+                          PAIRED {sel.partner.role.toUpperCase()}
+                        </div>
+                        <div style={{ display:"flex",alignItems:"center",gap:10 }}>
+                          <div style={{ width:36,height:36,borderRadius:"50%",background:C.indigo,color:"#fff",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:13 }}>
+                            {sel.partner.name.split(" ").map(w=>w[0]).slice(0,2).join("")}
                           </div>
-                          <div style={{ padding:"10px 14px",display:"flex",flexDirection:"column",gap:6 }}>
-                            {c.members.map((mem,mi)=>(
-                              <div key={mi} style={{ display:"flex",alignItems:"center",gap:10 }}>
-                                <div style={{ width:30,height:30,borderRadius:"50%",background:c.mine&&mi===0?C.indigo:C.sub,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0 }}>
-                                  <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><line x1="7" y1="1" x2="7" y2="13"/><line x1="1" y1="7" x2="13" y2="7"/></svg>
-                                </div>
-                                <div>
-                                  <div style={{ fontSize:13,fontWeight:600,color:C.text }}>{mem.name}</div>
-                                  <div style={{ fontSize:11,color:C.muted }}>{mem.role}</div>
-                                </div>
-                              </div>
-                            ))}
+                          <div>
+                            <div style={{ fontSize:14,fontWeight:700,color:C.text }}>{sel.partner.name}</div>
+                            <div style={{ fontSize:11.5,color:C.indigo,fontWeight:600 }}>{sel.partner.role}</div>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-                {e.leaveType && <div style={{ marginTop:8,fontSize:13,color:C.sub }}>Leave Type: <strong>{e.leaveType}</strong></div>}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize:12,color:C.muted }}>No paired crew member assigned for your unit this month.</div>
+                    )}
+                  </>
+                )}
+                {sel.status==="leave" && <div style={{ fontSize:14,color:C.green,fontWeight:700 }}>✅ Approved Leave — enjoy your day off.</div>}
+                {sel.status==="ph" && <div style={{ fontSize:14,color:C.teal,fontWeight:700 }}>🎉 Public Holiday allocation — you are off this day.</div>}
               </div>
               <button onClick={()=>setSel(null)} style={{ padding:"6px 14px",borderRadius:6,border:`1px solid ${C.border}`,background:"transparent",color:C.muted,cursor:"pointer",fontSize:12 }}>✕ Close</button>
             </div>

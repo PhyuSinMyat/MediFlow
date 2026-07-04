@@ -13,6 +13,11 @@ const rosterSchema = new mongoose.Schema({
   roster:      { type: [mongoose.Schema.Types.Mixed], required: true },
   summary:     { type: mongoose.Schema.Types.Mixed, required: true },
   slotMap:     { type: mongoose.Schema.Types.Mixed, default: {} },
+  // Publish workflow: staff can only ever see rotas with status "published".
+  // A freshly (re)generated or edited rota is always a "draft".
+  status:      { type: String, default: "draft", enum: ["draft", "published"] },
+  publishedAt: { type: Date, default: null },
+  publishedBy: { type: String, default: "" },
   generatedBy: { type: String, default: "" }, // director user id/email
   generatedAt: { type: Date, default: Date.now },
 });

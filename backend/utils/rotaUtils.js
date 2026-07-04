@@ -1,66 +1,38 @@
-// services/rotaAiService.js
-// Optional AI analysis of a generated rota (ported from Schedule-main's
-// aiService.js). Rewritten to use the built-in fetch API against
-// OpenRouter's OpenAI-compatible REST endpoint, so no `openai` npm package
-// needs to be added to this project. Requires OPENROUTER_API_KEY in .env.
+// utils/rotaUtils.js
+// Date + group utilities for the auto-rota feature (ported from Schedule-main,
+// converted from CommonJS to ESM to match the rest of this backend).
 
-export async function queryRosterWithAI(roster, summary, question) {
-  if (!process.env.OPENROUTER_API_KEY) {
-    throw new Error("AI query unavailable: OPENROUTER_API_KEY is not set in .env");
+// Get ISO week number of a date
+export function getISOWeek(date) {
+  const target = new Date(date.valueOf());
+  const dayNr = (date.getDay() + 6) % 7;
+  target.setDate(target.getDate() - dayNr + 3);
+  const firstThursday = target.valueOf();
+  target.setMonth(0, 1);
+  if (target.getDay() !== 4) {
+    target.setMonth(0, 1 + ((4 - target.getDay() + 7) % 7));
   }
+  return 1 + Math.ceil((firstThursday - target) / 604800000);
+}
 
-  const rosterDataString = JSON.stringify(roster, null, 2);
+// Get day name from date
+export function getDayName(date) {
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return days[date.getDay()];
+}
 
-  const systemPrompt = [
-    "You are a data analyst for a staff work roster. Analyze ONLY the provided data.",
-    "",
-    "DATA LEGEND:",
-    '- "W" = Working day',
-    '- "PH" = Public Holiday (staff member is off)',
-    "- Empty/blank = Off day",
-    "- D1-D9 are staff slot IDs",
-    "",
-    "ANALYSIS INSTRUCTIONS:",
-    '1. Count EXACTLY how many "W", "PH", and off days each slot has',
-    "2. Count weekend days (Saturday/Sunday worked) per slot",
-    "3. Report ONLY facts with specific numbers from the data",
-    "4. Do NOT assume patterns - state what you actually see",
-    "",
-    "FULL ROSTER DATA:",
-    rosterDataString,
-    "",
-    "RESPONSE FORMAT:",
-    "- Start with a brief 1-2 sentence summary",
-    "- Then provide key findings as bullet points (•)",
-    "- Each bullet point should have specific numbers",
-  ].join("\n");
+// Determine which group works based on ISO week (cycles 1-4)
+export function getWorkingGroup(isoWeek) {
+  return ((isoWeek - 1) % 4) + 1;
+}
 
-  const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-      "X-Title": "EFAR Auto-Rota",
-    },
-    body: JSON.stringify({
-      model: process.env.AI_MODEL || "openai/gpt-oss-120b:free",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: question },
-      ],
-      temperature: 0.3,
-      max_tokens: 800,
-    }),
-  });
-
-  if (!resp.ok) {
-    const text = await resp.text().catch(() => "");
-    throw new Error(`AI query failed: HTTP ${resp.status} ${text.slice(0, 200)}`);
-  }
-
-  const data = await resp.json();
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) throw new Error("AI query failed: no content in response");
-
-  return content;
+// Get slot numbers for a group (slots 1-8 rotate weekends; slot 9 is standby)
+export function getGroupMembers(groupNumber) {
+  const groups = {
+    1: [1, 2],
+    2: [3, 4],
+    3: [5, 6],
+    4: [7, 8],
+  };
+  return groups[groupNumber] || [];
 }
