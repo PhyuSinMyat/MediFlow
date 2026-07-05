@@ -13,6 +13,13 @@ export const PHONE_ID      = process.env.PHONE_NUMBER_ID || "";
 export const WA_URL        = `https://graph.facebook.com/v22.0/${PHONE_ID}/messages`;
 export const DIRECTOR_PHONE = process.env.DIRECTOR_PHONE || "";
 
+// Cloudinary — used by mediaService.js to store uploaded MC documents for
+// real. Leave any of these unset to skip real storage (falls back to a
+// placeholder string, same behavior as before this existed).
+export const CLOUDINARY_CLOUD_NAME  = process.env.CLOUDINARY_CLOUD_NAME  || "";
+export const CLOUDINARY_API_KEY     = process.env.CLOUDINARY_API_KEY     || "";
+export const CLOUDINARY_API_SECRET  = process.env.CLOUDINARY_API_SECRET  || "";
+
 // Comma-separated so both a local dev origin and a deployed frontend domain
 // can be allowed at once, e.g. "http://localhost:5173,https://efar.vercel.app".
 export const ALLOWED_ORIGINS = (process.env.CLIENT_URL || "http://localhost:5173")

@@ -7,30 +7,31 @@ import SessionHistory from "../models/SessionHistory.js";
 import { sendText, sendTemplate, notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { detectConflicts } from "./scheduleService.js";
+import { storeLeaveDocument } from "./mediaService.js";
+import { verifyMedicalCertificate } from "./mcVerificationService.js";
+import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
+import { AMBULANCE_ID_REGEX } from "../../utils/leaveFieldRules.js";
+
+// Same normalization used everywhere else phone numbers get matched
+// (leaveController.js, rotaService.js) — WhatsApp's `from` is digits-only,
+// but Staff.phone isn't guaranteed to be stored the same way.
+function normPhone(p) {
+  return String(p).replace(/\D/g, "");
+}
+
+async function findStaffByPhone(phone) {
+  const target = normPhone(phone);
+  const all = await Staff.find().lean();
+  return all.find((s) => normPhone(s.phone) === target) || null;
+}
 
 // ── Bot step definitions ──────────────────────────────────────────────────────
+// Name and role are never asked here — the applicant is already identified
+// by their WhatsApp number (see findStaffByPhone, called when "leave" starts
+// a session), so data.fullName/data.role are pre-filled from their real
+// Staff record before the first of these steps ever runs.
 
 export const STEPS = [
-  {
-    field: "fullName",
-    ask: "👤 *What is your full name?*\n\nPlease reply with your full name as per employment records.\n_Example: Sarah Lim_",
-    validate(v) {
-      if (!v || v.trim().length < 2) return "Name must be at least 2 characters.";
-      if (!/[a-zA-Z]/.test(v))       return "Name must contain letters.";
-      return null;
-    },
-    clean: (v) => v.trim(),
-  },
-  {
-    field: "role",
-    ask: "🏥 *What is your role?*\n\nPlease reply with one of:\n\n• *Driver*\n• *Paramedic*\n• *EMT*",
-    validate(v) {
-      if (!["driver", "paramedic", "emt"].includes(v.trim().toLowerCase()))
-        return "Please reply with *Driver*, *Paramedic*, or *EMT*.";
-      return null;
-    },
-    clean: (v) => ({ driver: "Driver", paramedic: "Paramedic", emt: "EMT" }[v.trim().toLowerCase()]),
-  },
   {
     field: "leaveDates",
     ask: "📅 *What date(s) are you taking leave?*\n\n_Example: 10 Jul 2026_ or _10–12 Jul 2026_",
@@ -41,9 +42,15 @@ export const STEPS = [
       const years = v.match(/\b(20\d{2})\b/g)?.map(Number) ?? [];
       if (years.length === 0)       return "Please include the year, e.g. 10 Jul 2026.";
       if (years.some((y) => y > 2026))
-        return `❌ Leave can only be applied for dates in *2026*. "${v.trim()}" falls in a future year — please enter a 2026 date.`;
+        return `Leave can only be applied for dates in *2026*. "${v.trim()}" falls in a future year — please enter a 2026 date.`;
       if (years.some((y) => y < 2026))
-        return `❌ Leave can only be applied for dates in *2026*. Please enter a 2026 date.`;
+        return `Leave can only be applied for dates in *2026*. Please enter a 2026 date.`;
+      // Same parser the rota/leave-sync system uses (rotaLeaveDates.js) — if
+      // it can't extract a single real date from this text, the roster sync
+      // wouldn't be able to either, so reject it here instead of accepting
+      // a leave request nothing downstream can act on.
+      if (parseLeaveDates(v).length === 0)
+        return "We couldn't understand that date format. Please try again, e.g. *10 Jul 2026* or *10–12 Jul 2026*.";
       return null;
     },
     clean: (v) => v.trim(),
@@ -53,6 +60,8 @@ export const STEPS = [
     ask: "🚑 *What is your Ambulance ID?*\n\n_Example: AMB-01_",
     validate(v) {
       if (!v || v.trim().length < 2) return "Please enter a valid ambulance ID.";
+      if (!AMBULANCE_ID_REGEX.test(v.trim()))
+        return "Please enter the Ambulance ID in the format *AMB-01* (AMB- followed by 2 digits).";
       return null;
     },
     clean: (v) => v.trim().toUpperCase(),
@@ -79,18 +88,38 @@ export const STEPS = [
   {
     field: "mcDocument",
     ask: "📎 *Please upload your Medical Certificate (MC).*\n\n⚠️ *MC is required for Medical Leave.*\n\nSend a photo or PDF of your MC.\n_For other leave types, type *skip* to proceed._",
-    validate(v, data, hasMedia) {
-      if (data.leaveType === "Medical Leave" && !hasMedia && v.trim().toLowerCase() !== "skip")
+    validate(v, data, media) {
+      if (data.leaveType === "Medical Leave" && !media && v.trim().toLowerCase() !== "skip")
         return "MC is required for Medical Leave. Please upload a photo or PDF.";
       return null;
     },
-    clean: (v, hasMedia) => (hasMedia ? "[Document uploaded]" : "N/A"),
+    // Real upload + AI verification happens in handleMessage (async, needs
+    // network calls) — this fallback only fires when that pipeline wasn't
+    // configured/reachable, or nothing was uploaded at all.
+    clean: (v, media) => (media ? "[Document uploaded — storage unavailable]" : "N/A"),
   },
 ];
 
+// Downloads the media from WhatsApp, uploads it to Cloudinary, and runs the
+// AI sanity-check — never throws: any failure at any stage degrades to the
+// same placeholder behavior the bot had before this pipeline existed, so a
+// leave request is never blocked by a storage/AI outage.
+async function processMcUpload(media) {
+  try {
+    const { url } = await storeLeaveDocument(media.id, media.mimeType);
+    const verification = await verifyMedicalCertificate(url, media.mimeType);
+    return { mcDocument: url, mcVerification: verification };
+  } catch (err) {
+    console.error("❌ MC upload error:", err.message);
+    return {
+      mcDocument: "[Document uploaded — storage unavailable]",
+      mcVerification: { status: "unverified", reason: "Upload failed — needs manual review." },
+    };
+  }
+}
+
 const LABELS = {
-  fullName: "Name", role: "Role", leaveDates: "Date(s)",
-  ambulance: "Ambulance", leaveType: "Leave Type", mcDocument: "Document",
+  leaveDates: "Date(s)", ambulance: "Ambulance", leaveType: "Leave Type", mcDocument: "Document",
 };
 
 // Moves a phone's in-progress session into permanent history instead of
@@ -178,11 +207,11 @@ export async function handleEmergencyDecline(phone) {
   }
 }
 
-export async function handleMessage(phone, text, hasMedia) {
+export async function handleMessage(phone, text, media) {
   const lower   = (text || "").trim().toLowerCase();
   const session = await Session.findOne({ phone });
 
-  console.log(`🤖 handleMessage | phone=${phone} | text="${text}" | hasMedia=${hasMedia} | step=${session?.step ?? "none"}`);
+  console.log(`🤖 handleMessage | phone=${phone} | text="${text}" | media=${media ? media.kind : false} | step=${session?.step ?? "none"}`);
 
   // ── Emergency shift claim/decline (works regardless of any active leave session) ──
   if (lower === "accept") {
@@ -197,10 +226,19 @@ export async function handleMessage(phone, text, hasMedia) {
   // ── No active session ──
   if (!session) {
     if (lower === "leave") {
-      await Session.create({ phone, step: 0, data: {} });
+      const person = await findStaffByPhone(phone);
+      if (!person) {
+        await sendText(phone,
+          "We couldn't find a staff record for this WhatsApp number, so we can't start a leave application.\n\n" +
+          "Please contact the Operations Director to be added to the staff directory first."
+        );
+        return;
+      }
+      await Session.create({ phone, step: 0, data: { fullName: person.name, role: person.role } });
       await sendText(phone,
-        "👋 Hello! Welcome to *EFAR Leave Management*.\n\n" +
-        "I will guide you through your application step by step. Let's begin! 😊\n\n" +
+        `👋 Hello *${person.name}*! Welcome to *EFAR Leave Management*.\n\n` +
+        `We've matched you to your staff record (${person.role}), so there's no need to re-enter your name or role.\n\n` +
+        "I will guide you through the rest of your application step by step. Let's begin! 😊\n\n" +
         "━━━━━━━━━━━━━━━━━━━━━"
       );
       await sendText(phone, STEPS[0].ask);
@@ -222,18 +260,32 @@ export async function handleMessage(phone, text, hasMedia) {
     return;
   }
 
-  // ── Validate reply ──
-  const error = stepConf.validate ? stepConf.validate(text, data, hasMedia) : null;
+  // ── Validate reply ── (may be async — e.g. fullName checks the Staff schedule)
+  const error = stepConf.validate ? await stepConf.validate(text, data, media) : null;
   if (error) {
     await sendText(phone, `❌ ${error}\n\n${stepConf.ask}`);
     return;
   }
 
   // ── Store answer ──
-  const cleaned = stepConf.clean ? stepConf.clean(text, hasMedia) : text.trim();
+  let cleaned;
+  if (stepConf.field === "mcDocument" && media) {
+    await sendText(phone, "⏳ Uploading and checking your document...");
+    const result = await processMcUpload(media);
+    cleaned = result.mcDocument;
+    data.mcVerification = result.mcVerification;
+  } else {
+    cleaned = stepConf.clean ? await stepConf.clean(text, media) : text.trim();
+  }
   data[stepConf.field] = cleaned;
   session.markModified("data");
-  await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${cleaned}`);
+
+  if (stepConf.field === "mcDocument" && data.mcVerification) {
+    const verdictText = { verified: "✅ looks valid", flagged: "⚠️ flagged for director review", unverified: "📥 received (unverified)" }[data.mcVerification.status];
+    await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${verdictText}`);
+  } else {
+    await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${cleaned}`);
+  }
 
   session.step += 1;
   await session.save();
