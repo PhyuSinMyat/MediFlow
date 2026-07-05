@@ -1,11 +1,28 @@
 import mongoose from "mongoose";
+import { MongoMemoryServer } from "mongodb-memory-server";
+
+let memoryServer;
 
 export async function connectDB() {
-  // Read at call time, not module-load time — dotenv.config() in the entry
-  // file must run first, and ESM import evaluation order would otherwise
-  // read process.env.MONGODB_URI before it's populated.
-  const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/efar";
+  if (mongoose.connection.readyState >= 1) {
+    return;
+  }
+
   mongoose.connection.on("error", (err) => console.error("❌ MongoDB connection error:", err.message));
-  await mongoose.connect(MONGODB_URI);
-  console.log(`💾 Connected to MongoDB (${MONGODB_URI.replace(/:\/\/[^@]*@/, "://<credentials>@")})`);
+
+  // Prefer an explicit MongoDB URI when provided; otherwise fall back to an
+  // ephemeral local MongoDB instance for development so the backend can boot
+  // without a separate database installation.
+  const MONGODB_URI = process.env.MONGODB_URI || process.env.MONGO_URI;
+
+  if (MONGODB_URI) {
+    await mongoose.connect(MONGODB_URI);
+    console.log(`💾 Connected to MongoDB (${MONGODB_URI.replace(/:\/\/[^@]*@/, "://<credentials>@")})`);
+    return;
+  }
+
+  memoryServer ??= await MongoMemoryServer.create();
+  const uri = memoryServer.getUri();
+  await mongoose.connect(uri);
+  console.log(`💾 Connected to in-memory MongoDB (${uri})`);
 }
