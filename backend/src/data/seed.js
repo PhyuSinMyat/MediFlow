@@ -15,17 +15,49 @@ const DEFAULT_PATTERN = {
   sun: null,
 };
 
+// Full staff complement: 9 Paramedics + 9 Drivers so every ambulance slot
+// (D1–D9 per role) maps to a named person instead of showing "unassigned",
+// plus one EMT. Slot mapping sorts by id per role, so ids are kept stable:
+// Paramedics = S-001, S-002, S-005..S-011 · Drivers = S-004, S-012..S-019.
 const SEED_STAFF = [
-  { id: "S-001", name: "Kumar Raj",   phone: "6591234501", role: "Paramedic", pattern: DEFAULT_PATTERN },
-  { id: "S-002", name: "Nur Aisyah",  phone: "6591234502", role: "Paramedic", pattern: DEFAULT_PATTERN },
-  { id: "S-003", name: "Sarah Lim",   phone: "6591234503", role: "EMT",       pattern: DEFAULT_PATTERN },
-  { id: "S-004", name: "Marcus Ho",   phone: "6591234504", role: "Driver",    pattern: DEFAULT_PATTERN },
+  // Paramedics (9)
+  { id: "S-001", name: "Kumar Raj",      phone: "6591234501", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-002", name: "Nur Aisyah",     phone: "6591234502", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-005", name: "Priya Nair",     phone: "6591234505", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-006", name: "Siti Rahimah",   phone: "6591234506", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-007", name: "Ryan Chong",     phone: "6591234507", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-008", name: "Deepa Krishnan", phone: "6591234508", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-009", name: "Benjamin Ong",   phone: "6591234509", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-010", name: "Grace Teo",      phone: "6591234510", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  { id: "S-011", name: "Farhan Yusof",   phone: "6591234511", role: "Paramedic", pattern: DEFAULT_PATTERN },
+  // EMT
+  { id: "S-003", name: "Sarah Lim",      phone: "6591234503", role: "EMT",       pattern: DEFAULT_PATTERN },
+  // Drivers (9)
+  { id: "S-004", name: "Marcus Ho",      phone: "6591234504", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-012", name: "Daniel Tan",     phone: "6591234512", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-013", name: "Reza Malik",     phone: "6591234513", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-014", name: "Jamal Hassan",   phone: "6591234514", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-015", name: "Ahmad Faizal",   phone: "6591234515", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-016", name: "Desmond Lee",    phone: "6591234516", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-017", name: "Vikram Pillai",  phone: "6591234517", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-018", name: "Terry Chua",     phone: "6591234518", role: "Driver",    pattern: DEFAULT_PATTERN },
+  { id: "S-019", name: "Hafiz Rahman",   phone: "6591234519", role: "Driver",    pattern: DEFAULT_PATTERN },
 ];
 
 export async function seedIfEmpty() {
-  if ((await Staff.countDocuments()) === 0) {
-    await Staff.insertMany(SEED_STAFF);
-    console.log(`🌱 Seeded ${SEED_STAFF.length} default staff into an empty database`);
+  // Top-up rather than empty-only: insert any seed staff whose id is missing,
+  // leaving records that already exist (possibly edited by the Director) alone.
+  let inserted = 0;
+  for (const person of SEED_STAFF) {
+    const res = await Staff.updateOne(
+      { id: person.id },
+      { $setOnInsert: person },
+      { upsert: true }
+    );
+    if (res.upsertedCount) inserted++;
+  }
+  if (inserted > 0) {
+    console.log(`🌱 Seeded ${inserted} staff (roster now has a named crew for every ambulance slot)`);
   }
 
   // Demo login accounts — seeded once into an empty User collection. Passwords
