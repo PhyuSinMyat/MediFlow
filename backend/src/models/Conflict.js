@@ -15,6 +15,11 @@ const conflictSchema = new mongoose.Schema({
   status:     { type: String, default: "open", enum: ["open", "resolved"], index: true },
   detectedAt: { type: Date, default: Date.now },
   resolvedAt: { type: Date, default: null },
+  // Structured pointer back into the Roster cell this conflict came from
+  // (year/month/slot/date[/role]) — lets resolving an auto-detected roster
+  // conflict apply the matching fix instead of just flipping status. Null
+  // for manually-logged conflicts and the Shift-based auto-detections.
+  meta:       { type: mongoose.Schema.Types.Mixed, default: null },
 });
 
 export default mongoose.model("Conflict", conflictSchema);

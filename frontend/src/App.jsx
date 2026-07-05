@@ -79,11 +79,13 @@ function LoginPage({ onLogin }) {
   const [err,setErr]=useState("");
   const [loading,setLoading]=useState(false);
 
-  async function handleLogin() {
-    if(!email||!pw){ setErr("Please enter both email and password."); return; }
+  async function handleLogin(overrideEmail, overridePw) {
+    const useEmail = overrideEmail ?? email;
+    const usePw = overridePw ?? pw;
+    if(!useEmail||!usePw){ setErr("Please enter both email and password."); return; }
 
     setErr(""); setLoading(true);
-    const res = await http.post("/api/auth/login", { email, password: pw });
+    const res = await http.post("/api/auth/login", { email: useEmail, password: usePw });
     setLoading(false);
 
     if (res?.error) { setErr(res.error); return; }
@@ -135,9 +137,35 @@ function LoginPage({ onLogin }) {
           <div style={{ textAlign:"right",marginBottom:26 }}>
             <span style={{ fontSize:13,color:"#6366f1",cursor:"pointer",fontWeight:500 }}>Forgot password?</span>
           </div>
-          <button onClick={()=>handleLogin()} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"#6366f1",color:"#fff",fontWeight:600,fontSize:14,border:"none",cursor:"pointer",marginBottom:20 }}>
+          <button onClick={()=>handleLogin()} disabled={loading} style={{ width:"100%",padding:"13px",borderRadius:10,background:"#6366f1",color:"#fff",fontWeight:600,fontSize:14,border:"none",cursor:"pointer",marginBottom:16 }}>
             {loading ? "Signing in..." : "Sign In"}
           </button>
+
+          <div style={{ borderTop:"1px solid #ececf5",paddingTop:22,display:"flex",flexDirection:"column",gap:16,alignItems:"center" }}>
+            <div style={{ fontSize:11,fontWeight:700,color:"#9ca3af",letterSpacing:"0.14em",textTransform:"uppercase",textAlign:"center",width:"100%" }}>
+              Quick Demo Access
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEmail("kumar.raj@efar.com.sg"); setPw("paramedic123");
+                handleLogin("kumar.raj@efar.com.sg", "paramedic123");
+              }}
+              disabled={loading}
+              style={{ width:"100%",padding:"14px 16px",borderRadius:10,background:"#6366f1",color:"#fff",fontWeight:700,fontSize:14.5,border:"none",cursor:"pointer",boxShadow:"0 4px 14px rgba(99,102,241,0.35)" }}>
+              Sign In as Paramedic / Driver
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEmail("director@efar.com.sg"); setPw("director123");
+                handleLogin("director@efar.com.sg", "director123");
+              }}
+              disabled={loading}
+              style={{ width:"100%",padding:"14px 16px",borderRadius:10,background:"#fff",color:"#6366f1",fontWeight:700,fontSize:14.5,border:"1.5px solid #6366f1",cursor:"pointer" }}>
+              Sign In as Operations Director
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -313,6 +341,7 @@ function DirectorMonthlyTab() {
   const [selDay,setSelDay] = useState(null);     // "YYYY-MM-DD" selected in the calendar
   const [editMode,setEditMode] = useState(false);
   const [publishing,setPublishing] = useState(false);
+  const [scanning,setScanning] = useState(false);
 
   function load() {
     setRotas(null); setErr(null); setSelDay(null);
@@ -327,6 +356,10 @@ function DirectorMonthlyTab() {
     });
   }
   useEffect(load, [year,month]);
+  useEffect(() => {
+    socket.on("schedule:updated", load);
+    return () => socket.off("schedule:updated", load);
+  }, [year,month]);
 
   async function editCell(date, slot, current) {
     const next = CELL_CYCLE[(CELL_CYCLE.indexOf(current)+1)%CELL_CYCLE.length];
@@ -344,6 +377,14 @@ function DirectorMonthlyTab() {
     if (res?.error) { showToast(res.error, "error"); return; }
     showToast(res.message || "Schedule published.", "success");
     load();
+  }
+
+  async function scanForConflicts() {
+    setScanning(true);
+    const res = await http.post("/api/conflicts/scan", { year, month });
+    setScanning(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message, res.newConflicts > 0 ? "info" : "success");
   }
 
   async function downloadCsv() {
@@ -368,6 +409,9 @@ function DirectorMonthlyTab() {
 
   // Everyone rostered on a date: crews per ambulance (slot n = AMB-0n pairs the
   // Driver and Paramedic of the same slot), plus anyone on approved leave.
+  // If leave left a slot short, row.subs records who's covering it instead —
+  // see findCoverForLeave on the backend — so that ambulance still shows a
+  // crew instead of going unstaffed.
   function crewsFor(dateStr) {
     const crews = [], onLeave = [];
     for (let n=1;n<=9;n++){
@@ -375,10 +419,13 @@ function DirectorMonthlyTab() {
       const entry = { amb:`AMB-0${n}`, slot, standby:n===9 };
       let working = false;
       for (const r of ["Driver","Paramedic"]) {
-        const v = byDate[r][dateStr]?.[slot];
+        const row = byDate[r][dateStr];
+        const v = row?.[slot];
         const name = rotas?.[r]?.slotMap?.[slot]?.name;
+        const cover = row?.subs?.[slot];
         if (v==="W") { entry[r] = name || slot; working = true; }
-        if (v==="L" && name) onLeave.push({ name, role:r });
+        else if (v==="L" && cover) { entry[r] = `${cover.name} (covering)`; working = true; }
+        if (v==="L" && name) onLeave.push({ name, role:r, covered: Boolean(cover) });
       }
       if (working) crews.push(entry);
     }
@@ -440,6 +487,10 @@ function DirectorMonthlyTab() {
                 {published?"● PUBLISHED — visible to staff":"● DRAFT — hidden from staff"}
               </span>
               <div style={{ flex:1 }} />
+              <button onClick={scanForConflicts} disabled={scanning}
+                style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer",opacity:scanning?0.6:1 }}>
+                {scanning?"Scanning…":"🔍 Scan for Conflicts"}
+              </button>
               {view==="grid" && (
                 <>
                   <button onClick={()=>setEditMode(v=>!v)}
@@ -604,7 +655,7 @@ function DirectorMonthlyTab() {
             )}
             {onLeave.length>0 && (
               <div style={{ marginTop:12,fontSize:12,color:C.sub }}>
-                🌴 On approved leave: {onLeave.map(p=>`${p.name} (${p.role})`).join(", ")}
+                🌴 On approved leave: {onLeave.map(p=>`${p.name} (${p.role})${p.covered?" — covered":" — ⚠ uncovered"}`).join(", ")}
               </div>
             )}
           </SCard>
@@ -906,7 +957,10 @@ function ConflictsTab() {
     const nextStatus = conflict.status === "resolved" ? "open" : "resolved";
     const res = await http.put(`/api/conflicts/${conflict.id}`, { status: nextStatus });
     if (res?.error) { showToast(res.error, "error"); return; }
-    showToast(nextStatus === "resolved" ? "Conflict marked resolved." : "Conflict reopened.", "success");
+    const msg = nextStatus === "resolved"
+      ? (res.scheduleFixed ? "Conflict resolved — schedule updated immediately." : "Conflict marked resolved.")
+      : "Conflict reopened.";
+    showToast(msg, "success");
     fetchConflicts();
   }
 
@@ -918,7 +972,15 @@ function ConflictsTab() {
     fetchConflicts();
   }
 
-  const openConflicts = conflicts.filter(c => c.status !== "resolved");
+  // Only show conflicts dated in the current month — e.g. it's July now, so
+  // don't clutter the tab with other months' entries (manually-logged ones
+  // included).
+  const now = new Date();
+  const monthLabel  = now.toLocaleString("en-US", { month: "long", year: "numeric" });
+  const monthPrefix = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`;
+  const monthConflicts = conflicts.filter(c => c.date?.startsWith(monthPrefix));
+
+  const openConflicts = monthConflicts.filter(c => c.status !== "resolved");
   const summary = [
     { count: openConflicts.filter(c => c.severity === "High").length,   label: "High Severity",   col: C.red },
     { count: openConflicts.filter(c => c.severity === "Medium").length, label: "Medium Severity", col: C.orange },
@@ -981,7 +1043,7 @@ function ConflictsTab() {
         </form>
       </SCard>
 
-      <SCard title="⚠️ Scheduling Conflicts" sub="Auto-detected double-bookings and rest-period breaches, plus anything logged manually above" g={G.orange}>
+      <SCard title="⚠️ Scheduling Conflicts" sub={`Showing ${monthLabel} only — auto-detected double-bookings and rest-period breaches, plus anything logged manually above`} g={G.orange}>
         <div style={{ display:"flex",justifyContent:"flex-end",marginBottom:14 }}>
           <button onClick={runScan} disabled={scanning} style={{ padding:"8px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
             {scanning ? "Scanning..." : "🔍 Run Auto-Detection Now"}
@@ -989,13 +1051,13 @@ function ConflictsTab() {
         </div>
         {loading ? (
           <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>Loading...</div>
-        ) : conflicts.length===0 ? (
-          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>No conflicts logged.</div>
+        ) : monthConflicts.length===0 ? (
+          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>No conflicts logged for {monthLabel}.</div>
         ) : (
           <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
             <thead><tr>{["ID","Type","Staff / Unit","Detail 1","Detail 2","Date","Severity","Status",""].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
             <tbody>
-              {conflicts.map(r=>(
+              {monthConflicts.map(r=>(
                 <tr key={r.id} style={{ opacity: r.status==="resolved" ? 0.6 : 1 }}>
                   <td style={{ ...TD,fontWeight:700,color:C.muted,fontSize:11 }}>{r.id}</td>
                   <td style={{ ...TD,fontWeight:600,color:C.text }}>{r.type}</td>
@@ -1852,7 +1914,7 @@ function PaScheduleTab() {
                         <>
                           <div>{entry.shift.type}</div>
                           <div style={{ fontWeight:700 }}>{entry.shift.start}–{entry.shift.end}</div>
-                          <div style={{ color:C.teal,fontWeight:700,fontSize:9 }}>{entry.ambulance}</div>
+                          <div style={{ color:C.teal,fontWeight:700,fontSize:9 }}>{entry.ambulance}{entry.covering && " (covering)"}</div>
                           {entry.partner && <div style={{ color:C.sub,fontWeight:600,fontSize:9 }}>{entry.partner.name.split(" ")[0]}</div>}
                         </>
                       )}
@@ -1890,7 +1952,7 @@ function PaScheduleTab() {
                       </div>
                       <div>
                         <div style={{ fontSize:10.5,fontWeight:700,color:C.muted,letterSpacing:"0.05em" }}>AMBULANCE UNIT</div>
-                        <div style={{ fontSize:15,fontWeight:700,color:C.text }}>{sel.ambulance}</div>
+                        <div style={{ fontSize:15,fontWeight:700,color:C.text }}>{sel.ambulance}{sel.covering && <span style={{ color:C.orange,fontWeight:700,fontSize:11 }}> (covering leave)</span>}</div>
                       </div>
                     </div>
                     {sel.partner ? (

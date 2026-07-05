@@ -1,6 +1,46 @@
 import LeaveRequest from "../models/LeaveRequest.js";
+import Staff from "../models/Staff.js";
+import Conflict from "../models/Conflict.js";
 import { sendText, sendTemplate } from "../services/whatsappService.js";
 import { archiveSession } from "../services/botService.js";
+import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
+import { syncApprovedLeaveIntoRoster } from "../services/rotaService.js";
+import { detectRosterConflicts } from "../services/rotaConflictService.js";
+import { emitUpdate } from "../services/realtimeService.js";
+
+// The instant leave is approved, push it into any Monthly Schedule that's
+// already been generated for the covered dates — staff shouldn't have to
+// wait for the Director to regenerate the month to see it. Also auto-resolves
+// any "Double Booking" conflict this exact leave/slot had triggered, and
+// re-scans in case the newly-freed slot creates an Understaffed Crew gap.
+async function syncScheduleForApprovedLeave(record) {
+  const staffList = await Staff.find().lean();
+  const norm = (p) => String(p).replace(/\D/g, "");
+  const person = staffList.find((s) => norm(s.phone) === norm(record.phone));
+  if (!person) return;
+
+  const dates = parseLeaveDates(record.leaveDates);
+  if (!dates.length) return;
+
+  const touched = await syncApprovedLeaveIntoRoster({ staffId: person.id, role: person.role, dates });
+  if (!touched.length) return;
+
+  for (const { year, month, slot } of touched) {
+    for (const date of dates) {
+      await Conflict.findOneAndUpdate(
+        { id: `AUTO-LC-${year}-${month}-${slot}-${date}-${person.role}`, status: "open" },
+        { status: "resolved", resolvedAt: new Date() }
+      );
+    }
+  }
+  emitUpdate("conflicts:updated");
+
+  const months = [...new Set(touched.map((t) => `${t.year}-${t.month}`))];
+  for (const key of months) {
+    const [year, month] = key.split("-").map(Number);
+    await detectRosterConflicts(year, month).catch(() => {});
+  }
+}
 
 export async function list(req, res) {
   res.json(await LeaveRequest.find().lean());
@@ -31,6 +71,10 @@ export async function approve(req, res) {
     `We hope you have a restful recovery. Get well soon! 🙏\n\n` +
     `_Please ensure your shift is covered before your leave._\n\n` +
     `Reference ID: *${record.id}*`
+  );
+
+  await syncScheduleForApprovedLeave(record).catch((err) =>
+    console.error("❌ leave→schedule sync error:", err.message)
   );
 
   res.json({ message: "Approved. Staff notified.", record });

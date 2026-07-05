@@ -4,6 +4,7 @@ import Meta from "../models/Meta.js";
 import Conflict from "../models/Conflict.js";
 import { sendText, notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
+import { detectRosterConflicts } from "./rotaConflictService.js";
 
 // No manual "assign shift" form and no "release" button — each staff member's
 // recurring weekly pattern (set once in the Employee Database) is projected onto
@@ -192,9 +193,13 @@ export function startBackgroundJobs() {
     scanShiftReminders().catch((err) => console.error("❌ reminder scan error:", err.message));
   }, REMINDER_SCAN_MS);
 
-  setInterval(() => {
+  function scanAll() {
+    const now = new Date();
     detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
-  }, CONFLICT_SCAN_MS);
+    detectRosterConflicts(now.getFullYear(), now.getMonth() + 1)
+      .catch((err) => console.error("❌ roster conflict scan error:", err.message));
+  }
 
-  detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
+  setInterval(scanAll, CONFLICT_SCAN_MS);
+  scanAll();
 }
