@@ -3,7 +3,7 @@ import Roster from "../models/Roster.js";
 import LeaveRequest from "../models/LeaveRequest.js";
 import Conflict from "../models/Conflict.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
-import { shiftForDate } from "../services/rotaService.js";
+import { shiftForDate, buildLeaveIndex } from "../services/rotaService.js";
 
 // The Roster model only tracks 9 ambulance slots (D1-D8 deployable + D9
 // standby) — the other 3 in the fleet aren't in the rotation system yet, so
@@ -144,6 +144,64 @@ async function getAmbulanceCoverage(today, openConflictsToday) {
   return rows;
 }
 
+// A strict, mutually-exclusive partition of every staff member into exactly
+// one bucket, so the 4 counts always sum to totalStaff (unlike a hand-drawn
+// mockup, which doesn't have to reconcile). Priority: On Duty (D1-D8 today)
+// > Available Backup (the D9 standby slot today) > On Leave (approved leave
+// active today) > Off Day (everyone left over — a rest day, or simply not
+// needed today).
+async function getWorkforceAvailability(today, staffList) {
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
+  const [driverRoster, medicRoster, leaveIndex, approvedLeave] = await Promise.all([
+    Roster.findOne({ year, month, role: "Driver" }).lean(),
+    Roster.findOne({ year, month, role: "Paramedic" }).lean(),
+    buildLeaveIndex(year, month),
+    LeaveRequest.find({ status: "approved" }).lean(),
+  ]);
+  const driverRow = driverRoster?.roster?.find((r) => r.date === today);
+  const medicRow = medicRoster?.roster?.find((r) => r.date === today);
+
+  const onDuty = [], backup = [];
+  const onDutyIds = new Set(), backupIds = new Set();
+
+  function collect(roster, row, roleLabel) {
+    if (!row) return;
+    for (let n = 1; n <= 9; n++) {
+      const slot = `D${n}`;
+      const value = row[slot];
+      const cover = row.subs?.[slot];
+      let person = null;
+      if (value === "W") person = roster?.slotMap?.[slot];
+      else if (value === "L" && cover) person = cover;
+      if (!person?.staffId) continue;
+
+      const entry = { staffId: person.staffId, name: person.name, role: roleLabel, context: n === 9 ? "Standby" : `AMB-0${n}` };
+      if (n === 9) { backup.push(entry); backupIds.add(person.staffId); }
+      else { onDuty.push(entry); onDutyIds.add(person.staffId); }
+    }
+  }
+  collect(driverRoster, driverRow, "Driver");
+  collect(medicRoster, medicRow, "Paramedic");
+
+  const onLeaveIds = leaveIndex[today] || new Set();
+  const byPhone = {};
+  staffList.forEach((s) => { byPhone[String(s.phone).replace(/\D/g, "")] = s.id; });
+  const onLeave = approvedLeave
+    .filter((r) => onLeaveIds.has(byPhone[String(r.phone).replace(/\D/g, "")]))
+    .map((r) => ({ staffId: byPhone[String(r.phone).replace(/\D/g, "")], name: r.fullName, role: r.role, context: r.leaveType || "Leave" }));
+
+  const offDay = staffList
+    .filter((s) => !onDutyIds.has(s.id) && !backupIds.has(s.id) && !onLeaveIds.has(s.id))
+    .map((s) => ({ staffId: s.id, name: s.name, role: s.role, context: "Off Day" }));
+
+  return [
+    { key:"on-duty", label:"On Duty",          sub:"Currently assigned to active shifts", staff:onDuty },
+    { key:"backup",  label:"Available Backup", sub:"Can be contacted for urgent cover",    staff:backup },
+    { key:"leave",   label:"On Leave",         sub:"Approved leave active today",          staff:onLeave },
+    { key:"off-day", label:"Off Day",          sub:"Rest day or not scheduled",            staff:offDay },
+  ];
+}
+
 const SEVERITY_RANK = { High: 3, Medium: 2, Low: 1 };
 
 // Highest-priority open conflicts for the "Smart Conflict Alerts" widget —
@@ -195,6 +253,7 @@ export async function summary(req, res) {
   const openConflictsToday = openConflictRecords.filter((c) => c.date === today);
   const ambulanceCoverage = await getAmbulanceCoverage(today, openConflictsToday);
   const topConflicts = topOpenConflicts(openConflictRecords);
+  const workforceAvailability = await getWorkforceAvailability(today, staffList);
 
   const attendanceRate = totalStaff ? Math.round((workingToday / totalStaff) * 100) : 0;
   const ambulanceUtilisationPct = Math.round(
@@ -243,5 +302,6 @@ export async function summary(req, res) {
     weeklyTrend,
     ambulanceCoverage,
     topConflicts,
+    workforceAvailability,
   });
 }

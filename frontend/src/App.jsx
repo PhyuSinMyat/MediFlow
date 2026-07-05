@@ -727,6 +727,146 @@ function ConflictAlertsSection({ conflicts, openConflictsCount, goToConflicts })
   );
 }
 
+function initials(name) {
+  if (!name) return "?";
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || name[0].toUpperCase();
+}
+
+// Each card's badge is a function of its own count — "backup" and "leave"
+// flip meaning depending on whether that's good or bad news for staffing.
+const WORKFORCE_CARD_STYLE = {
+  "on-duty": {
+    fg:C.green, icon:KPI_ICONS.person,
+    badge:() => ({ label:"ACTIVE", color:C.green }),
+    emptyText:"No staff on duty right now",
+  },
+  "backup": {
+    fg:C.purple, icon:KPI_ICONS.people,
+    badge:(n) => n === 0 ? { label:"LOW COVERAGE", color:C.red } : { label:"AVAILABLE", color:C.purple },
+    emptyText:"No backup staff available today",
+    warnWhenEmpty:"Backup coverage is low",
+  },
+  "leave": {
+    fg:C.orange, icon:KPI_ICONS.calendar,
+    badge:(n) => n === 0 ? { label:"CLEAR", color:C.green } : { label:"LEAVE ACTIVE", color:C.orange },
+    emptyText:"No staff on leave today",
+  },
+  "off-day": {
+    fg:C.muted, icon:KPI_ICONS.clock,
+    badge:() => ({ label:"RESTING", color:C.muted }),
+    emptyText:"No one is off today",
+  },
+};
+
+function WorkforceCard({ category }) {
+  const [expanded, setExpanded] = useState(false);
+  const style = WORKFORCE_CARD_STYLE[category.key];
+  const count = category.staff.length;
+  const visible = expanded ? category.staff : category.staff.slice(0, 2);
+  const remaining = count - visible.length;
+  const badge = style.badge(count);
+
+  return (
+    <div className="wf-card" style={{ background:`${style.fg}0a`, border:`1px solid ${style.fg}30`, borderRadius:11, padding:11,
+      display:"flex", flexDirection:"column", minHeight:202 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:9 }}>
+        <div style={{ width:28, height:28, borderRadius:9, background:style.fg, color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 3px 8px ${style.fg}45` }}>
+          {style.icon}
+        </div>
+        <Badge label={badge.label} color={badge.color} />
+      </div>
+      <div style={{ fontSize:21, fontWeight:800, color:C.text, marginBottom:1 }}>{count}</div>
+      <div style={{ fontSize:11.5, fontWeight:700, color:C.text, marginBottom:1 }}>{category.label}</div>
+      <div style={{ fontSize:9.5, color:C.muted, marginBottom:9 }}>{category.sub}</div>
+
+      <div style={{ display:"flex", flexDirection:"column", gap:5, flex:1 }}>
+        {count === 0 ? (
+          <div style={{ textAlign:"center", padding:"12px 8px", background:C.card, borderRadius:8, border:`1px dashed ${style.fg}40` }}>
+            <div style={{ fontSize:10, color:C.muted }}>{style.emptyText}</div>
+            {style.warnWhenEmpty && (
+              <div style={{ fontSize:9.5, fontWeight:700, color:C.red, marginTop:4 }}>⚠ {style.warnWhenEmpty}</div>
+            )}
+          </div>
+        ) : visible.map(p => (
+          <div key={p.staffId} style={{ display:"flex", alignItems:"center", gap:7, background:C.card, borderRadius:7, padding:"5px 8px", border:`1px solid ${C.border}` }}>
+            <div style={{ width:20, height:20, borderRadius:"50%", background:style.fg, color:"#fff", fontSize:9, fontWeight:700, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>
+              {initials(p.name)}
+            </div>
+            <div style={{ minWidth:0 }}>
+              <div style={{ fontSize:10.5, fontWeight:700, color:C.text, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{p.name}</div>
+              <div style={{ fontSize:9, color:C.muted }}>{p.role} · {p.context}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {count > 2 && (
+        <div onClick={() => setExpanded(e => !e)} style={{ fontSize:9.5, fontWeight:700, color:style.fg, cursor:"pointer", marginTop:8 }}>
+          {expanded ? "Show less ↑" : `+${remaining} more · View all`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WorkforceAvailabilitySection({ categories, lastFetchedAt, onRefresh, refreshing }) {
+  const backupCount = categories.find(c => c.key === "backup")?.staff.length || 0;
+  const leaveCount = categories.find(c => c.key === "leave")?.staff.length || 0;
+  const totalStaff = categories.reduce((sum, c) => sum + c.staff.length, 0);
+  const lowBackup = backupCount === 0;
+
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"14px 16px", marginTop:14 }}>
+      <style>{`
+        .wf-grid { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; }
+        .wf-card { transition:box-shadow 0.15s ease, transform 0.15s ease; }
+        .wf-card:hover { box-shadow:0 8px 20px rgba(17,24,39,0.09); transform:translateY(-2px); }
+        @media (max-width:900px) { .wf-grid { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+        @media (max-width:520px) { .wf-grid { grid-template-columns:1fr; } }
+      `}</style>
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:11, flexWrap:"wrap", gap:10 }}>
+        <div>
+          <div style={{ fontSize:14.5, fontWeight:800, color:C.text, marginBottom:2 }}>Workforce Availability Board</div>
+          <div style={{ fontSize:11, color:C.muted }}>Live staff availability for today's roster and backup coverage</div>
+        </div>
+        <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+          <span style={{ fontSize:10.5, color:C.muted }}>{relativeTime(lastFetchedAt)}</span>
+          <button onClick={onRefresh} disabled={refreshing}
+            style={{ padding:"5px 12px", borderRadius:7, border:`1px solid ${C.border}`, background:"#fff", color:C.sub, fontSize:11.5, fontWeight:600, cursor:refreshing ? "default" : "pointer" }}>
+            {refreshing ? "Refreshing…" : "↻ Refresh"}
+          </button>
+        </div>
+      </div>
+
+      {lowBackup && (
+        <div style={{ display:"flex", alignItems:"center", gap:7, background:`${C.red}0d`, border:`1px solid ${C.red}30`, borderRadius:8,
+          padding:"7px 11px", marginBottom:11, fontSize:11, color:C.red, fontWeight:600 }}>
+          <span>⚠</span> Backup coverage is low today. Consider assigning at least 1 standby staff.
+        </div>
+      )}
+
+      <div className="wf-grid">
+        {categories.map(cat => <WorkforceCard key={cat.key} category={cat} />)}
+      </div>
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:12, paddingTop:10, borderTop:`1px solid ${C.border}`, flexWrap:"wrap", gap:8 }}>
+        <div style={{ display:"flex", gap:15, flexWrap:"wrap", alignItems:"center" }}>
+          <span style={{ display:"flex", alignItems:"center", gap:4, fontSize:11, fontWeight:700, color:lowBackup ? C.red : C.purple }}>
+            {KPI_ICONS.people} Backup Available: {backupCount}
+          </span>
+          <span style={{ display:"flex", alignItems:"center", gap:4, fontSize:11, fontWeight:600, color:C.sub }}>
+            {KPI_ICONS.calendar} Unavailable Staff: {leaveCount}
+          </span>
+          {lowBackup && <span style={{ fontSize:10.5, fontWeight:600, color:C.red }}>· Backup coverage needs review</span>}
+        </div>
+        <span style={{ fontSize:11, color:C.muted, fontWeight:600 }}>Total Staff: {totalStaff}</span>
+      </div>
+    </div>
+  );
+}
+
 function DashboardTab({ goToConflicts }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -784,6 +924,7 @@ function DashboardTab({ goToConflicts }) {
       <ScheduleHealthSection data={data} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
       <AmbulanceCoverageSection coverage={data.ambulanceCoverage} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
       <ConflictAlertsSection conflicts={data.topConflicts} openConflictsCount={data.openConflicts} goToConflicts={goToConflicts} />
+      <WorkforceAvailabilitySection categories={data.workforceAvailability} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
     </>
   );
 }
