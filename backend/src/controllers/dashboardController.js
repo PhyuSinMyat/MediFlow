@@ -144,6 +144,19 @@ async function getAmbulanceCoverage(today, openConflictsToday) {
   return rows;
 }
 
+const SEVERITY_RANK = { High: 3, Medium: 2, Low: 1 };
+
+// Highest-priority open conflicts for the "Smart Conflict Alerts" widget —
+// just a sort/slice of real Conflict records (type/staff/shift1/shift2/date/
+// severity, exactly as stored). No new conflict-detection logic here; the
+// actual detection rules live in scheduleService/rotaConflictService.
+function topOpenConflicts(openConflictRecords, limit = 3) {
+  return [...openConflictRecords]
+    .sort((a, b) => (SEVERITY_RANK[b.severity] || 0) - (SEVERITY_RANK[a.severity] || 0) || new Date(b.detectedAt) - new Date(a.detectedAt))
+    .slice(0, limit)
+    .map((c) => ({ id: c.id, type: c.type, staff: c.staff, shift1: c.shift1, shift2: c.shift2, date: c.date, severity: c.severity }));
+}
+
 function classifyHealthBand(score) {
   if (score >= 80) return "Excellent";
   if (score >= 60) return "Good";
@@ -181,6 +194,7 @@ export async function summary(req, res) {
   const openConflicts = openConflictRecords.length;
   const openConflictsToday = openConflictRecords.filter((c) => c.date === today);
   const ambulanceCoverage = await getAmbulanceCoverage(today, openConflictsToday);
+  const topConflicts = topOpenConflicts(openConflictRecords);
 
   const attendanceRate = totalStaff ? Math.round((workingToday / totalStaff) * 100) : 0;
   const ambulanceUtilisationPct = Math.round(
@@ -228,5 +242,6 @@ export async function summary(req, res) {
     healthSummary,
     weeklyTrend,
     ambulanceCoverage,
+    topConflicts,
   });
 }

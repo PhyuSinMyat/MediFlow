@@ -665,7 +665,69 @@ function AmbulanceCoverageSection({ coverage, lastFetchedAt, onRefresh, refreshi
 // this widget. This just surfaces the top 3 real open Conflict records
 // (type/staff/shift1/shift2/date/severity, straight from the DB) most
 // prominently. Revisit the hardcoded bits below once that logic is settled.
-function DashboardTab() {
+const CONFLICT_ALERT_ACTION = {
+  High:   { label:"Find Replacement", bg:C.red },
+  Medium: { label:"Resolve",          bg:C.orange },
+  Low:    { label:"Review",           bg:C.cardDeep, fg:C.sub, border:C.border },
+};
+
+function ConflictAlertsSection({ conflicts, openConflictsCount, goToConflicts }) {
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"16px 18px", marginTop:14 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:14 }}>
+        <div>
+          <div style={{ fontSize:15, fontWeight:800, color:C.text, marginBottom:3 }}>Smart Conflict Alerts</div>
+          <div style={{ fontSize:11.5, color:C.muted }}>Highest-priority roster issues requiring action today</div>
+        </div>
+        <Badge label={`${openConflictsCount} Active`} color={openConflictsCount > 0 ? C.red : C.green} />
+      </div>
+
+      {conflicts.length === 0 ? (
+        <div style={{ textAlign:"center", padding:"22px 0", color:C.muted, fontSize:12.5 }}>No active conflicts — schedule looks clean.</div>
+      ) : (
+        <div style={{ display:"flex", flexDirection:"column", gap:7 }}>
+          {conflicts.map(c => {
+            const sevColor = SEVERITY_COLOR[c.severity] || C.muted;
+            const action = CONFLICT_ALERT_ACTION[c.severity] || CONFLICT_ALERT_ACTION.Low;
+            const tags = [c.shift1, c.shift2, c.date === new Date().toISOString().slice(0, 10) ? "Today" : c.date].filter(Boolean);
+            return (
+              <div key={c.id} style={{ display:"flex", alignItems:"center", gap:11, padding:"10px 13px", borderRadius:9,
+                border:`1px solid ${C.border}`, borderLeft:`4px solid ${sevColor}` }}>
+                <span style={{ color:sevColor, flexShrink:0 }}>{c.severity === "High" ? KPI_ICONS.warning : KPI_ICONS.clock}</span>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:7, marginBottom:3, flexWrap:"wrap" }}>
+                    <Badge label={c.severity?.toUpperCase() || "LOW"} color={sevColor} />
+                    <span style={{ fontSize:12.5, fontWeight:700, color:C.text }}>{c.type}</span>
+                  </div>
+                  <div style={{ fontSize:11, color:C.sub, marginBottom:4 }}>{c.staff}</div>
+                  <div style={{ display:"flex", gap:5, flexWrap:"wrap" }}>
+                    {tags.map((t, i) => (
+                      <span key={i} style={{ padding:"1.5px 6px", borderRadius:5, background:C.cardDeep, color:C.muted, fontSize:10, fontWeight:600 }}>{t}</span>
+                    ))}
+                  </div>
+                </div>
+                <button onClick={() => showToast("Conflict resolution isn't built yet — check Conflict Detection for now.", "info")}
+                  style={{ padding:"5px 12px", borderRadius:6, border:action.border ? `1px solid ${action.border}` : "none",
+                    background:action.bg, color:action.fg || "#fff", fontSize:11, fontWeight:700, cursor:"pointer", whiteSpace:"nowrap", flexShrink:0 }}>
+                  {action.label}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:12, paddingTop:10, borderTop:`1px solid ${C.border}` }}>
+        <span style={{ fontSize:11, color:C.muted }}>
+          {openConflictsCount > conflicts.length ? `Showing top ${conflicts.length} urgent conflicts` : `Showing all ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}`}
+        </span>
+        <span onClick={goToConflicts} style={{ fontSize:12, fontWeight:600, color:C.indigo, cursor:"pointer" }}>View All Conflicts →</span>
+      </div>
+    </div>
+  );
+}
+
+function DashboardTab({ goToConflicts }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -721,6 +783,7 @@ function DashboardTab() {
       </div>
       <ScheduleHealthSection data={data} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
       <AmbulanceCoverageSection coverage={data.ambulanceCoverage} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
+      <ConflictAlertsSection conflicts={data.topConflicts} openConflictsCount={data.openConflicts} goToConflicts={goToConflicts} />
     </>
   );
 }
@@ -1895,7 +1958,7 @@ function DashboardShell({ user, onLogout }) {
   const [tab,setTab]=useState("dashboard");
   const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
-  const content = { dashboard:<DashboardTab/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",conflicts:"Conflict Detection",employees:"Employee Database" };
   const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Auto-detected scheduling conflicts requiring attention",employees:"Staff profiles, certifications and employment records" };
 
