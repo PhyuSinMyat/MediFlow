@@ -493,6 +493,178 @@ function ScheduleHealthSection({ data, lastFetchedAt, onRefresh, refreshing }) {
   );
 }
 
+const AMB_STATUS_META = {
+  "covered":        { label:"Covered",       color:C.green },
+  "missing-medic":  { label:"Missing Medic", color:C.red },
+  "missing-driver": { label:"Missing Driver",color:C.red },
+  "not-scheduled":  { label:"Not Scheduled", color:C.muted },
+  "backup":         { label:"Backup",        color:C.purple },
+  "at-risk":        { label:"At Risk",       color:C.orange },
+};
+
+const AMB_FILTERS = [
+  { key:"all",          label:"All" },
+  { key:"covered",      label:"Covered" },
+  { key:"understaffed", label:"Understaffed" },
+  { key:"at-risk",      label:"At Risk" },
+  { key:"backup",       label:"Backup" },
+];
+
+// "not-scheduled" (neither role staffed) means the ambulance just isn't
+// needed today — that's not an understaffing problem, so it's excluded from
+// the Understaffed bucket entirely, unlike a genuine partial crew gap.
+function ambulanceMatchesFilter(row, filterKey) {
+  if (filterKey === "all") return true;
+  if (filterKey === "covered") return row.status === "covered";
+  if (filterKey === "understaffed") return ["missing-medic", "missing-driver"].includes(row.status);
+  if (filterKey === "at-risk") return row.status === "at-risk";
+  if (filterKey === "backup") return row.standby;
+  return true;
+}
+
+function personLabel(person) {
+  return person?.working ? person.name || "Unnamed" : "Not Assigned";
+}
+
+// Reassignment ("Resolve" / "Assign Replacement" / "Review") is a real
+// workflow (picking an available substitute, writing back to the roster) —
+// out of scope for now, so these are placeholders that say so rather than
+// silently doing nothing.
+function AmbulanceCoverageSection({ coverage, lastFetchedAt, onRefresh, refreshing }) {
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+
+  const stats = {
+    covered: coverage.filter(r => r.status === "covered").length,
+    understaffed: coverage.filter(r => ["missing-medic", "missing-driver"].includes(r.status)).length,
+    backup: coverage.filter(r => r.standby).length,
+    atRisk: coverage.filter(r => r.status === "at-risk").length,
+  };
+  const immediateAction = stats.understaffed + stats.atRisk;
+
+  const filtered = coverage
+    .filter(r => ambulanceMatchesFilter(r, filter))
+    .filter(r => {
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return [r.ambulance, r.driver?.name, r.medic?.name].some(v => (v || "").toLowerCase().includes(q));
+    });
+
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"22px 24px", marginTop:16 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:20, flexWrap:"wrap", gap:12 }}>
+        <div>
+          <div style={{ fontSize:16, fontWeight:800, color:C.text, marginBottom:4 }}>Today's Ambulance Coverage</div>
+          <div style={{ fontSize:12, color:C.muted }}>Live overview of ambulance crew assignments and operational readiness for today</div>
+        </div>
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <span style={{ display:"flex", alignItems:"center", gap:5, fontSize:11.5, fontWeight:700, color:C.green }}>
+            <span style={{ width:7, height:7, borderRadius:"50%", background:C.green, display:"inline-block" }} />LIVE
+          </span>
+          <span style={{ fontSize:11, color:C.muted }}>{relativeTime(lastFetchedAt)}</span>
+          <button onClick={onRefresh} disabled={refreshing}
+            style={{ padding:"6px 14px", borderRadius:7, border:`1px solid ${C.border}`, background:"#fff", color:C.sub, fontSize:12, fontWeight:600, cursor:refreshing ? "default" : "pointer" }}>
+            {refreshing ? "Refreshing…" : "↻ Refresh"}
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(4, minmax(0,1fr))", gap:12, marginBottom:18 }}>
+        {[
+          { value:stats.covered, label:"Fully Covered", fg:C.green },
+          { value:stats.understaffed, label:"Understaffed", fg:C.yellow },
+          { value:stats.backup, label:"Backup Units", fg:C.purple },
+          { value:immediateAction, label:"Immediate Action", fg:C.red },
+        ].map(t => (
+          <div key={t.label} style={{ background:`${t.fg}12`, border:`1px solid ${t.fg}30`, borderRadius:10, padding:"14px 16px", textAlign:"center" }}>
+            <div style={{ fontSize:24, fontWeight:800, color:t.fg }}>{t.value}</div>
+            <div style={{ fontSize:11.5, fontWeight:600, color:C.sub }}>{t.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:10, marginBottom:14 }}>
+        <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
+          {AMB_FILTERS.map(f => (
+            <button key={f.key} onClick={() => setFilter(f.key)}
+              style={{ padding:"6px 14px", borderRadius:20, border:`1px solid ${filter === f.key ? C.indigo : C.border}`,
+                background:filter === f.key ? C.indigo : "#fff", color:filter === f.key ? "#fff" : C.sub, fontSize:12, fontWeight:600, cursor:"pointer" }}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <input type="text" placeholder="Search ambulance or crew" value={search} onChange={e => setSearch(e.target.value)}
+          style={{ padding:"8px 14px", borderRadius:8, border:`1px solid ${C.border}`, fontSize:12.5, minWidth:220, outline:"none" }} />
+      </div>
+
+      <div style={{ overflowX:"auto" }}>
+        <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
+          <thead>
+            <tr>{["Ambulance", "Shift", "Driver", "Medic / EMT / Paramedic", "Status", "Action"].map(h => <th key={h} style={TH}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {filtered.length === 0 ? (
+              <tr><td colSpan={6} style={{ ...TD, textAlign:"center", color:C.muted, padding:"24px 0" }}>No ambulances match this filter.</td></tr>
+            ) : filtered.map(row => {
+              const meta = AMB_STATUS_META[row.status];
+              const notScheduled = row.status === "not-scheduled";
+              const driverOk = row.driver?.working, medicOk = row.medic?.working;
+              return (
+                <tr key={row.ambulance} style={notScheduled ? { opacity:0.55 } : undefined}>
+                  <td style={{ ...TD, fontWeight:700, color:C.indigo }}>{row.ambulance}</td>
+                  <td style={TD}>
+                    {row.standby
+                      ? <Badge label="Standby" color={C.muted} />
+                      : <Badge label={`${row.shift.start}–${row.shift.end}`} color={C.indigo} />}
+                  </td>
+                  <td style={{ ...TD, color:notScheduled ? C.muted : driverOk ? C.text : C.red, fontWeight:notScheduled ? 500 : driverOk ? 500 : 600 }}>
+                    {notScheduled ? "—" : personLabel(row.driver)}
+                  </td>
+                  <td style={{ ...TD, color:notScheduled ? C.muted : medicOk ? C.text : C.red, fontWeight:notScheduled ? 500 : medicOk ? 500 : 600 }}>
+                    {notScheduled ? "—" : personLabel(row.medic)}
+                  </td>
+                  <td style={TD}><Badge label={meta.label} color={meta.color} /></td>
+                  <td style={TD}>
+                    {row.status === "missing-driver" ? (
+                      <button onClick={() => showToast("Reassignment tools aren't built yet — coming soon.", "info")}
+                        style={{ padding:"5px 12px", borderRadius:6, background:C.red, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
+                        Assign Replacement
+                      </button>
+                    ) : row.status === "missing-medic" ? (
+                      <button onClick={() => showToast("Reassignment tools aren't built yet — coming soon.", "info")}
+                        style={{ padding:"5px 12px", borderRadius:6, background:C.orange, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
+                        Resolve
+                      </button>
+                    ) : row.status === "at-risk" ? (
+                      <button onClick={() => showToast("Conflict review flow isn't built yet — check Conflict Detection for now.", "info")}
+                        style={{ padding:"5px 12px", borderRadius:6, background:C.orange, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
+                        Review
+                      </button>
+                    ) : notScheduled ? (
+                      <span style={{ color:C.muted, fontSize:12.5 }}>—</span>
+                    ) : (
+                      <span onClick={() => showToast("Detailed ambulance view isn't built yet.", "info")}
+                        style={{ color:C.indigo, fontSize:12.5, fontWeight:600, cursor:"pointer" }}>
+                        View
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// Titles/descriptions/action-button wording here are presentational only —
+// the actual conflict-detection rules (what counts as a conflict, how it's
+// raised) live in scheduleService/rotaConflictService and aren't touched by
+// this widget. This just surfaces the top 3 real open Conflict records
+// (type/staff/shift1/shift2/date/severity, straight from the DB) most
+// prominently. Revisit the hardcoded bits below once that logic is settled.
 function DashboardTab() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -548,6 +720,7 @@ function DashboardTab() {
         {cards.map((c,i) => <KpiCard key={i} {...c} />)}
       </div>
       <ScheduleHealthSection data={data} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
+      <AmbulanceCoverageSection coverage={data.ambulanceCoverage} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
     </>
   );
 }

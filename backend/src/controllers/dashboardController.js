@@ -3,6 +3,7 @@ import Roster from "../models/Roster.js";
 import LeaveRequest from "../models/LeaveRequest.js";
 import Conflict from "../models/Conflict.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
+import { shiftForDate } from "../services/rotaService.js";
 
 // The Roster model only tracks 9 ambulance slots (D1-D8 deployable + D9
 // standby) — the other 3 in the fleet aren't in the rotation system yet, so
@@ -88,6 +89,61 @@ async function getRosterStatsForDates(dateStrs) {
   });
 }
 
+// Per-slot crew for today, straight off the same Roster data the Monthly
+// Schedule renders. `name` is only populated when that role is actually
+// working today (leave-covered counts as working, via the substitute's
+// name) — a slot with nobody working shows as unassigned regardless of who
+// nominally holds it, since that's what the director needs to act on.
+function personFor(roster, row, slot) {
+  if (!row) return { name: null, working: false };
+  const value = row[slot];
+  const cover = row.subs?.[slot];
+  if (value === "W") return { name: roster?.slotMap?.[slot]?.name || null, working: true };
+  if (value === "L" && cover) return { name: cover.name, working: true, covering: true };
+  return { name: null, working: false };
+}
+
+async function getAmbulanceCoverage(today, openConflictsToday) {
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7));
+  const [driverRoster, medicRoster] = await Promise.all([
+    Roster.findOne({ year, month, role: "Driver" }).lean(),
+    Roster.findOne({ year, month, role: "Paramedic" }).lean(),
+  ]);
+  const driverRow = driverRoster?.roster?.find((r) => r.date === today);
+  const medicRow = medicRoster?.roster?.find((r) => r.date === today);
+  const todayShift = shiftForDate(today); // one shift time for the whole day — same helper the staff portal uses
+
+  const rows = [];
+  for (let n = 1; n <= 9; n++) {
+    const slot = `D${n}`;
+    const standby = n === 9;
+    const ambulance = `AMB-0${n}`;
+    const driver = personFor(driverRoster, driverRow, slot);
+    const medic = personFor(medicRoster, medicRow, slot);
+
+    // A slow day doesn't run all 9 ambulances — if NEITHER role is staffed,
+    // that's the roster's way of saying this ambulance isn't needed today,
+    // not an understaffing problem. Only a *partial* crew (one role present,
+    // the other missing) is an actual gap worth flagging.
+    let status;
+    if (standby) status = "backup";
+    else if (driver.working && medic.working) status = "covered";
+    else if (!driver.working && !medic.working) status = "not-scheduled";
+    else if (!driver.working) status = "missing-driver";
+    else status = "missing-medic";
+
+    // Conflict.staff is free text — either the ambulance code itself
+    // ("AMB-04 crew") or a staff member's name — so match either way.
+    const atRisk = openConflictsToday.some(
+      (c) => c.staff?.includes(ambulance) || (driver.name && c.staff === driver.name) || (medic.name && c.staff === medic.name)
+    );
+    if (atRisk && status === "covered") status = "at-risk";
+
+    rows.push({ ambulance, standby, shift: standby ? null : todayShift, driver, medic, status, atRisk });
+  }
+  return rows;
+}
+
 function classifyHealthBand(score) {
   if (score >= 80) return "Excellent";
   if (score >= 60) return "Good";
@@ -121,7 +177,10 @@ export async function summary(req, res) {
     (r) => r.status === "approved" && parseLeaveDates(r.leaveDates).includes(today)
   ).length;
   const pendingLeaveRequests = leaveRequests.filter((r) => r.status === "pending").length;
-  const openConflicts = conflicts.filter((c) => c.status === "open").length;
+  const openConflictRecords = conflicts.filter((c) => c.status === "open");
+  const openConflicts = openConflictRecords.length;
+  const openConflictsToday = openConflictRecords.filter((c) => c.date === today);
+  const ambulanceCoverage = await getAmbulanceCoverage(today, openConflictsToday);
 
   const attendanceRate = totalStaff ? Math.round((workingToday / totalStaff) * 100) : 0;
   const ambulanceUtilisationPct = Math.round(
@@ -168,5 +227,6 @@ export async function summary(req, res) {
     healthBand,
     healthSummary,
     weeklyTrend,
+    ambulanceCoverage,
   });
 }
