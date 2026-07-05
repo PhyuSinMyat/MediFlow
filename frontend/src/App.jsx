@@ -1450,6 +1450,8 @@ function LeaveTab() {
 
   const statusColor = { pending: C.yellow, approved: C.green, rejected: C.red };
   const emgStatusColor = { open:C.yellow, filled:C.green, expired:C.red };
+  const verificationLabel = { verified:"Verified", flagged:"Flagged", unverified:"Unverified" };
+  const verificationColor = { verified:C.green, flagged:C.red, unverified:C.yellow };
   const staffName = (id) => staffList.find(s=>s.id===id)?.name || id;
   const emgInp = { background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none",boxSizing:"border-box" };
 
@@ -1477,7 +1479,18 @@ function LeaveTab() {
                   <td style={TD}>{r.ambulance}</td>
                   <td style={TD}>{r.leaveType}</td>
                   <td style={TD}>{r.leaveDates}</td>
-                  <td style={{ ...TD,fontSize:11,color:C.muted }}>{r.mcDocument}</td>
+                  <td style={{ ...TD,fontSize:11,color:C.muted }}>
+                    {r.mcDocument?.startsWith("http") ? (
+                      <div style={{ display:"flex",flexDirection:"column",gap:4,alignItems:"flex-start" }}>
+                        <a href={r.mcDocument} target="_blank" rel="noreferrer" style={{ color:C.teal,fontWeight:600,fontSize:11,textDecoration:"none" }}>View Document ↗</a>
+                        {r.mcVerification?.status && r.mcVerification.status !== "not-applicable" && (
+                          <span title={r.mcVerification.reason || ""}>
+                            <Badge label={verificationLabel[r.mcVerification.status] || r.mcVerification.status} color={verificationColor[r.mcVerification.status] || C.muted} />
+                          </span>
+                        )}
+                      </div>
+                    ) : r.mcDocument}
+                  </td>
                   <td style={{ ...TD,fontSize:11,color:C.muted }}>{new Date(r.submittedAt).toLocaleString()}</td>
                   <td style={TD}><Badge label={r.status} color={statusColor[r.status]||C.muted} /></td>
                   <td style={TD}>
@@ -2425,31 +2438,114 @@ const LEAVE_CHECKLIST = [
   "You'll get a WhatsApp notification once the Operations Director reviews your request.",
 ];
 
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload  = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(new Error("Could not read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+const BLANK_LEAVE_FORM = { leaveDates:"", ambulance:"", leaveType:"Medical Leave" };
+
 /* ── Paramedic: Apply for Leave tab ── */
 function PaLeaveTab({ staff }) {
   const [myRequests, setMyRequests] = useState([]);
   const [loading, setLoading]       = useState(true);
+  const [form, setForm]             = useState(BLANK_LEAVE_FORM);
+  const [mcFile, setMcFile]         = useState(null); // { base64, mimeType, name } or null
+  const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
+  function fetchMyRequests() {
     const myPhone = (staff.phone || "").replace(/\D/g, "");
     if (!myPhone) { setMyRequests([]); setLoading(false); return; } // staff record still loading / no phone on file
+    setLoading(true);
     http.get("/api/leave")
       .then(data => setMyRequests(data.filter(r => r.phone === myPhone)))
       .finally(() => setLoading(false));
-  }, [staff.phone]);
+  }
+  useEffect(fetchMyRequests, [staff.phone]);
+
+  async function handleMcFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) { setMcFile(null); return; }
+    try {
+      const base64 = await readFileAsBase64(file);
+      setMcFile({ base64, mimeType: file.type, name: file.name });
+    } catch {
+      showToast("Couldn't read that file — please try again.", "error");
+    }
+  }
+
+  async function submitLeave(e) {
+    e.preventDefault();
+    if (!form.leaveDates.trim() || !form.ambulance.trim()) {
+      showToast("Please fill in leave date(s) and Ambulance ID.", "error");
+      return;
+    }
+    if (form.leaveType === "Medical Leave" && !mcFile) {
+      showToast("Please upload your MC for Medical Leave.", "error");
+      return;
+    }
+    setSubmitting(true);
+    const body = { ...form };
+    if (mcFile) { body.mcDocumentBase64 = mcFile.base64; body.mcDocumentMimeType = mcFile.mimeType; }
+    const res = await http.post("/api/leave", body);
+    setSubmitting(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(`Leave request ${res.record?.id || ""} submitted.`, "success");
+    setForm(BLANK_LEAVE_FORM);
+    setMcFile(null);
+    fetchMyRequests();
+  }
 
   const statusColor = { pending: C.yellow, approved: C.green, rejected: C.red };
+  const verificationLabel = { verified:"Verified", flagged:"Flagged", unverified:"Unverified" };
+  const verificationColor = { verified:C.green, flagged:C.red, unverified:C.yellow };
+  const inp = { background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none",boxSizing:"border-box" };
 
   return (
     <>
+      <SCard title="📝 Apply for Leave Online" sub="Submit directly here, or via WhatsApp below — both land in the same queue for the Operations Director" g={G.indigo}>
+        <form onSubmit={submitLeave} style={{ display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end" }}>
+          <div style={{ flex:"1 1 200px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Leave Date(s)</label>
+            <input value={form.leaveDates} onChange={e=>setForm(f=>({...f,leaveDates:e.target.value}))}
+              placeholder="e.g. 10 Jul 2026 or 10–12 Jul 2026" style={{ ...inp,width:"100%" }} required />
+          </div>
+          <div style={{ flex:"1 1 140px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Ambulance ID</label>
+            <input value={form.ambulance} onChange={e=>setForm(f=>({...f,ambulance:e.target.value}))}
+              placeholder="AMB-01" style={{ ...inp,width:"100%" }} required />
+          </div>
+          <div style={{ flex:"1 1 160px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Leave Type</label>
+            <select value={form.leaveType} onChange={e=>setForm(f=>({...f,leaveType:e.target.value}))} style={{ ...inp,width:"100%" }}>
+              {LEAVE_TYPES.map(t=><option key={t.label} value={t.label}>{t.label}</option>)}
+            </select>
+          </div>
+          <div style={{ flex:"1 1 200px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>
+              MC Upload{form.leaveType==="Medical Leave" ? " (required)" : " (Medical Leave only)"}
+            </label>
+            <input type="file" accept="image/*,.pdf" onChange={handleMcFileChange} disabled={form.leaveType!=="Medical Leave"}
+              style={{ ...inp,width:"100%",padding:"7px 10px",opacity:form.leaveType!=="Medical Leave"?0.5:1 }} />
+          </div>
+          <button type="submit" disabled={submitting} style={{ padding:"10px 22px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer",flexShrink:0 }}>
+            {submitting ? "Submitting..." : "Submit Request"}
+          </button>
+        </form>
+      </SCard>
+
       <div style={{ background:G.heroBg,borderRadius:14,padding:"26px 32px",marginBottom:20,position:"relative",overflow:"hidden" }}>
         <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:14,marginBottom:18 }}>
           <div style={{ display:"flex",alignItems:"center",gap:14 }}>
             <div style={{ width:48,height:48,borderRadius:12,background:"rgba(255,255,255,0.12)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0 }}>💬</div>
             <div>
-              <div style={{ fontSize:16,fontWeight:700,color:"#ffffff",marginBottom:4 }}>Apply for Leave via WhatsApp</div>
+              <div style={{ fontSize:16,fontWeight:700,color:"#ffffff",marginBottom:4 }}>Prefer WhatsApp?</div>
               <div style={{ fontSize:12.5,color:"rgba(255,255,255,0.55)",lineHeight:1.6 }}>
-                Message our bot and type <strong style={{ color:"#ffffff" }}>leave</strong> to start your application — it'll walk you through the steps below.
+                Message our bot and type <strong style={{ color:"#ffffff" }}>leave</strong> to start your application — it'll walk you through the same steps below.
               </div>
             </div>
           </div>
@@ -2504,10 +2600,10 @@ function PaLeaveTab({ staff }) {
         {loading ? (
           <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>Loading...</div>
         ) : myRequests.length===0 ? (
-          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No leave requests yet — apply via WhatsApp above and it will show up here.</div>
+          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No leave requests yet — apply above and it will show up here.</div>
         ) : (
           <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-            <thead><tr>{["Reference","Date(s)","Ambulance","Leave Type","Submitted","Status"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+            <thead><tr>{["Reference","Date(s)","Ambulance","Leave Type","MC","Submitted","Status"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
             <tbody>
               {myRequests.slice().reverse().map(r=>(
                 <tr key={r.id}>
@@ -2515,6 +2611,18 @@ function PaLeaveTab({ staff }) {
                   <td style={TD}>{r.leaveDates}</td>
                   <td style={TD}>{r.ambulance}</td>
                   <td style={TD}>{r.leaveType}</td>
+                  <td style={{ ...TD,fontSize:11 }}>
+                    {r.mcDocument?.startsWith("http") ? (
+                      <div style={{ display:"flex",flexDirection:"column",gap:4,alignItems:"flex-start" }}>
+                        <a href={r.mcDocument} target="_blank" rel="noreferrer" style={{ color:C.teal,fontWeight:600,fontSize:11,textDecoration:"none" }}>View ↗</a>
+                        {r.mcVerification?.status && r.mcVerification.status !== "not-applicable" && (
+                          <span title={r.mcVerification.reason || ""}>
+                            <Badge label={verificationLabel[r.mcVerification.status] || r.mcVerification.status} color={verificationColor[r.mcVerification.status] || C.muted} />
+                          </span>
+                        )}
+                      </div>
+                    ) : <span style={{ color:C.muted }}>{r.mcDocument || "N/A"}</span>}
+                  </td>
                   <td style={{ ...TD,fontSize:11,color:C.muted }}>{new Date(r.submittedAt).toLocaleString()}</td>
                   <td style={TD}><Badge label={r.status} color={statusColor[r.status]||C.muted} /></td>
                 </tr>
@@ -2561,6 +2669,7 @@ function PaScheduleTab() {
     if (!entry || entry.status==="rest") return C.muted;
     if (entry.status==="leave") return C.green;
     if (entry.status==="ph") return C.teal;
+    if (entry.emergency) return C.orange;
     return entry.shift?.type==="Night" ? "#4338ca" : C.indigo; // work
   };
 
@@ -2601,7 +2710,7 @@ function PaScheduleTab() {
           <>
             {/* Legend */}
             <div style={{ display:"flex",gap:12,flexWrap:"wrap",marginBottom:16 }}>
-              {[["Morning Shift",C.indigo],["Night Shift","#4338ca"],["Approved Leave",C.green],["Public Holiday",C.teal],["Rest Day","#9ca3af"]].map(([l,c])=>(
+              {[["Morning Shift",C.indigo],["Night Shift","#4338ca"],["Emergency Shift",C.orange],["Approved Leave",C.green],["Public Holiday",C.teal],["Rest Day","#9ca3af"]].map(([l,c])=>(
                 <span key={l} style={{ display:"flex",alignItems:"center",gap:5,fontSize:11.5,color:C.sub }}>
                   <span style={{ width:10,height:10,borderRadius:2,background:c,display:"inline-block" }} />{l}
                 </span>
@@ -2630,7 +2739,7 @@ function PaScheduleTab() {
                     <div style={{ fontSize:10,fontWeight:600,color:col,lineHeight:1.45 }}>
                       {status==="work" && (
                         <>
-                          <div>{entry.shift.type}</div>
+                          <div>{entry.emergency ? "🚨 Emergency" : entry.shift.type}</div>
                           <div style={{ fontWeight:700 }}>{entry.shift.start}–{entry.shift.end}</div>
                           <div style={{ color:C.teal,fontWeight:700,fontSize:9 }}>{entry.ambulance}{entry.covering && " (covering)"}</div>
                           {entry.partner && <div style={{ color:C.sub,fontWeight:600,fontSize:9 }}>{entry.partner.name.split(" ")[0]}</div>}
@@ -2660,8 +2769,8 @@ function PaScheduleTab() {
                 </div>
                 {sel.status==="work" && (
                   <>
-                    <div style={{ display:"inline-block",padding:"7px 18px",borderRadius:18,background:`${C.indigo}12`,color:C.indigo,fontWeight:800,fontSize:13.5,marginBottom:12 }}>
-                      {sel.shift.type} Shift
+                    <div style={{ display:"inline-block",padding:"7px 18px",borderRadius:18,background:sel.emergency?`${C.orange}12`:`${C.indigo}12`,color:sel.emergency?C.orange:C.indigo,fontWeight:800,fontSize:13.5,marginBottom:12 }}>
+                      {sel.emergency ? "🚨 Emergency Shift" : `${sel.shift.type} Shift`}
                     </div>
                     <div style={{ display:"flex",gap:26,flexWrap:"wrap",marginBottom:14 }}>
                       <div>
@@ -2689,7 +2798,9 @@ function PaScheduleTab() {
                         </div>
                       </div>
                     ) : (
-                      <div style={{ fontSize:12,color:C.muted }}>No paired crew member assigned for your unit this month.</div>
+                      <div style={{ fontSize:12,color:C.muted }}>
+                        {sel.emergency ? "One-off emergency callout — no paired crew assignment." : "No paired crew member assigned for your unit this month."}
+                      </div>
                     )}
                   </>
                 )}
@@ -2824,7 +2935,7 @@ function ParamedicShell({ user, onLogout }) {
   }
 
   const titles = { dashboard:"My Dashboard",schedule:"Monthly Schedule",leave:"Apply for Leave",profile:"My Profile",settings:"Settings" };
-  const subs   = { dashboard:"Your shifts, stats, and upcoming schedule",schedule:"View your monthly roster and shift details",leave:"Submit leave applications via WhatsApp",profile:"Your employment details and contact information",settings:"Manage your account and password" };
+  const subs   = { dashboard:"Your shifts, stats, and upcoming schedule",schedule:"View your monthly roster and shift details",leave:"Submit leave applications online or via WhatsApp",profile:"Your employment details and contact information",settings:"Manage your account and password" };
 
   return (
     <div style={{ display:"flex",height:"100vh",background:C.bg,fontFamily:"'Inter','Segoe UI',sans-serif",color:C.text,overflow:"hidden" }} onClick={()=>setShowSignOut(false)}>

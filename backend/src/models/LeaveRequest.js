@@ -9,6 +9,10 @@ const leaveRequestSchema = new mongoose.Schema({
   ambulance:   { type: String, required: true },
   leaveType:   { type: String, required: true },
   mcDocument:  { type: String, default: "N/A" },
+  mcVerification: {
+    status: { type: String, enum: ["verified", "flagged", "unverified", "not-applicable"], default: "not-applicable" },
+    reason: { type: String, default: null },
+  },
   status:      { type: String, default: "pending", index: true }, // pending | approved | rejected
   submittedAt: { type: Date, default: Date.now },
   approvedAt:  { type: Date, default: null },

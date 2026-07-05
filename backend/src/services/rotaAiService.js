@@ -35,8 +35,12 @@ export async function queryRosterWithAI(roster, summary, question) {
     "- Each bullet point should have specific numbers",
   ].join("\n");
 
+  // Free-tier OpenRouter models can hang well past any reasonable UI wait
+  // (observed 60s+ / non-terminating during testing) — fail fast instead of
+  // leaving the director's "Ask AI" button spinning indefinitely.
   const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
+    signal: AbortSignal.timeout(20_000),
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
@@ -59,6 +63,8 @@ export async function queryRosterWithAI(roster, summary, question) {
   }
 
   const data = await resp.json();
+  // Same upstream-error-inside-a-200 case handled in mcVerificationService.js.
+  if (data.error) throw new Error(`AI query failed: ${data.error.message || "provider error"}`);
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new Error("AI query failed: no content in response");
 

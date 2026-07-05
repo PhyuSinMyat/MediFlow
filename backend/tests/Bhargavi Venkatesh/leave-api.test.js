@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { STEPS } from '../../src/services/botService.js'
 
 // ---------------------------------------------------------------------------
 // Leave request validation logic.
@@ -145,6 +146,48 @@ describe('bot leave-dates step — 2026-only restriction', () => {
 
   it('rejects a range spanning into 2027', () => {
     assert.equal(validateLeaveDatesYear('30 Dec 2026 – 2 Jan 2027').valid, false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Bot steps — live import from botService.js (these two fields' validate()
+// don't touch the database, unlike fullName's, so they're safe to exercise
+// directly without a Mongo connection).
+// ---------------------------------------------------------------------------
+
+const leaveDatesStep = STEPS.find((s) => s.field === 'leaveDates')
+const ambulanceStep  = STEPS.find((s) => s.field === 'ambulance')
+
+describe('bot leaveDates step — rejects syntactically-plausible but unparseable dates', () => {
+  it('accepts a real, parseable date', () => {
+    assert.equal(leaveDatesStep.validate('10 Jul 2026'), null)
+  })
+
+  it('rejects text that has a year but no actual date the parser can extract', () => {
+    const error = leaveDatesStep.validate('Sometime in 2026')
+    assert.match(error, /understand that date format/i)
+  })
+})
+
+describe('bot ambulance step — AMB-NN format validation', () => {
+  it('accepts a valid ambulance ID', () => {
+    assert.equal(ambulanceStep.validate('AMB-01'), null)
+  })
+
+  it('accepts lowercase input', () => {
+    assert.equal(ambulanceStep.validate('amb-07'), null)
+  })
+
+  it('rejects an ID missing the AMB- prefix', () => {
+    assert.match(ambulanceStep.validate('01'), /format/i)
+  })
+
+  it('rejects an ID with the wrong number of digits', () => {
+    assert.match(ambulanceStep.validate('AMB-1'), /format/i)
+  })
+
+  it('rejects free text', () => {
+    assert.match(ambulanceStep.validate('Ambulance seven'), /format/i)
   })
 })
 

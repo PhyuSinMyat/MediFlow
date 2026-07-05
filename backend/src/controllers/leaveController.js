@@ -1,12 +1,15 @@
 import LeaveRequest from "../models/LeaveRequest.js";
 import Staff from "../models/Staff.js";
 import Conflict from "../models/Conflict.js";
-import { sendText, sendTemplate } from "../services/whatsappService.js";
+import { sendText, sendTemplate, notifyDirector } from "../services/whatsappService.js";
 import { archiveSession } from "../services/botService.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
+import { AMBULANCE_ID_REGEX, LEAVE_TYPES } from "../../utils/leaveFieldRules.js";
 import { syncApprovedLeaveIntoRoster } from "../services/rotaService.js";
 import { detectRosterConflicts } from "../services/rotaConflictService.js";
 import { emitUpdate } from "../services/realtimeService.js";
+import { uploadToCloudinary } from "../services/mediaService.js";
+import { verifyMedicalCertificate } from "../services/mcVerificationService.js";
 
 // The instant leave is approved, push it into any Monthly Schedule that's
 // already been generated for the covered dates — staff shouldn't have to
@@ -48,6 +51,73 @@ export async function list(req, res) {
 
 export async function listPending(req, res) {
   res.json(await LeaveRequest.find({ status: "pending" }).lean());
+}
+
+// POST /api/leave — the web-portal counterpart to the WhatsApp bot's leave
+// flow (botService.js STEPS). Identity (name/role/phone) comes from the
+// logged-in account's own Staff record, never from user input, so there's
+// no "name not in schedule" check to make here — the same field-format
+// rules the bot enforces (ambulance ID, real parseable dates, MC required
+// for Medical Leave) are shared via utils/leaveFieldRules.js.
+export async function create(req, res) {
+  const staffId = req.user?.staffId;
+  const person = staffId && await Staff.findOne({ id: staffId }).lean();
+  if (!person) return res.status(403).json({ error: "No staff record linked to this account." });
+
+  const { leaveDates, ambulance, leaveType, mcDocumentBase64, mcDocumentMimeType } = req.body || {};
+
+  if (!leaveDates?.trim() || !ambulance?.trim() || !leaveType)
+    return res.status(400).json({ error: "Leave dates, ambulance ID and leave type are required." });
+  if (!LEAVE_TYPES.includes(leaveType))
+    return res.status(400).json({ error: "Invalid leave type." });
+  if (!AMBULANCE_ID_REGEX.test(ambulance.trim()))
+    return res.status(400).json({ error: "Please enter the Ambulance ID in the format AMB-01 (AMB- followed by 2 digits)." });
+  if (parseLeaveDates(leaveDates).length === 0)
+    return res.status(400).json({ error: "We couldn't understand that date format. Try e.g. 10 Jul 2026 or 10–12 Jul 2026." });
+  if (leaveType === "Medical Leave" && !mcDocumentBase64)
+    return res.status(400).json({ error: "A medical certificate upload is required for Medical Leave." });
+
+  let mcDocument = "N/A";
+  let mcVerification = { status: "not-applicable", reason: null };
+  if (mcDocumentBase64) {
+    try {
+      const buffer = Buffer.from(mcDocumentBase64, "base64");
+      mcDocument = await uploadToCloudinary(buffer, mcDocumentMimeType || "image/jpeg");
+      mcVerification = await verifyMedicalCertificate(mcDocument, mcDocumentMimeType || "image/jpeg");
+    } catch (err) {
+      console.error("❌ Web MC upload error:", err.message);
+      mcDocument = "[Document uploaded — storage unavailable]";
+      mcVerification = { status: "unverified", reason: "Upload failed — needs manual review." };
+    }
+  }
+
+  const record = {
+    id:          `LR-${Date.now()}`,
+    phone:       String(person.phone).replace(/\D/g, ""),
+    fullName:    person.name,
+    role:        person.role,
+    leaveDates:  leaveDates.trim(),
+    ambulance:   ambulance.trim().toUpperCase(),
+    leaveType,
+    mcDocument,
+    mcVerification,
+    status:      "pending",
+    submittedAt: new Date(),
+  };
+  await LeaveRequest.create(record);
+
+  await notifyDirector(
+    `📋 *New Leave Request (Web Portal)*\n\n` +
+    `• *Name:*       ${record.fullName}\n` +
+    `• *Role:*       ${record.role}\n` +
+    `• *Date(s):*    ${record.leaveDates}\n` +
+    `• *Ambulance:*  ${record.ambulance}\n` +
+    `• *Leave Type:* ${record.leaveType}\n` +
+    `• *Reference:*  ${record.id}\n\n` +
+    `Review it in the Leave Management dashboard.`
+  );
+
+  res.json({ message: "Leave request submitted.", record });
 }
 
 export async function approve(req, res) {

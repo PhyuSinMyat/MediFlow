@@ -129,6 +129,7 @@ export function calculateSummary(roster) {
 
 import LeaveRequest from "../models/LeaveRequest.js";
 import Conflict from "../models/Conflict.js";
+import Shift from "../models/Shift.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 
 // Shift pattern shown to staff: groups alternate Morning/Night by ISO week
@@ -442,9 +443,34 @@ export async function getMyMonth({ staffId, year, month }) {
     return { ...base, status: "rest" };
   });
 
+  // Emergency shifts (accepted via the WhatsApp "ACCEPT" flow, see
+  // handleEmergencyAccept in botService.js) live in a separate one-off Shift
+  // collection, not the monthly Roster — overlay them onto whichever day
+  // they'd otherwise show as free, so an accepted emergency callout actually
+  // shows up on the schedule the staff member is looking at. A day they were
+  // already rostered to work takes priority; an emergency shift never
+  // silently disappears though — see openConflicts for that same-day clash.
+  const monthPrefix = `${year}-${String(month).padStart(2, "0")}-`;
+  const emergencyShifts = await Shift.find({ staffId, date: { $regex: `^${monthPrefix}` } }).lean();
+  const emergencyByDate = {};
+  emergencyShifts.forEach((s) => { emergencyByDate[s.date] = s; });
+
+  const daysWithEmergency = days.map((d) => {
+    const emg = emergencyByDate[d.date];
+    if (!emg || d.status === "work") return d;
+    return {
+      ...d,
+      status: "work",
+      shift: { type: "Emergency", start: emg.start, end: emg.end },
+      ambulance: emg.ambulance,
+      partner: null,
+      emergency: true,
+    };
+  });
+
   return {
     year, month, role: person.role, slot: mySlot,
-    ambulance: ambulanceForSlot(slotNum), partner, days,
+    ambulance: ambulanceForSlot(slotNum), partner, days: daysWithEmergency,
     publishedAt: rota.publishedAt,
   };
 }
