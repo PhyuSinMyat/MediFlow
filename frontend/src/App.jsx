@@ -221,20 +221,292 @@ function KpiCard({ icon, bg, fg, value, label, sub, badge, trend }) {
   );
 }
 
-const HARDCODED_SCHEDULE_COVERAGE_PCT = 93.3;
-const HARDCODED_OVERTIME_RISK_COUNT = 1;
+// All real-data KPIs — including Schedule Coverage and Overtime Risk, which
+// have no backing calculation yet and come back hardcoded — are read from
+// GET /api/dashboard/summary, so every section that shows them (KPI cards,
+// Schedule Health) stays in sync off one response.
+
+function relativeTime(ts) {
+  if (!ts) return "";
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 10) return "Updated just now";
+  if (diffSec < 60) return `Updated ${diffSec}s ago`;
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `Updated ${diffMin} min${diffMin === 1 ? "" : "s"} ago`;
+  const diffHr = Math.round(diffMin / 60);
+  return `Updated ${diffHr} hr${diffHr === 1 ? "" : "s"} ago`;
+}
+
+const HEALTH_BANDS = [
+  { key:"Poor",      color:C.red },
+  { key:"At Risk",   color:C.orange },
+  { key:"Fair",      color:"#facc15" }, // C.yellow (#d97706) is a dark amber, reads as near-identical to At Risk's orange
+  { key:"Good",      color:C.green },
+  { key:"Excellent", color:C.indigo },
+];
+
+// score 0 -> 180° (left/9 o'clock), score 100 -> 0° (right/3 o'clock), via
+// the top (90°) — standard-math angle with y flipped for screen coords.
+function gaugeAngle(score) { return 180 - (score / 100) * 180; }
+function gaugePoint(cx, cy, r, score) {
+  const rad = (gaugeAngle(score) * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy - r * Math.sin(rad) };
+}
+// Arc always runs from a lower score (left-ish) to a higher score (right-ish)
+// via the top — that's a clockwise sweep in screen coordinates, so sweep-flag
+// is fixed at 1; every span here is well under 180° so large-arc-flag is 0.
+function describeGaugeArc(cx, cy, r, startScore, endScore) {
+  const start = gaugePoint(cx, cy, r, startScore);
+  const end = gaugePoint(cx, cy, r, endScore);
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 0 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
+// Real SVG arcs (not a CSS conic-gradient hack) — strokeLinecap="round" gives
+// clean rounded pill ends for free, and viewBox+overflow:visible means tick
+// labels can never get clipped by a container edge.
+function HealthGauge({ score, band }) {
+  const clamped = Math.max(0, Math.min(100, score));
+  const VB_W = 360, VB_H = 210, cx = 180, cy = 155;
+  const RING_R = 110, RING_W = 24, GAP = 2.5; // GAP = score-units of gap at each internal seam
+  const TICK_R1 = RING_R + RING_W / 2 + 6;
+  const TICK_R2 = RING_R + RING_W / 2 + 14;
+  const LABEL_R = RING_R + RING_W / 2 + 28;
+  // Short on purpose: at score~50 the needle points nearly straight up, right
+  // through the score text's column — length is capped so its worst-case tip
+  // (57 = ring inner peak, 87 = score block center, 117 = needle max reach)
+  // stays clear of both the ring above and the score block below it.
+  const NEEDLE_LEN = 38;
+  const NEEDLE_COLOR = C.sidebar; // dark navy, matches the app's own sidebar tone
+  const SCORE_CENTER_Y = 87;
+
+  const bandRanges = HEALTH_BANDS.map((b, i) => ({
+    ...b,
+    start: i === 0 ? 0 : i * 20 + GAP / 2,
+    end: i === HEALTH_BANDS.length - 1 ? 100 : (i + 1) * 20 - GAP / 2,
+  }));
+  const needleTip = gaugePoint(cx, cy, NEEDLE_LEN, clamped);
+
+  return (
+    <div>
+      <div style={{ position:"relative", width:"100%", maxWidth:320, margin:"0 auto" }}>
+        <svg viewBox={`0 0 ${VB_W} ${VB_H}`} width="100%" style={{ display:"block", overflow:"visible" }}>
+          {bandRanges.map(b => (
+            <path key={b.key} d={describeGaugeArc(cx, cy, RING_R, b.start, b.end)}
+              fill="none" stroke={b.color} strokeWidth={RING_W} strokeLinecap="round" />
+          ))}
+          {[0, 20, 40, 60, 80, 100].map(tick => {
+            const p1 = gaugePoint(cx, cy, TICK_R1, tick);
+            const p2 = gaugePoint(cx, cy, TICK_R2, tick);
+            const lp = gaugePoint(cx, cy, LABEL_R, tick);
+            return (
+              <g key={tick}>
+                <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={C.muted} strokeWidth="1.5" />
+                <text x={lp.x} y={lp.y} textAnchor="middle" dominantBaseline="middle" fontSize="11" fontWeight="600" fill={C.muted}>{tick}</text>
+              </g>
+            );
+          })}
+          <line x1={cx} y1={cy} x2={needleTip.x} y2={needleTip.y} stroke={NEEDLE_COLOR} strokeWidth="4" strokeLinecap="round" />
+          <circle cx={cx} cy={cy} r="11" fill={C.card} stroke={NEEDLE_COLOR} strokeWidth="4" />
+        </svg>
+        <div style={{ position:"absolute", left:0, right:0, top:`${(SCORE_CENTER_Y / VB_H) * 100}%`, transform:"translateY(-50%)",
+          display:"flex", flexDirection:"column", alignItems:"center", gap:2 }}>
+          <div style={{ fontSize:40, fontWeight:900, color:C.text, lineHeight:1 }}>{clamped}</div>
+          <div style={{ fontSize:12, fontWeight:700, color:C.sub, lineHeight:1 }}>/100</div>
+        </div>
+      </div>
+      <div style={{ display:"flex", justifyContent:"center", gap:8, flexWrap:"wrap", marginTop:16 }}>
+        {HEALTH_BANDS.map(b => {
+          const active = b.key === band;
+          return (
+            <span key={b.key} style={{ display:"flex", alignItems:"center", gap:4, fontSize:10.5, padding:active ? "3px 9px" : "3px 2px",
+              borderRadius:12, background:active ? `${b.color}18` : "transparent", border:active ? `1px solid ${b.color}50` : "1px solid transparent",
+              color:active ? b.color : C.muted, fontWeight:active ? 700 : 500 }}>
+              <span style={{ width:7, height:7, borderRadius:"50%", background:b.color, display:"inline-block" }} />{b.key}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function UtilisationBar({ label, pct, sub, color }) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  return (
+    <div style={{ marginBottom:16 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginBottom:5 }}>
+        <span style={{ fontSize:12.5, fontWeight:700, color:C.text }}>{label}</span>
+        <span style={{ fontSize:12.5, fontWeight:800, color }}>{pct}%</span>
+      </div>
+      <div style={{ height:8, borderRadius:6, background:C.cardDeep, overflow:"hidden" }}>
+        <div style={{ height:"100%", width:`${clamped}%`, borderRadius:6, background:color }} />
+      </div>
+      <div style={{ fontSize:10.5, color:C.muted, marginTop:4 }}>{sub}</div>
+    </div>
+  );
+}
+
+// Monotone cubic interpolation (same technique as d3's curveMonotoneX) — smooths
+// the line without letting it overshoot past a segment's actual min/max, which a
+// naive Catmull-Rom spline would do (e.g. bulging above 100% between two high points).
+function monotoneSplinePath(points) {
+  const n = points.length;
+  if (n < 2) return "";
+  if (n === 2) return `M ${points[0].x},${points[0].y} L ${points[1].x},${points[1].y}`;
+
+  const dx = [], dy = [], d = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(points[i + 1].x - points[i].x);
+    dy.push(points[i + 1].y - points[i].y);
+    d.push(dy[i] / dx[i]);
+  }
+
+  const m = new Array(n);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = d[i - 1] === 0 || d[i] === 0 || (d[i - 1] > 0) !== (d[i] > 0) ? 0 : (d[i - 1] + d[i]) / 2;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const alpha = m[i] / d[i], beta = m[i + 1] / d[i];
+    const s = alpha * alpha + beta * beta;
+    if (s > 9) {
+      const tau = 3 / Math.sqrt(s);
+      m[i] = tau * alpha * d[i];
+      m[i + 1] = tau * beta * d[i];
+    }
+  }
+
+  let path = `M ${points[0].x},${points[0].y}`;
+  for (let i = 0; i < n - 1; i++) {
+    const cx1 = points[i].x + dx[i] / 3, cy1 = points[i].y + (m[i] * dx[i]) / 3;
+    const cx2 = points[i + 1].x - dx[i] / 3, cy2 = points[i + 1].y - (m[i + 1] * dx[i]) / 3;
+    path += ` C ${cx1.toFixed(2)},${cy1.toFixed(2)} ${cx2.toFixed(2)},${cy2.toFixed(2)} ${points[i + 1].x},${points[i + 1].y}`;
+  }
+  return path;
+}
+
+function WeeklyTrendChart({ data }) {
+  const [hoverIdx, setHoverIdx] = useState(null);
+  if (!data?.length) return <div style={{ fontSize:11, color:C.muted, padding:"14px 0" }}>No data yet.</div>;
+  const W = 280, H = 64, PAD = 8;
+  const vals = data.map(d => d.coveragePct);
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const range = max - min || 1;
+  const stepX = data.length > 1 ? (W - 2 * PAD) / (data.length - 1) : 0;
+  const points = data.map((d, i) => ({
+    ...d,
+    x: PAD + i * stepX,
+    y: PAD + (1 - (d.coveragePct - min) / range) * (H - 2 * PAD),
+  }));
+  const pathD = monotoneSplinePath(points);
+  const minIdx = vals.indexOf(min), maxIdx = vals.indexOf(max);
+  const hovered = hoverIdx != null ? points[hoverIdx] : null;
+
+  return (
+    <div style={{ position:"relative" }}>
+      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ display:"block", overflow:"visible" }}>
+        <path d={pathD} fill="none" stroke={C.indigo} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        {hovered && <line x1={hovered.x} y1={0} x2={hovered.x} y2={H} stroke={C.border} strokeWidth="1" strokeDasharray="2 2" />}
+        {points.map((p, i) => {
+          const isMin = i === minIdx, isMax = i === maxIdx, isHovered = i === hoverIdx;
+          const fill = isMin ? C.red : isMax ? C.green : C.indigo;
+          const r = isHovered ? (isMin || isMax ? 6 : 4.5) : (isMin || isMax ? 4 : 2.5);
+          return (
+            <g key={p.date}>
+              <circle cx={p.x} cy={p.y} r={r} fill={fill} stroke={C.card} strokeWidth={isMin || isMax || isHovered ? 1.5 : 0} />
+              {/* invisible hit target, bigger than the visible dot, so hovering near a point still registers */}
+              <circle cx={p.x} cy={p.y} r={11} fill="transparent"
+                onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)} style={{ cursor:"pointer" }} />
+            </g>
+          );
+        })}
+      </svg>
+      {hovered && (
+        <div style={{ position:"absolute", left:`${(hovered.x / W) * 100}%`, top:`${(hovered.y / H) * 100}%`, transform:"translate(-50%, -135%)",
+          background:C.text, color:"#fff", fontSize:11, fontWeight:700, padding:"4px 9px", borderRadius:6, whiteSpace:"nowrap", pointerEvents:"none", boxShadow:shadowMd, zIndex:5 }}>
+          {hovered.day}: {hovered.coveragePct}%
+        </div>
+      )}
+      <div style={{ display:"flex", justifyContent:"space-between", padding:"0 2px", marginTop:2 }}>
+        {data.map((d, i) => <span key={d.date} style={{ fontSize:9.5, color:i === hoverIdx ? C.indigo : C.muted, fontWeight:i === hoverIdx ? 800 : 600 }}>{d.day}</span>)}
+      </div>
+    </div>
+  );
+}
+
+function ScheduleHealthSection({ data, lastFetchedAt, onRefresh, refreshing }) {
+  const trend = data.weeklyTrend || [];
+  const vals = trend.map(t => t.coveragePct);
+  const minDay = trend.find(t => t.coveragePct === Math.min(...vals));
+  const maxDay = trend.find(t => t.coveragePct === Math.max(...vals));
+  const monthLabel = `${ROTA_MONTHS[Number(data.date.slice(5, 7)) - 1]} ${data.date.slice(0, 4)}`;
+
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"22px 24px", marginTop:16 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:22, flexWrap:"wrap", gap:12 }}>
+        <div>
+          <div style={{ fontSize:16, fontWeight:800, color:C.text, marginBottom:4 }}>Schedule Health & Utilisation</div>
+          <div style={{ fontSize:12, color:C.muted }}>Quick view of roster stability, manpower usage, and operational readiness</div>
+        </div>
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <span style={{ fontSize:11, color:C.muted }}>{relativeTime(lastFetchedAt)}</span>
+          <button onClick={onRefresh} disabled={refreshing}
+            style={{ padding:"6px 14px", borderRadius:7, border:`1px solid ${C.border}`, background:"#fff", color:C.sub, fontSize:12, fontWeight:600, cursor:refreshing?"default":"pointer" }}>
+            {refreshing ? "Refreshing…" : "↻ Refresh"}
+          </button>
+          <button disabled title="Full report view isn't built yet"
+            style={{ padding:"6px 4px", border:"none", background:"transparent", color:C.muted, fontSize:12, fontWeight:600, cursor:"not-allowed" }}>
+            View Full Report
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"minmax(240px,1fr) minmax(280px,1.3fr)", gap:32 }}>
+        <div>
+          <div style={{ fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.05em", marginBottom:10 }}>SCHEDULE HEALTH SCORE</div>
+          <HealthGauge score={data.healthScore} band={data.healthBand} />
+          <div style={{ fontSize:12.5, color:C.sub, marginTop:14, lineHeight:1.6, textAlign:"center" }}>{data.healthSummary}</div>
+        </div>
+        <div>
+          <div style={{ fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.05em", marginBottom:12 }}>UTILISATION ANALYTICS</div>
+          <UtilisationBar label="Staff Utilisation" pct={data.attendanceRate} color={C.green}
+            sub={`${data.workingToday} of ${data.totalStaff} staff active or assigned today`} />
+          <UtilisationBar label="Ambulance Utilisation" pct={data.ambulanceUtilisationPct} color={C.purple}
+            sub={`${data.activeAmbulances} of ${data.ambulanceFleetSize} ambulances deployed or on standby`} />
+          <UtilisationBar label="Backup Readiness" pct={data.backupReadinessPct} color={C.purple}
+            sub={`${data.backupStaff} backup staff available for urgent cover`} />
+          <UtilisationBar label="Schedule Coverage" pct={data.scheduleCoveragePct} color={C.green}
+            sub={`${monthLabel} roster coverage`} />
+
+          <div style={{ fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.05em", margin:"18px 0 8px" }}>7-DAY COVERAGE TREND</div>
+          {trend.length > 0 && (
+            <div style={{ fontSize:11, color:C.muted, marginBottom:6 }}>
+              Lowest on {minDay.day} ({minDay.coveragePct}%) · Best on {maxDay.day} ({maxDay.coveragePct}%)
+            </div>
+          )}
+          <WeeklyTrendChart data={trend} />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function DashboardTab() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState("");
+  const [lastFetchedAt, setLastFetchedAt] = useState(null);
+  const [, forceTick] = useState(0);
 
-  function load() {
-    setLoading(true);
+  function load({ isRefresh = false } = {}) {
+    if (isRefresh) setRefreshing(true); else setLoading(true);
     http.get("/api/dashboard/summary").then(res => {
-      if (res?.error) { setErr(res.error); setLoading(false); return; }
-      setData(res); setErr(""); setLoading(false);
-    }).catch(() => { setErr("Could not load dashboard data."); setLoading(false); });
+      if (res?.error) { setErr(res.error); setLoading(false); setRefreshing(false); return; }
+      setData(res); setErr(""); setLoading(false); setRefreshing(false); setLastFetchedAt(Date.now());
+    }).catch(() => { setErr("Could not load dashboard data."); setLoading(false); setRefreshing(false); });
   }
   useEffect(() => { load(); }, []);
   useEffect(() => {
@@ -247,27 +519,36 @@ function DashboardTab() {
       socket.off("emergency:updated", load);
     };
   }, []);
+  // Keeps "Updated X mins ago" ticking forward without needing a re-fetch.
+  useEffect(() => {
+    const id = setInterval(() => forceTick(t => t + 1), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   if (loading) return <div style={{ textAlign:"center",padding:"48px 0",color:C.muted,fontSize:13 }}>Loading dashboard…</div>;
   if (err) return <div style={{ textAlign:"center",padding:"48px 0",color:C.red,fontSize:13 }}>{err}</div>;
 
   const reserveAmbulances = data.ambulanceFleetSize - data.activeAmbulances;
+  const monthLabel = `${ROTA_MONTHS[Number(data.date.slice(5, 7)) - 1]} ${data.date.slice(0, 4)}`;
 
   const cards = [
     { icon:KPI_ICONS.people,    bg:`${C.indigo}18`, fg:C.indigo, value:data.totalStaff, label:"Total Staff", sub:"Paramedics, Drivers & EMTs", trend:true },
     { icon:KPI_ICONS.person,    bg:`${C.green}18`,  fg:C.green,  value:data.workingToday, label:"Working Today", sub:`${data.attendanceRate}% attendance rate`, trend:true },
     { icon:KPI_ICONS.ambulance, bg:`${C.teal}18`,   fg:C.teal,   value:`${data.activeAmbulances} / ${data.ambulanceFleetSize}`, label:"Active Ambulances", sub:`${data.activeAmbulances} deployed · ${reserveAmbulances} in reserve`, badge:{label:"LIVE",color:C.teal} },
-    { icon:KPI_ICONS.chart,     bg:`${C.purple}18`, fg:C.purple, value:`${HARDCODED_SCHEDULE_COVERAGE_PCT}%`, label:"Schedule Coverage", sub:"July 2026 roster coverage", trend:true },
+    { icon:KPI_ICONS.chart,     bg:`${C.purple}18`, fg:C.purple, value:`${data.scheduleCoveragePct}%`, label:"Schedule Coverage", sub:`${monthLabel} roster coverage`, trend:true },
     { icon:KPI_ICONS.calendar,  bg:`${C.orange}18`, fg:C.orange, value:data.staffOnLeaveToday, label:"Staff On Leave", sub:"Approved leave active today", badge:{label:"ACTIVE",color:C.orange} },
     { icon:KPI_ICONS.clipboard, bg:`${C.purple}18`, fg:C.purple, value:data.pendingLeaveRequests, label:"Leave Requests", sub:"Pending Approval", badge:{label:"REVIEW",color:C.purple} },
     { icon:KPI_ICONS.warning,   bg:`${C.red}18`,    fg:C.red,    value:data.openConflicts, label:"Coverage Conflicts", sub:"Require action today", badge:{label:"ACTION",color:C.red} },
-    { icon:KPI_ICONS.clock,     bg:`${C.orange}18`, fg:C.orange, value:HARDCODED_OVERTIME_RISK_COUNT, label:"Overtime Risk", sub:"Exceeds 12 hr / rest rule", badge:{label:"REVIEW",color:C.orange} },
+    { icon:KPI_ICONS.clock,     bg:`${C.orange}18`, fg:C.orange, value:data.overtimeRiskCount, label:"Overtime Risk", sub:"Exceeds 12 hr / rest rule", badge:{label:"REVIEW",color:C.orange} },
   ];
 
   return (
-    <div style={{ display:"grid",gridTemplateColumns:"repeat(4, minmax(0,1fr))",gap:12 }}>
-      {cards.map((c,i) => <KpiCard key={i} {...c} />)}
-    </div>
+    <>
+      <div style={{ display:"grid",gridTemplateColumns:"repeat(4, minmax(0,1fr))",gap:12 }}>
+        {cards.map((c,i) => <KpiCard key={i} {...c} />)}
+      </div>
+      <ScheduleHealthSection data={data} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
+    </>
   );
 }
 /* ═══════════════════════════════
