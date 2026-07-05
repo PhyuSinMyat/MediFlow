@@ -196,17 +196,77 @@ const TABS = [
   { id:"employees",  label:"Employee Database" },
 ];
 
-function DashboardTab() {
+const KPI_ICONS = {
+  people:     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="6" cy="5" r="2.5"/><path d="M1 14c0-3 2-5 5-5s5 2 5 5"/><circle cx="12" cy="5" r="2"/><path d="M15 14c0-2.5-1.5-4-3-4.5"/></svg>,
+  person:     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5" r="3"/><path d="M2 15c0-4 2.5-6 6-6s6 2 6 6"/></svg>,
+  ambulance:  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="4" width="14" height="8" rx="1.5"/><path d="M8 6.5v3M6.5 8h3"/></svg>,
+  chart:      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 14h14"/><path d="M3 14V9M7 14V4M11 14v-6"/></svg>,
+  calendar:   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="1.5" y="3" width="13" height="11" rx="1.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3"/></svg>,
+  clipboard:  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="2.5" width="10" height="12" rx="1.5"/><path d="M6 2.5V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5M5.5 7h5M5.5 10h5"/></svg>,
+  warning:    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2L14.5 13.5H1.5L8 2z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.5" r="0.5" fill="currentColor"/></svg>,
+  clock:      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l3 1.5"/></svg>,
+};
+
+function KpiCard({ icon, bg, fg, value, label, sub, badge, trend }) {
   return (
-    <div style={{ display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:360,textAlign:"center" }}>
-      <div style={{ fontSize:56,marginBottom:20,opacity:0.15 }}>⊞</div>
-      <div style={{ fontSize:20,fontWeight:700,color:C.text,marginBottom:8 }}>Workforce Dashboard</div>
-      <div style={{ fontSize:13.5,color:C.muted,maxWidth:380,lineHeight:1.7,marginBottom:24 }}>
-        Real-time ambulance manpower visibility, KPI tracking, and roster coverage will be displayed here once data is connected.
+    <div style={{ background:C.card,border:`1px solid ${C.border}`,borderRadius:12,boxShadow:shadow,padding:"14px 16px" }}>
+      <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10 }}>
+        <div style={{ width:30,height:30,borderRadius:8,background:bg,color:fg,display:"flex",alignItems:"center",justifyContent:"center" }}>{icon}</div>
+        {badge ? <Badge label={badge.label} color={badge.color} /> : trend ? <span style={{ color:C.green,fontSize:13 }}>↗</span> : null}
       </div>
-      <div style={{ padding:"8px 22px",borderRadius:20,background:`${C.teal}12`,border:`1px solid ${C.teal}40`,fontSize:12.5,fontWeight:600,color:C.teal }}>
-        Coming Soon — Week 15
-      </div>
+      <div style={{ fontSize:20,fontWeight:800,color:C.text,marginBottom:2 }}>{value}</div>
+      <div style={{ fontSize:12,fontWeight:600,color:C.text,marginBottom:2 }}>{label}</div>
+      <div style={{ fontSize:10.5,color:C.muted }}>{sub}</div>
+    </div>
+  );
+}
+
+const HARDCODED_SCHEDULE_COVERAGE_PCT = 93.3;
+const HARDCODED_OVERTIME_RISK_COUNT = 1;
+
+function DashboardTab() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+
+  function load() {
+    setLoading(true);
+    http.get("/api/dashboard/summary").then(res => {
+      if (res?.error) { setErr(res.error); setLoading(false); return; }
+      setData(res); setErr(""); setLoading(false);
+    }).catch(() => { setErr("Could not load dashboard data."); setLoading(false); });
+  }
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    socket.on("conflicts:updated", load);
+    socket.on("schedule:updated", load);
+    socket.on("emergency:updated", load);
+    return () => {
+      socket.off("conflicts:updated", load);
+      socket.off("schedule:updated", load);
+      socket.off("emergency:updated", load);
+    };
+  }, []);
+
+  if (loading) return <div style={{ textAlign:"center",padding:"48px 0",color:C.muted,fontSize:13 }}>Loading dashboard…</div>;
+  if (err) return <div style={{ textAlign:"center",padding:"48px 0",color:C.red,fontSize:13 }}>{err}</div>;
+
+  const reserveAmbulances = data.ambulanceFleetSize - data.activeAmbulances;
+
+  const cards = [
+    { icon:KPI_ICONS.people,    bg:`${C.indigo}18`, fg:C.indigo, value:data.totalStaff, label:"Total Staff", sub:"Paramedics, Drivers & EMTs", trend:true },
+    { icon:KPI_ICONS.person,    bg:`${C.green}18`,  fg:C.green,  value:data.workingToday, label:"Working Today", sub:`${data.attendanceRate}% attendance rate`, trend:true },
+    { icon:KPI_ICONS.ambulance, bg:`${C.teal}18`,   fg:C.teal,   value:`${data.activeAmbulances} / ${data.ambulanceFleetSize}`, label:"Active Ambulances", sub:`${data.activeAmbulances} deployed · ${reserveAmbulances} in reserve`, badge:{label:"LIVE",color:C.teal} },
+    { icon:KPI_ICONS.chart,     bg:`${C.purple}18`, fg:C.purple, value:`${HARDCODED_SCHEDULE_COVERAGE_PCT}%`, label:"Schedule Coverage", sub:"July 2026 roster coverage", trend:true },
+    { icon:KPI_ICONS.calendar,  bg:`${C.orange}18`, fg:C.orange, value:data.staffOnLeaveToday, label:"Staff On Leave", sub:"Approved leave active today", badge:{label:"ACTIVE",color:C.orange} },
+    { icon:KPI_ICONS.clipboard, bg:`${C.purple}18`, fg:C.purple, value:data.pendingLeaveRequests, label:"Leave Requests", sub:"Pending Approval", badge:{label:"REVIEW",color:C.purple} },
+    { icon:KPI_ICONS.warning,   bg:`${C.red}18`,    fg:C.red,    value:data.openConflicts, label:"Coverage Conflicts", sub:"Require action today", badge:{label:"ACTION",color:C.red} },
+    { icon:KPI_ICONS.clock,     bg:`${C.orange}18`, fg:C.orange, value:HARDCODED_OVERTIME_RISK_COUNT, label:"Overtime Risk", sub:"Exceeds 12 hr / rest rule", badge:{label:"REVIEW",color:C.orange} },
+  ];
+
+  return (
+    <div style={{ display:"grid",gridTemplateColumns:"repeat(4, minmax(0,1fr))",gap:12 }}>
+      {cards.map((c,i) => <KpiCard key={i} {...c} />)}
     </div>
   );
 }
