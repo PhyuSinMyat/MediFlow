@@ -196,18 +196,736 @@ const TABS = [
   { id:"employees",  label:"Employee Database" },
 ];
 
-function DashboardTab() {
+const KPI_ICONS = {
+  people:     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="6" cy="5" r="2.5"/><path d="M1 14c0-3 2-5 5-5s5 2 5 5"/><circle cx="12" cy="5" r="2"/><path d="M15 14c0-2.5-1.5-4-3-4.5"/></svg>,
+  person:     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5" r="3"/><path d="M2 15c0-4 2.5-6 6-6s6 2 6 6"/></svg>,
+  ambulance:  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="4" width="14" height="8" rx="1.5"/><path d="M8 6.5v3M6.5 8h3"/></svg>,
+  chart:      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 14h14"/><path d="M3 14V9M7 14V4M11 14v-6"/></svg>,
+  calendar:   <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="1.5" y="3" width="13" height="11" rx="1.5"/><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3"/></svg>,
+  clipboard:  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="2.5" width="10" height="12" rx="1.5"/><path d="M6 2.5V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v.5M5.5 7h5M5.5 10h5"/></svg>,
+  warning:    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2L14.5 13.5H1.5L8 2z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.5" r="0.5" fill="currentColor"/></svg>,
+  clock:      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.5V8l3 1.5"/></svg>,
+};
+
+function KpiCard({ icon, bg, fg, value, label, sub, badge, trend }) {
   return (
-    <div style={{ display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:360,textAlign:"center" }}>
-      <div style={{ fontSize:56,marginBottom:20,opacity:0.15 }}>⊞</div>
-      <div style={{ fontSize:20,fontWeight:700,color:C.text,marginBottom:8 }}>Workforce Dashboard</div>
-      <div style={{ fontSize:13.5,color:C.muted,maxWidth:380,lineHeight:1.7,marginBottom:24 }}>
-        Real-time ambulance manpower visibility, KPI tracking, and roster coverage will be displayed here once data is connected.
+    <div style={{ background:C.card,border:`1px solid ${C.border}`,borderRadius:12,boxShadow:shadow,padding:"14px 16px" }}>
+      <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10 }}>
+        <div style={{ width:30,height:30,borderRadius:8,background:bg,color:fg,display:"flex",alignItems:"center",justifyContent:"center" }}>{icon}</div>
+        {badge ? <Badge label={badge.label} color={badge.color} /> : trend ? <span style={{ color:C.green,fontSize:13 }}>↗</span> : null}
       </div>
-      <div style={{ padding:"8px 22px",borderRadius:20,background:`${C.teal}12`,border:`1px solid ${C.teal}40`,fontSize:12.5,fontWeight:600,color:C.teal }}>
-        Coming Soon — Week 15
+      <div style={{ fontSize:20,fontWeight:800,color:C.text,marginBottom:2 }}>{value}</div>
+      <div style={{ fontSize:12,fontWeight:600,color:C.text,marginBottom:2 }}>{label}</div>
+      <div style={{ fontSize:10.5,color:C.muted }}>{sub}</div>
+    </div>
+  );
+}
+
+// All real-data KPIs — including Schedule Coverage and Overtime Risk, which
+// have no backing calculation yet and come back hardcoded — are read from
+// GET /api/dashboard/summary, so every section that shows them (KPI cards,
+// Schedule Health) stays in sync off one response.
+
+function relativeTime(ts) {
+  if (!ts) return "";
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 10) return "Updated just now";
+  if (diffSec < 60) return `Updated ${diffSec}s ago`;
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `Updated ${diffMin} min${diffMin === 1 ? "" : "s"} ago`;
+  const diffHr = Math.round(diffMin / 60);
+  return `Updated ${diffHr} hr${diffHr === 1 ? "" : "s"} ago`;
+}
+
+const HEALTH_BANDS = [
+  { key:"Poor",      color:C.red },
+  { key:"At Risk",   color:C.orange },
+  { key:"Fair",      color:"#facc15" }, // C.yellow (#d97706) is a dark amber, reads as near-identical to At Risk's orange
+  { key:"Good",      color:C.green },
+  { key:"Excellent", color:C.indigo },
+];
+
+// score 0 -> 180° (left/9 o'clock), score 100 -> 0° (right/3 o'clock), via
+// the top (90°) — standard-math angle with y flipped for screen coords.
+function gaugeAngle(score) { return 180 - (score / 100) * 180; }
+function gaugePoint(cx, cy, r, score) {
+  const rad = (gaugeAngle(score) * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy - r * Math.sin(rad) };
+}
+// Arc always runs from a lower score (left-ish) to a higher score (right-ish)
+// via the top — that's a clockwise sweep in screen coordinates, so sweep-flag
+// is fixed at 1; every span here is well under 180° so large-arc-flag is 0.
+function describeGaugeArc(cx, cy, r, startScore, endScore) {
+  const start = gaugePoint(cx, cy, r, startScore);
+  const end = gaugePoint(cx, cy, r, endScore);
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 0 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
+// Real SVG arcs (not a CSS conic-gradient hack) — strokeLinecap="round" gives
+// clean rounded pill ends for free, and viewBox+overflow:visible means tick
+// labels can never get clipped by a container edge.
+function HealthGauge({ score, band }) {
+  const clamped = Math.max(0, Math.min(100, score));
+  const VB_W = 360, VB_H = 210, cx = 180, cy = 155;
+  const RING_R = 110, RING_W = 24, GAP = 2.5; // GAP = score-units of gap at each internal seam
+  const TICK_R1 = RING_R + RING_W / 2 + 6;
+  const TICK_R2 = RING_R + RING_W / 2 + 14;
+  const LABEL_R = RING_R + RING_W / 2 + 28;
+  // Short on purpose: at score~50 the needle points nearly straight up, right
+  // through the score text's column — length is capped so its worst-case tip
+  // (57 = ring inner peak, 87 = score block center, 117 = needle max reach)
+  // stays clear of both the ring above and the score block below it.
+  const NEEDLE_LEN = 38;
+  const NEEDLE_COLOR = C.sidebar; // dark navy, matches the app's own sidebar tone
+  const SCORE_CENTER_Y = 87;
+
+  const bandRanges = HEALTH_BANDS.map((b, i) => ({
+    ...b,
+    start: i === 0 ? 0 : i * 20 + GAP / 2,
+    end: i === HEALTH_BANDS.length - 1 ? 100 : (i + 1) * 20 - GAP / 2,
+  }));
+  const needleTip = gaugePoint(cx, cy, NEEDLE_LEN, clamped);
+
+  return (
+    <div>
+      <div style={{ position:"relative", width:"100%", maxWidth:320, margin:"0 auto" }}>
+        <svg viewBox={`0 0 ${VB_W} ${VB_H}`} width="100%" style={{ display:"block", overflow:"visible" }}>
+          {bandRanges.map(b => (
+            <path key={b.key} d={describeGaugeArc(cx, cy, RING_R, b.start, b.end)}
+              fill="none" stroke={b.color} strokeWidth={RING_W} strokeLinecap="round" />
+          ))}
+          {[0, 20, 40, 60, 80, 100].map(tick => {
+            const p1 = gaugePoint(cx, cy, TICK_R1, tick);
+            const p2 = gaugePoint(cx, cy, TICK_R2, tick);
+            const lp = gaugePoint(cx, cy, LABEL_R, tick);
+            return (
+              <g key={tick}>
+                <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={C.muted} strokeWidth="1.5" />
+                <text x={lp.x} y={lp.y} textAnchor="middle" dominantBaseline="middle" fontSize="11" fontWeight="600" fill={C.muted}>{tick}</text>
+              </g>
+            );
+          })}
+          <line x1={cx} y1={cy} x2={needleTip.x} y2={needleTip.y} stroke={NEEDLE_COLOR} strokeWidth="4" strokeLinecap="round" />
+          <circle cx={cx} cy={cy} r="11" fill={C.card} stroke={NEEDLE_COLOR} strokeWidth="4" />
+        </svg>
+        <div style={{ position:"absolute", left:0, right:0, top:`${(SCORE_CENTER_Y / VB_H) * 100}%`, transform:"translateY(-50%)",
+          display:"flex", flexDirection:"column", alignItems:"center", gap:2 }}>
+          <div style={{ fontSize:40, fontWeight:900, color:C.text, lineHeight:1 }}>{clamped}</div>
+          <div style={{ fontSize:12, fontWeight:700, color:C.sub, lineHeight:1 }}>/100</div>
+        </div>
+      </div>
+      <div style={{ display:"flex", justifyContent:"center", gap:8, flexWrap:"wrap", marginTop:16 }}>
+        {HEALTH_BANDS.map(b => {
+          const active = b.key === band;
+          return (
+            <span key={b.key} style={{ display:"flex", alignItems:"center", gap:4, fontSize:10.5, padding:active ? "3px 9px" : "3px 2px",
+              borderRadius:12, background:active ? `${b.color}18` : "transparent", border:active ? `1px solid ${b.color}50` : "1px solid transparent",
+              color:active ? b.color : C.muted, fontWeight:active ? 700 : 500 }}>
+              <span style={{ width:7, height:7, borderRadius:"50%", background:b.color, display:"inline-block" }} />{b.key}
+            </span>
+          );
+        })}
       </div>
     </div>
+  );
+}
+
+function UtilisationBar({ label, pct, sub, color }) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  return (
+    <div style={{ marginBottom:16 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginBottom:5 }}>
+        <span style={{ fontSize:12.5, fontWeight:700, color:C.text }}>{label}</span>
+        <span style={{ fontSize:12.5, fontWeight:800, color }}>{pct}%</span>
+      </div>
+      <div style={{ height:8, borderRadius:6, background:C.cardDeep, overflow:"hidden" }}>
+        <div style={{ height:"100%", width:`${clamped}%`, borderRadius:6, background:color }} />
+      </div>
+      <div style={{ fontSize:10.5, color:C.muted, marginTop:4 }}>{sub}</div>
+    </div>
+  );
+}
+
+// Monotone cubic interpolation (same technique as d3's curveMonotoneX) — smooths
+// the line without letting it overshoot past a segment's actual min/max, which a
+// naive Catmull-Rom spline would do (e.g. bulging above 100% between two high points).
+function monotoneSplinePath(points) {
+  const n = points.length;
+  if (n < 2) return "";
+  if (n === 2) return `M ${points[0].x},${points[0].y} L ${points[1].x},${points[1].y}`;
+
+  const dx = [], dy = [], d = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(points[i + 1].x - points[i].x);
+    dy.push(points[i + 1].y - points[i].y);
+    d.push(dy[i] / dx[i]);
+  }
+
+  const m = new Array(n);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    m[i] = d[i - 1] === 0 || d[i] === 0 || (d[i - 1] > 0) !== (d[i] > 0) ? 0 : (d[i - 1] + d[i]) / 2;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const alpha = m[i] / d[i], beta = m[i + 1] / d[i];
+    const s = alpha * alpha + beta * beta;
+    if (s > 9) {
+      const tau = 3 / Math.sqrt(s);
+      m[i] = tau * alpha * d[i];
+      m[i + 1] = tau * beta * d[i];
+    }
+  }
+
+  let path = `M ${points[0].x},${points[0].y}`;
+  for (let i = 0; i < n - 1; i++) {
+    const cx1 = points[i].x + dx[i] / 3, cy1 = points[i].y + (m[i] * dx[i]) / 3;
+    const cx2 = points[i + 1].x - dx[i] / 3, cy2 = points[i + 1].y - (m[i + 1] * dx[i]) / 3;
+    path += ` C ${cx1.toFixed(2)},${cy1.toFixed(2)} ${cx2.toFixed(2)},${cy2.toFixed(2)} ${points[i + 1].x},${points[i + 1].y}`;
+  }
+  return path;
+}
+
+function WeeklyTrendChart({ data }) {
+  const [hoverIdx, setHoverIdx] = useState(null);
+  if (!data?.length) return <div style={{ fontSize:11, color:C.muted, padding:"14px 0" }}>No data yet.</div>;
+  const W = 280, H = 64, PAD = 8;
+  const vals = data.map(d => d.coveragePct);
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const range = max - min || 1;
+  const stepX = data.length > 1 ? (W - 2 * PAD) / (data.length - 1) : 0;
+  const points = data.map((d, i) => ({
+    ...d,
+    x: PAD + i * stepX,
+    y: PAD + (1 - (d.coveragePct - min) / range) * (H - 2 * PAD),
+  }));
+  const pathD = monotoneSplinePath(points);
+  const minIdx = vals.indexOf(min), maxIdx = vals.indexOf(max);
+  const hovered = hoverIdx != null ? points[hoverIdx] : null;
+
+  return (
+    <div style={{ position:"relative" }}>
+      <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ display:"block", overflow:"visible" }}>
+        <path d={pathD} fill="none" stroke={C.indigo} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        {hovered && <line x1={hovered.x} y1={0} x2={hovered.x} y2={H} stroke={C.border} strokeWidth="1" strokeDasharray="2 2" />}
+        {points.map((p, i) => {
+          const isMin = i === minIdx, isMax = i === maxIdx, isHovered = i === hoverIdx;
+          const fill = isMin ? C.red : isMax ? C.green : C.indigo;
+          const r = isHovered ? (isMin || isMax ? 6 : 4.5) : (isMin || isMax ? 4 : 2.5);
+          return (
+            <g key={p.date}>
+              <circle cx={p.x} cy={p.y} r={r} fill={fill} stroke={C.card} strokeWidth={isMin || isMax || isHovered ? 1.5 : 0} />
+              {/* invisible hit target, bigger than the visible dot, so hovering near a point still registers */}
+              <circle cx={p.x} cy={p.y} r={11} fill="transparent"
+                onMouseEnter={() => setHoverIdx(i)} onMouseLeave={() => setHoverIdx(null)} style={{ cursor:"pointer" }} />
+            </g>
+          );
+        })}
+      </svg>
+      {hovered && (
+        <div style={{ position:"absolute", left:`${(hovered.x / W) * 100}%`, top:`${(hovered.y / H) * 100}%`, transform:"translate(-50%, -135%)",
+          background:C.text, color:"#fff", fontSize:11, fontWeight:700, padding:"4px 9px", borderRadius:6, whiteSpace:"nowrap", pointerEvents:"none", boxShadow:shadowMd, zIndex:5 }}>
+          {hovered.day}: {hovered.coveragePct}%
+        </div>
+      )}
+      <div style={{ display:"flex", justifyContent:"space-between", padding:"0 2px", marginTop:2 }}>
+        {data.map((d, i) => <span key={d.date} style={{ fontSize:9.5, color:i === hoverIdx ? C.indigo : C.muted, fontWeight:i === hoverIdx ? 800 : 600 }}>{d.day}</span>)}
+      </div>
+    </div>
+  );
+}
+
+function ScheduleHealthSection({ data, lastFetchedAt, onRefresh, refreshing }) {
+  const trend = data.weeklyTrend || [];
+  const vals = trend.map(t => t.coveragePct);
+  const minDay = trend.find(t => t.coveragePct === Math.min(...vals));
+  const maxDay = trend.find(t => t.coveragePct === Math.max(...vals));
+  const monthLabel = `${ROTA_MONTHS[Number(data.date.slice(5, 7)) - 1]} ${data.date.slice(0, 4)}`;
+
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"22px 24px", marginTop:16 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:22, flexWrap:"wrap", gap:12 }}>
+        <div>
+          <div style={{ fontSize:16, fontWeight:800, color:C.text, marginBottom:4 }}>Schedule Health & Utilisation</div>
+          <div style={{ fontSize:12, color:C.muted }}>Quick view of roster stability, manpower usage, and operational readiness</div>
+        </div>
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <span style={{ fontSize:11, color:C.muted }}>{relativeTime(lastFetchedAt)}</span>
+          <button onClick={onRefresh} disabled={refreshing}
+            style={{ padding:"6px 14px", borderRadius:7, border:`1px solid ${C.border}`, background:"#fff", color:C.sub, fontSize:12, fontWeight:600, cursor:refreshing?"default":"pointer" }}>
+            {refreshing ? "Refreshing…" : "↻ Refresh"}
+          </button>
+          <button disabled title="Full report view isn't built yet"
+            style={{ padding:"6px 4px", border:"none", background:"transparent", color:C.muted, fontSize:12, fontWeight:600, cursor:"not-allowed" }}>
+            View Full Report
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"minmax(240px,1fr) minmax(280px,1.3fr)", gap:32 }}>
+        <div>
+          <div style={{ fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.05em", marginBottom:10 }}>SCHEDULE HEALTH SCORE</div>
+          <HealthGauge score={data.healthScore} band={data.healthBand} />
+          <div style={{ fontSize:12.5, color:C.sub, marginTop:14, lineHeight:1.6, textAlign:"center" }}>{data.healthSummary}</div>
+        </div>
+        <div>
+          <div style={{ fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.05em", marginBottom:12 }}>UTILISATION ANALYTICS</div>
+          <UtilisationBar label="Staff Utilisation" pct={data.attendanceRate} color={C.green}
+            sub={`${data.workingToday} of ${data.totalStaff} staff active or assigned today`} />
+          <UtilisationBar label="Ambulance Utilisation" pct={data.ambulanceUtilisationPct} color={C.purple}
+            sub={`${data.activeAmbulances} of ${data.ambulanceFleetSize} ambulances deployed or on standby`} />
+          <UtilisationBar label="Backup Readiness" pct={data.backupReadinessPct} color={C.purple}
+            sub={`${data.backupStaff} backup staff available for urgent cover`} />
+          <UtilisationBar label="Schedule Coverage" pct={data.scheduleCoveragePct} color={C.green}
+            sub={`${monthLabel} roster coverage`} />
+
+          <div style={{ fontSize:11, fontWeight:700, color:C.muted, letterSpacing:"0.05em", margin:"18px 0 8px" }}>7-DAY COVERAGE TREND</div>
+          {trend.length > 0 && (
+            <div style={{ fontSize:11, color:C.muted, marginBottom:6 }}>
+              Lowest on {minDay.day} ({minDay.coveragePct}%) · Best on {maxDay.day} ({maxDay.coveragePct}%)
+            </div>
+          )}
+          <WeeklyTrendChart data={trend} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const AMB_STATUS_META = {
+  "covered":        { label:"Covered",       color:C.green },
+  "missing-medic":  { label:"Missing Medic", color:C.red },
+  "missing-driver": { label:"Missing Driver",color:C.red },
+  "not-scheduled":  { label:"Not Scheduled", color:C.muted },
+  "backup":         { label:"Backup",        color:C.purple },
+  "at-risk":        { label:"At Risk",       color:C.orange },
+};
+
+const AMB_FILTERS = [
+  { key:"all",          label:"All" },
+  { key:"covered",      label:"Covered" },
+  { key:"understaffed", label:"Understaffed" },
+  { key:"at-risk",      label:"At Risk" },
+  { key:"backup",       label:"Backup" },
+];
+
+// "not-scheduled" (neither role staffed) means the ambulance just isn't
+// needed today — that's not an understaffing problem, so it's excluded from
+// the Understaffed bucket entirely, unlike a genuine partial crew gap.
+function ambulanceMatchesFilter(row, filterKey) {
+  if (filterKey === "all") return true;
+  if (filterKey === "covered") return row.status === "covered";
+  if (filterKey === "understaffed") return ["missing-medic", "missing-driver"].includes(row.status);
+  if (filterKey === "at-risk") return row.status === "at-risk";
+  if (filterKey === "backup") return row.standby;
+  return true;
+}
+
+function personLabel(person) {
+  return person?.working ? person.name || "Unnamed" : "Not Assigned";
+}
+
+// Reassignment ("Resolve" / "Assign Replacement" / "Review") is a real
+// workflow (picking an available substitute, writing back to the roster) —
+// out of scope for now, so these are placeholders that say so rather than
+// silently doing nothing.
+function AmbulanceCoverageSection({ coverage, lastFetchedAt, onRefresh, refreshing }) {
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+
+  const stats = {
+    covered: coverage.filter(r => r.status === "covered").length,
+    understaffed: coverage.filter(r => ["missing-medic", "missing-driver"].includes(r.status)).length,
+    backup: coverage.filter(r => r.standby).length,
+    atRisk: coverage.filter(r => r.status === "at-risk").length,
+  };
+  const immediateAction = stats.understaffed + stats.atRisk;
+
+  const filtered = coverage
+    .filter(r => ambulanceMatchesFilter(r, filter))
+    .filter(r => {
+      if (!search.trim()) return true;
+      const q = search.toLowerCase();
+      return [r.ambulance, r.driver?.name, r.medic?.name].some(v => (v || "").toLowerCase().includes(q));
+    });
+
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"22px 24px", marginTop:16 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:20, flexWrap:"wrap", gap:12 }}>
+        <div>
+          <div style={{ fontSize:16, fontWeight:800, color:C.text, marginBottom:4 }}>Today's Ambulance Coverage</div>
+          <div style={{ fontSize:12, color:C.muted }}>Live overview of ambulance crew assignments and operational readiness for today</div>
+        </div>
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <span style={{ display:"flex", alignItems:"center", gap:5, fontSize:11.5, fontWeight:700, color:C.green }}>
+            <span style={{ width:7, height:7, borderRadius:"50%", background:C.green, display:"inline-block" }} />LIVE
+          </span>
+          <span style={{ fontSize:11, color:C.muted }}>{relativeTime(lastFetchedAt)}</span>
+          <button onClick={onRefresh} disabled={refreshing}
+            style={{ padding:"6px 14px", borderRadius:7, border:`1px solid ${C.border}`, background:"#fff", color:C.sub, fontSize:12, fontWeight:600, cursor:refreshing ? "default" : "pointer" }}>
+            {refreshing ? "Refreshing…" : "↻ Refresh"}
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(4, minmax(0,1fr))", gap:12, marginBottom:18 }}>
+        {[
+          { value:stats.covered, label:"Fully Covered", fg:C.green },
+          { value:stats.understaffed, label:"Understaffed", fg:C.yellow },
+          { value:stats.backup, label:"Backup Units", fg:C.purple },
+          { value:immediateAction, label:"Immediate Action", fg:C.red },
+        ].map(t => (
+          <div key={t.label} style={{ background:`${t.fg}12`, border:`1px solid ${t.fg}30`, borderRadius:10, padding:"14px 16px", textAlign:"center" }}>
+            <div style={{ fontSize:24, fontWeight:800, color:t.fg }}>{t.value}</div>
+            <div style={{ fontSize:11.5, fontWeight:600, color:C.sub }}>{t.label}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", flexWrap:"wrap", gap:10, marginBottom:14 }}>
+        <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
+          {AMB_FILTERS.map(f => (
+            <button key={f.key} onClick={() => setFilter(f.key)}
+              style={{ padding:"6px 14px", borderRadius:20, border:`1px solid ${filter === f.key ? C.indigo : C.border}`,
+                background:filter === f.key ? C.indigo : "#fff", color:filter === f.key ? "#fff" : C.sub, fontSize:12, fontWeight:600, cursor:"pointer" }}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <input type="text" placeholder="Search ambulance or crew" value={search} onChange={e => setSearch(e.target.value)}
+          style={{ padding:"8px 14px", borderRadius:8, border:`1px solid ${C.border}`, fontSize:12.5, minWidth:220, outline:"none" }} />
+      </div>
+
+      <div style={{ overflowX:"auto" }}>
+        <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
+          <thead>
+            <tr>{["Ambulance", "Shift", "Driver", "Medic / EMT / Paramedic", "Status", "Action"].map(h => <th key={h} style={TH}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {filtered.length === 0 ? (
+              <tr><td colSpan={6} style={{ ...TD, textAlign:"center", color:C.muted, padding:"24px 0" }}>No ambulances match this filter.</td></tr>
+            ) : filtered.map(row => {
+              const meta = AMB_STATUS_META[row.status];
+              const notScheduled = row.status === "not-scheduled";
+              const driverOk = row.driver?.working, medicOk = row.medic?.working;
+              return (
+                <tr key={row.ambulance} style={notScheduled ? { opacity:0.55 } : undefined}>
+                  <td style={{ ...TD, fontWeight:700, color:C.indigo }}>{row.ambulance}</td>
+                  <td style={TD}>
+                    {row.standby
+                      ? <Badge label="Standby" color={C.muted} />
+                      : <Badge label={`${row.shift.start}–${row.shift.end}`} color={C.indigo} />}
+                  </td>
+                  <td style={{ ...TD, color:notScheduled ? C.muted : driverOk ? C.text : C.red, fontWeight:notScheduled ? 500 : driverOk ? 500 : 600 }}>
+                    {notScheduled ? "—" : personLabel(row.driver)}
+                  </td>
+                  <td style={{ ...TD, color:notScheduled ? C.muted : medicOk ? C.text : C.red, fontWeight:notScheduled ? 500 : medicOk ? 500 : 600 }}>
+                    {notScheduled ? "—" : personLabel(row.medic)}
+                  </td>
+                  <td style={TD}><Badge label={meta.label} color={meta.color} /></td>
+                  <td style={TD}>
+                    {row.status === "missing-driver" ? (
+                      <button onClick={() => showToast("Reassignment tools aren't built yet — coming soon.", "info")}
+                        style={{ padding:"5px 12px", borderRadius:6, background:C.red, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
+                        Assign Replacement
+                      </button>
+                    ) : row.status === "missing-medic" ? (
+                      <button onClick={() => showToast("Reassignment tools aren't built yet — coming soon.", "info")}
+                        style={{ padding:"5px 12px", borderRadius:6, background:C.orange, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
+                        Resolve
+                      </button>
+                    ) : row.status === "at-risk" ? (
+                      <button onClick={() => showToast("Conflict review flow isn't built yet — check Conflict Detection for now.", "info")}
+                        style={{ padding:"5px 12px", borderRadius:6, background:C.orange, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
+                        Review
+                      </button>
+                    ) : notScheduled ? (
+                      <span style={{ color:C.muted, fontSize:12.5 }}>—</span>
+                    ) : (
+                      <span onClick={() => showToast("Detailed ambulance view isn't built yet.", "info")}
+                        style={{ color:C.indigo, fontSize:12.5, fontWeight:600, cursor:"pointer" }}>
+                        View
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// Titles/descriptions/action-button wording here are presentational only —
+// the actual conflict-detection rules (what counts as a conflict, how it's
+// raised) live in scheduleService/rotaConflictService and aren't touched by
+// this widget. This just surfaces the top 3 real open Conflict records
+// (type/staff/shift1/shift2/date/severity, straight from the DB) most
+// prominently. Revisit the hardcoded bits below once that logic is settled.
+const CONFLICT_ALERT_ACTION = {
+  High:   { label:"Find Replacement", bg:C.red },
+  Medium: { label:"Resolve",          bg:C.orange },
+  Low:    { label:"Review",           bg:C.cardDeep, fg:C.sub, border:C.border },
+};
+
+function ConflictAlertsSection({ conflicts, openConflictsCount, goToConflicts }) {
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"16px 18px", marginTop:14 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:14 }}>
+        <div>
+          <div style={{ fontSize:15, fontWeight:800, color:C.text, marginBottom:3 }}>Smart Conflict Alerts</div>
+          <div style={{ fontSize:11.5, color:C.muted }}>Highest-priority roster issues requiring action today</div>
+        </div>
+        <Badge label={`${openConflictsCount} Active`} color={openConflictsCount > 0 ? C.red : C.green} />
+      </div>
+
+      {conflicts.length === 0 ? (
+        <div style={{ textAlign:"center", padding:"22px 0", color:C.muted, fontSize:12.5 }}>No active conflicts — schedule looks clean.</div>
+      ) : (
+        <div style={{ display:"flex", flexDirection:"column", gap:7 }}>
+          {conflicts.map(c => {
+            const sevColor = SEVERITY_COLOR[c.severity] || C.muted;
+            const action = CONFLICT_ALERT_ACTION[c.severity] || CONFLICT_ALERT_ACTION.Low;
+            const tags = [c.shift1, c.shift2, c.date === new Date().toISOString().slice(0, 10) ? "Today" : c.date].filter(Boolean);
+            return (
+              <div key={c.id} style={{ display:"flex", alignItems:"center", gap:11, padding:"10px 13px", borderRadius:9,
+                border:`1px solid ${C.border}`, borderLeft:`4px solid ${sevColor}` }}>
+                <span style={{ color:sevColor, flexShrink:0 }}>{c.severity === "High" ? KPI_ICONS.warning : KPI_ICONS.clock}</span>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:7, marginBottom:3, flexWrap:"wrap" }}>
+                    <Badge label={c.severity?.toUpperCase() || "LOW"} color={sevColor} />
+                    <span style={{ fontSize:12.5, fontWeight:700, color:C.text }}>{c.type}</span>
+                  </div>
+                  <div style={{ fontSize:11, color:C.sub, marginBottom:4 }}>{c.staff}</div>
+                  <div style={{ display:"flex", gap:5, flexWrap:"wrap" }}>
+                    {tags.map((t, i) => (
+                      <span key={i} style={{ padding:"1.5px 6px", borderRadius:5, background:C.cardDeep, color:C.muted, fontSize:10, fontWeight:600 }}>{t}</span>
+                    ))}
+                  </div>
+                </div>
+                <button onClick={() => showToast("Conflict resolution isn't built yet — check Conflict Detection for now.", "info")}
+                  style={{ padding:"5px 12px", borderRadius:6, border:action.border ? `1px solid ${action.border}` : "none",
+                    background:action.bg, color:action.fg || "#fff", fontSize:11, fontWeight:700, cursor:"pointer", whiteSpace:"nowrap", flexShrink:0 }}>
+                  {action.label}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:12, paddingTop:10, borderTop:`1px solid ${C.border}` }}>
+        <span style={{ fontSize:11, color:C.muted }}>
+          {openConflictsCount > conflicts.length ? `Showing top ${conflicts.length} urgent conflicts` : `Showing all ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"}`}
+        </span>
+        <span onClick={goToConflicts} style={{ fontSize:12, fontWeight:600, color:C.indigo, cursor:"pointer" }}>View All Conflicts →</span>
+      </div>
+    </div>
+  );
+}
+
+function initials(name) {
+  if (!name) return "?";
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || name[0].toUpperCase();
+}
+
+// Each card's badge is a function of its own count — "backup" and "leave"
+// flip meaning depending on whether that's good or bad news for staffing.
+const WORKFORCE_CARD_STYLE = {
+  "on-duty": {
+    fg:C.green, icon:KPI_ICONS.person,
+    badge:() => ({ label:"ACTIVE", color:C.green }),
+    emptyText:"No staff on duty right now",
+  },
+  "backup": {
+    fg:C.purple, icon:KPI_ICONS.people,
+    badge:(n) => n === 0 ? { label:"LOW COVERAGE", color:C.red } : { label:"AVAILABLE", color:C.purple },
+    emptyText:"No backup staff available today",
+    warnWhenEmpty:"Backup coverage is low",
+  },
+  "leave": {
+    fg:C.orange, icon:KPI_ICONS.calendar,
+    badge:(n) => n === 0 ? { label:"CLEAR", color:C.green } : { label:"LEAVE ACTIVE", color:C.orange },
+    emptyText:"No staff on leave today",
+  },
+  "off-day": {
+    fg:C.muted, icon:KPI_ICONS.clock,
+    badge:() => ({ label:"RESTING", color:C.muted }),
+    emptyText:"No one is off today",
+  },
+};
+
+function WorkforceCard({ category }) {
+  const [expanded, setExpanded] = useState(false);
+  const style = WORKFORCE_CARD_STYLE[category.key];
+  const count = category.staff.length;
+  const visible = expanded ? category.staff : category.staff.slice(0, 2);
+  const remaining = count - visible.length;
+  const badge = style.badge(count);
+
+  return (
+    <div className="wf-card" style={{ background:`${style.fg}0a`, border:`1px solid ${style.fg}30`, borderRadius:11, padding:11,
+      display:"flex", flexDirection:"column", minHeight:202 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:9 }}>
+        <div style={{ width:28, height:28, borderRadius:9, background:style.fg, color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", boxShadow:`0 3px 8px ${style.fg}45` }}>
+          {style.icon}
+        </div>
+        <Badge label={badge.label} color={badge.color} />
+      </div>
+      <div style={{ fontSize:21, fontWeight:800, color:C.text, marginBottom:1 }}>{count}</div>
+      <div style={{ fontSize:11.5, fontWeight:700, color:C.text, marginBottom:1 }}>{category.label}</div>
+      <div style={{ fontSize:9.5, color:C.muted, marginBottom:9 }}>{category.sub}</div>
+
+      <div style={{ display:"flex", flexDirection:"column", gap:5, flex:1 }}>
+        {count === 0 ? (
+          <div style={{ textAlign:"center", padding:"12px 8px", background:C.card, borderRadius:8, border:`1px dashed ${style.fg}40` }}>
+            <div style={{ fontSize:10, color:C.muted }}>{style.emptyText}</div>
+            {style.warnWhenEmpty && (
+              <div style={{ fontSize:9.5, fontWeight:700, color:C.red, marginTop:4 }}>⚠ {style.warnWhenEmpty}</div>
+            )}
+          </div>
+        ) : visible.map(p => (
+          <div key={p.staffId} style={{ display:"flex", alignItems:"center", gap:7, background:C.card, borderRadius:7, padding:"5px 8px", border:`1px solid ${C.border}` }}>
+            <div style={{ width:20, height:20, borderRadius:"50%", background:style.fg, color:"#fff", fontSize:9, fontWeight:700, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>
+              {initials(p.name)}
+            </div>
+            <div style={{ minWidth:0 }}>
+              <div style={{ fontSize:10.5, fontWeight:700, color:C.text, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{p.name}</div>
+              <div style={{ fontSize:9, color:C.muted }}>{p.role} · {p.context}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {count > 2 && (
+        <div onClick={() => setExpanded(e => !e)} style={{ fontSize:9.5, fontWeight:700, color:style.fg, cursor:"pointer", marginTop:8 }}>
+          {expanded ? "Show less ↑" : `+${remaining} more · View all`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WorkforceAvailabilitySection({ categories, lastFetchedAt, onRefresh, refreshing }) {
+  const backupCount = categories.find(c => c.key === "backup")?.staff.length || 0;
+  const leaveCount = categories.find(c => c.key === "leave")?.staff.length || 0;
+  const totalStaff = categories.reduce((sum, c) => sum + c.staff.length, 0);
+  const lowBackup = backupCount === 0;
+
+  return (
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"14px 16px", marginTop:14 }}>
+      <style>{`
+        .wf-grid { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; }
+        .wf-card { transition:box-shadow 0.15s ease, transform 0.15s ease; }
+        .wf-card:hover { box-shadow:0 8px 20px rgba(17,24,39,0.09); transform:translateY(-2px); }
+        @media (max-width:900px) { .wf-grid { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+        @media (max-width:520px) { .wf-grid { grid-template-columns:1fr; } }
+      `}</style>
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:11, flexWrap:"wrap", gap:10 }}>
+        <div>
+          <div style={{ fontSize:14.5, fontWeight:800, color:C.text, marginBottom:2 }}>Workforce Availability Board</div>
+          <div style={{ fontSize:11, color:C.muted }}>Live staff availability for today's roster and backup coverage</div>
+        </div>
+        <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+          <span style={{ fontSize:10.5, color:C.muted }}>{relativeTime(lastFetchedAt)}</span>
+          <button onClick={onRefresh} disabled={refreshing}
+            style={{ padding:"5px 12px", borderRadius:7, border:`1px solid ${C.border}`, background:"#fff", color:C.sub, fontSize:11.5, fontWeight:600, cursor:refreshing ? "default" : "pointer" }}>
+            {refreshing ? "Refreshing…" : "↻ Refresh"}
+          </button>
+        </div>
+      </div>
+
+      {lowBackup && (
+        <div style={{ display:"flex", alignItems:"center", gap:7, background:`${C.red}0d`, border:`1px solid ${C.red}30`, borderRadius:8,
+          padding:"7px 11px", marginBottom:11, fontSize:11, color:C.red, fontWeight:600 }}>
+          <span>⚠</span> Backup coverage is low today. Consider assigning at least 1 standby staff.
+        </div>
+      )}
+
+      <div className="wf-grid">
+        {categories.map(cat => <WorkforceCard key={cat.key} category={cat} />)}
+      </div>
+
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:12, paddingTop:10, borderTop:`1px solid ${C.border}`, flexWrap:"wrap", gap:8 }}>
+        <div style={{ display:"flex", gap:15, flexWrap:"wrap", alignItems:"center" }}>
+          <span style={{ display:"flex", alignItems:"center", gap:4, fontSize:11, fontWeight:700, color:lowBackup ? C.red : C.purple }}>
+            {KPI_ICONS.people} Backup Available: {backupCount}
+          </span>
+          <span style={{ display:"flex", alignItems:"center", gap:4, fontSize:11, fontWeight:600, color:C.sub }}>
+            {KPI_ICONS.calendar} Unavailable Staff: {leaveCount}
+          </span>
+          {lowBackup && <span style={{ fontSize:10.5, fontWeight:600, color:C.red }}>· Backup coverage needs review</span>}
+        </div>
+        <span style={{ fontSize:11, color:C.muted, fontWeight:600 }}>Total Staff: {totalStaff}</span>
+      </div>
+    </div>
+  );
+}
+
+function DashboardTab({ goToConflicts }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [err, setErr] = useState("");
+  const [lastFetchedAt, setLastFetchedAt] = useState(null);
+  const [, forceTick] = useState(0);
+
+  function load({ isRefresh = false } = {}) {
+    if (isRefresh) setRefreshing(true); else setLoading(true);
+    http.get("/api/dashboard/summary").then(res => {
+      if (res?.error) { setErr(res.error); setLoading(false); setRefreshing(false); return; }
+      setData(res); setErr(""); setLoading(false); setRefreshing(false); setLastFetchedAt(Date.now());
+    }).catch(() => { setErr("Could not load dashboard data."); setLoading(false); setRefreshing(false); });
+  }
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    socket.on("conflicts:updated", load);
+    socket.on("schedule:updated", load);
+    socket.on("emergency:updated", load);
+    return () => {
+      socket.off("conflicts:updated", load);
+      socket.off("schedule:updated", load);
+      socket.off("emergency:updated", load);
+    };
+  }, []);
+  // Keeps "Updated X mins ago" ticking forward without needing a re-fetch.
+  useEffect(() => {
+    const id = setInterval(() => forceTick(t => t + 1), 30000);
+    return () => clearInterval(id);
+  }, []);
+
+  if (loading) return <div style={{ textAlign:"center",padding:"48px 0",color:C.muted,fontSize:13 }}>Loading dashboard…</div>;
+  if (err) return <div style={{ textAlign:"center",padding:"48px 0",color:C.red,fontSize:13 }}>{err}</div>;
+
+  const reserveAmbulances = data.ambulanceFleetSize - data.activeAmbulances;
+  const monthLabel = `${ROTA_MONTHS[Number(data.date.slice(5, 7)) - 1]} ${data.date.slice(0, 4)}`;
+
+  const cards = [
+    { icon:KPI_ICONS.people,    bg:`${C.indigo}18`, fg:C.indigo, value:data.totalStaff, label:"Total Staff", sub:"Paramedics, Drivers & EMTs", trend:true },
+    { icon:KPI_ICONS.person,    bg:`${C.green}18`,  fg:C.green,  value:data.workingToday, label:"Working Today", sub:`${data.attendanceRate}% attendance rate`, trend:true },
+    { icon:KPI_ICONS.ambulance, bg:`${C.teal}18`,   fg:C.teal,   value:`${data.activeAmbulances} / ${data.ambulanceFleetSize}`, label:"Active Ambulances", sub:`${data.activeAmbulances} deployed · ${reserveAmbulances} in reserve`, badge:{label:"LIVE",color:C.teal} },
+    { icon:KPI_ICONS.chart,     bg:`${C.purple}18`, fg:C.purple, value:`${data.scheduleCoveragePct}%`, label:"Schedule Coverage", sub:`${monthLabel} roster coverage`, trend:true },
+    { icon:KPI_ICONS.calendar,  bg:`${C.orange}18`, fg:C.orange, value:data.staffOnLeaveToday, label:"Staff On Leave", sub:"Approved leave active today", badge:{label:"ACTIVE",color:C.orange} },
+    { icon:KPI_ICONS.clipboard, bg:`${C.purple}18`, fg:C.purple, value:data.pendingLeaveRequests, label:"Leave Requests", sub:"Pending Approval", badge:{label:"REVIEW",color:C.purple} },
+    { icon:KPI_ICONS.warning,   bg:`${C.red}18`,    fg:C.red,    value:data.openConflicts, label:"Coverage Conflicts", sub:"Require action today", badge:{label:"ACTION",color:C.red} },
+    { icon:KPI_ICONS.clock,     bg:`${C.orange}18`, fg:C.orange, value:data.overtimeRiskCount, label:"Overtime Risk", sub:"Exceeds 12 hr / rest rule", badge:{label:"REVIEW",color:C.orange} },
+  ];
+
+  return (
+    <>
+      <div style={{ display:"grid",gridTemplateColumns:"repeat(4, minmax(0,1fr))",gap:12 }}>
+        {cards.map((c,i) => <KpiCard key={i} {...c} />)}
+      </div>
+      <ScheduleHealthSection data={data} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
+      <AmbulanceCoverageSection coverage={data.ambulanceCoverage} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
+      <ConflictAlertsSection conflicts={data.topConflicts} openConflictsCount={data.openConflicts} goToConflicts={goToConflicts} />
+      <WorkforceAvailabilitySection categories={data.workforceAvailability} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
+    </>
   );
 }
 /* ═══════════════════════════════
@@ -1381,7 +2099,7 @@ function DashboardShell({ user, onLogout }) {
   const [tab,setTab]=useState("dashboard");
   const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
-  const content = { dashboard:<DashboardTab/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictsTab/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",conflicts:"Conflict Detection",employees:"Employee Database" };
   const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Auto-detected scheduling conflicts requiring attention",employees:"Staff profiles, certifications and employment records" };
 
