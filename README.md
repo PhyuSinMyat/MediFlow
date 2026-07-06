@@ -13,7 +13,11 @@ EFAR is a Singapore-based private ambulance provider. Shift scheduling, leave ma
 
 | Student | Student ID | Responsibilities |
 |---------|-----------|-----------------|
-| Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal, Operations Director dashboard, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MongoDB data layer, authentication, testing, deployment configuration |
+| Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MC document storage/verification, Conflict Detection & enterprise resolution workflows, MongoDB data layer, authentication, testing, deployment configuration |
+| Phyu Sin Myat | *(update)* | Operations Director dashboard: KPI cards, Schedule Health & Utilisation, Today's Ambulance Coverage, Smart Conflict Alerts, and Workforce Availability Board sections |
+| Abdul Malik Shafiya Sulthana | *(update)* | Auto-Scheduler / Monthly Schedule (rota) feature — frontend and rota generation logic |
+
+*(Student IDs above are placeholders — please fill in Phyu's and Shafiya's actual IDs; I only had commit history to go on, not the class roster.)*
 
 ## How to Run Locally
 

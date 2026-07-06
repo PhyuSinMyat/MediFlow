@@ -184,6 +184,133 @@ auto-expires after 10 minutes if nobody accepts.
 
 ---
 
+## Monthly Schedule (Rota)
+
+Director-only, except `GET /api/rota/my`. The Monthly Schedule ("Roster") is
+a separate document per `(year, month, role)` — one for Drivers, one for
+Paramedics — each holding a day-by-day grid of 9 ambulance slots (`D1`-`D9`,
+`D9` is the standby seat) plus a `slotMap` (which staff member normally
+fills each slot) and per-date `subs` overrides.
+
+### `POST /api/rota/generate` 🔒
+Generates fresh DRAFT rotas for Drivers **and** Paramedics for the given
+month, applying approved leave. Regenerating replaces and un-publishes.
+
+**Request:** `{ "year": 2026, "month": 7 }`
+**Response `200`:** `{ "driver": { ... }, "paramedic": { ... } }`
+
+### `GET /api/rota?year=&month=&role=` 🔒
+The saved rota (draft or published) for one role. **Errors:** `404` if none generated yet.
+
+### `GET /api/rota/hours?year=&month=` 🔒
+Real per-staff hours for the month across both the Roster and the Shift
+collection — credits whoever *actually* worked a slot (the nominal
+`slotMap` holder, or a `subs` cover instead/in addition), not just the
+nominal holder regardless of real coverage.
+
+**Response `200`:** array of `{ staffId, name, role, rosterDays, rosterExtraDays, rosterHours, shiftCount, shiftHours, totalHours }`, sorted by `totalHours` descending.
+
+### `PUT /api/rota/cell` 🔒
+Cycles one day's value for one slot: `W` (Working) / `""` (Off) / `PH` / `L` (Leave). Knocks a published rota back to draft.
+
+**Request:** `{ "year": 2026, "month": 7, "role": "Driver", "date": "2026-07-13", "slot": "D1", "value": "L" }`
+**Errors:** `400` invalid value/slot, or `{ "error": "No rota generated for that month" }`.
+
+### `PUT /api/rota/slot` 🔒
+Reassigns which staff member fills a slot for the **whole month**. Deliberately allows picking someone of a different role or already holding another slot — Conflict Detection's Skill Mismatch / Double Booking checks are the safety net, not a hard block here.
+
+**Request:** `{ "year": 2026, "month": 7, "role": "Driver", "slot": "D2", "staffId": "S-012" }`
+
+### `PUT /api/rota/shift` 🔒
+Adds a one-off shift for a **single date only** — additive, doesn't touch the slot's normal `slotMap` holder or any other day. This is how a deliberate (or accidental) same-day double-booking gets created for testing/real use.
+
+**Request:** `{ "year": 2026, "month": 7, "role": "Driver", "date": "2026-07-13", "slot": "D4", "staffId": "S-001" }`
+
+### `PUT /api/rota/shift/clear` 🔒
+Removes a one-off override added by the endpoint above.
+
+**Request:** `{ "year": 2026, "month": 7, "role": "Driver", "date": "2026-07-13", "slot": "D4" }`
+
+### `POST /api/rota/publish` 🔒
+Publishes both roles' rotas for the month together — only published rotas are visible via `GET /api/rota/my`.
+
+**Request:** `{ "year": 2026, "month": 7 }`
+
+### `GET /api/rota/my?year=&month=` (any authenticated staff)
+The logged-in staff member's own month, from the **published** rota only. **Errors:** `403` if not yet published, or no staff record linked to the account.
+
+### `GET /api/rota/csv?year=&month=&role=` 🔒
+Downloads the rota as CSV.
+
+### `POST /api/rota/query-ai` 🔒
+Asks OpenRouter a free-text question about the given month's rota (e.g. "who's working the most nights?"). Unavailable (returns an error) if `OPENROUTER_API_KEY` isn't set.
+
+**Request:** `{ "year": 2026, "month": 7, "role": "Driver", "question": "..." }`
+
+---
+
+## Conflict Detection
+
+Director-only. Every conflict has a `type` (`Double Booking`, `Overtime
+Breach`, `Rest Period Breach`, `Understaffed Crew`, `Skill Mismatch`),
+`severity` (`High`/`Medium`/`Low`), and `status` (`open`/`resolved`).
+Auto-detected conflicts carry a structured `meta` pointing back at the real
+Shift/Roster record they came from — manually-logged ones don't.
+
+### `GET /api/conflicts` 🔒
+All conflicts (open and resolved).
+
+### `POST /api/conflicts/scan` 🔒
+Scans both hazard sources — the weekly-pattern `Shift` collection and the
+given/current month's Monthly Schedule — for all 5 conflict types.
+Idempotent: never duplicates an open conflict or reopens a resolved one.
+Also runs automatically every 15 minutes, and immediately after any
+schedule-changing action (cell edit, slot/shift reassignment, leave
+approval, role/pattern change).
+
+**Request:** `{ "year": 2026, "month": 7 }` (optional — defaults to current month)
+**Response `200`:** `{ "message": "...", "scanned": 737, "newConflicts": 3 }`
+
+### `POST /api/conflicts` 🔒
+Manually logs a conflict (no `meta` — see "Resolution Actions" below for what that means for resolving it).
+
+**Request:** `{ "type": "Understaffed Crew", "staff": "AMB-01 crew", "ambulance": "AMB-01", "shift1": "...", "shift2": "...", "date": "2026-07-11", "severity": "Medium" }`
+
+### `PUT /api/conflicts/:id` 🔒
+Plain field/status editor — manual edits, or reopening (`{ "status": "open" }`). Does **not** touch the schedule; use `POST /:id/resolve` for that. Setting `status: "resolved"` here logs a "manual_edit" history entry with no schedule change.
+
+### `GET /api/conflicts/:id/actions` 🔒
+Which resolution buttons this conflict's type supports.
+
+**Response `200`:** `{ "actions": ["auto_resolve", "assign_replacement", "swap_staff", "ignore", "view_details"] }` (varies by type)
+
+### `GET /api/conflicts/:id/recommendations` 🔒
+Smart Recommendation Engine — ranks candidate staff to fill whatever shift/slot this conflict is about, by availability, role match, real weekly hours (roster + shift, lower favoured), rest since their last shift, and past emergency-broadcast responses.
+
+**Response `200`:** array of `{ staffId, name, role, score, available, weeklyHours, restHours, emergencyHistory }`, sorted by `score` descending. Empty array if the conflict has no actionable `meta`.
+
+### `POST /api/conflicts/:id/resolve` 🔒
+Runs the real resolution action for this conflict — reassigns/cancels the
+underlying Shift or Roster record, logs a `ConflictHistory` entry, and
+marks the conflict resolved. Action names vary by type (see `:id/actions`);
+`assign_replacement`/`swap_staff`/`assign_candidate`/`manual_assignment`/
+`replace`/`manual_assign` require `staffId`; `auto_resolve`/`auto_balance`/
+`ignore`/`override`/`broadcast_shift` don't.
+
+**Request:** `{ "action": "assign_replacement", "staffId": "S-005" }`
+**Response `200`:** the updated conflict + `{ "scheduleFixed": true, "message": "..." }`
+**Errors:** `400` if the action isn't valid for this conflict's type, or the underlying schedule record no longer exists.
+
+### `GET /api/conflicts/history` 🔒
+Permanent audit trail — every resolved conflict, independent of the live `Conflict` documents. Backfills any resolved conflict with no logged entry (e.g. resolved before this logging existed) so nothing is ever missing.
+
+**Response `200`:** array of `{ conflictId, type, staff, detectedAt, resolvedAt, resolvedBy, originalAssignment, newAssignment, actionTaken }`.
+
+### `DELETE /api/conflicts/:id` 🔒
+**Response `200`:** `{ "message": "Conflict deleted." }`. **Errors:** `404` `{ "error": "Conflict not found" }`.
+
+---
+
 ## Scheduling & Debug
 
 ### `POST /api/schedule/run-weekly-release` 🔒

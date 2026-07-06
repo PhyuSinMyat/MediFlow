@@ -85,7 +85,7 @@ broadcast.
 | `start` | `String` | `required` | `HH:MM` |
 | `end` | `String` | `required` | `HH:MM` |
 | `ambulance` | `String` | `required` | Ambulance unit, e.g. `AMB-01` |
-| `status` | `String` | default `"scheduled"` | `scheduled` (no `completed`/`cancelled` state exists yet) |
+| `status` | `String` | default `"scheduled"` | `scheduled` \| `cancelled` (set when a Double Booking's duplicate shift is auto-resolved) |
 | `released` | `Boolean` | default `true` | Whether staff have been notified |
 | `reminderSent` | `Boolean` | default `false` | Whether the 2-hour-before reminder has fired |
 
@@ -210,6 +210,84 @@ A generic single-value settings store — currently holds exactly one document.
 
 ---
 
+## Collection: `rosters`
+
+One document per `(year, month, role)` — the Monthly Schedule. `role` is
+`Driver` or `Paramedic`; each holds its own 9-ambulance grid, independent of
+the recurring-pattern `shifts` collection above.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `year` | `Number` | `required` | e.g. `2026` |
+| `month` | `Number` | `required` | `1`-`12` |
+| `role` | `String` | `required` | `Driver` \| `Paramedic` |
+| `roster` | `[Mixed]` | `required` | One row per date: `{ date, day, WOY, D1..D9: "W"\|""\|"PH"\|"L", subs? }` |
+| `summary` | `Mixed` | `required` | Per-slot working/off/PH/leave day counts |
+| `slotMap` | `Mixed` | default `{}` | Which staff member normally fills each slot: `{ D1: { staffId, name, phone }, ... }` |
+| `status` | `String` | default `"draft"` | `draft` \| `published` — only published rotas are visible to staff |
+| `publishedAt` / `publishedBy` | `Date` / `String` | nullable | Set on publish |
+| `generatedBy` / `generatedAt` | `String` / `Date` | | Who/when last (re)generated |
+
+A row's `subs` field (e.g. `{ D3: { staffId, name } }`) records who's
+*actually* working a slot when it differs from `slotMap`'s nominal holder —
+either covering a leave gap, or an additive one-off extra shift (see
+`PUT /api/rota/shift` in `api-documentation.md`). Both cases matter for
+correctly attributing real worked hours (`GET /api/rota/hours`) and for
+Conflict Detection.
+
+**Indexes:** unique compound index on `(year, month, role)` — regenerating
+the same month+role upserts rather than duplicating.
+
+---
+
+## Collection: `conflicts`
+
+A detected or manually-logged scheduling conflict, shown on the Director's
+Conflict Detection tab.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | `C-<timestamp>` (manual) or a deterministic `AUTO-<TYPE>-...` id (auto-detected, makes re-scanning idempotent) |
+| `type` | `String` | `required` | `Double Booking` \| `Overtime Breach` \| `Rest Period Breach` \| `Understaffed Crew` \| `Skill Mismatch` |
+| `staff` | `String` | `required` | A staff name, or a unit label like `AMB-04 crew` |
+| `ambulance` | `String` | default `""` | Structured `AMB-0N`, where the conflict has a single one |
+| `shift1` / `shift2` | `String` | `required` | Free-text detail — meaning varies by type (see `api-documentation.md`) |
+| `date` | `String` | `required` | `YYYY-MM-DD` — for auto-detected conflicts, the date the fix actually lands on, not necessarily the week/month the issue was found in |
+| `severity` | `String` | `required` | `High` \| `Medium` \| `Low` |
+| `status` | `String` | default `"open"` | `open` \| `resolved` |
+| `resolutionAction` | `String` | nullable | Which action resolved it, e.g. `auto_resolve`, `assign_replacement` — null until resolved |
+| `resolvedBy` | `String` | nullable | Director email/id who resolved it |
+| `detectedAt` / `resolvedAt` | `Date` | | |
+| `meta` | `Mixed` | nullable | Structured pointer back to the real `Shift`/`Roster` record this came from — lets resolving it apply a real fix instead of just flipping status. `null` for manually-logged conflicts. |
+
+**Indexes:** unique index on `id`; index on `status` (filtered constantly by
+the dashboard and the resolve/reopen flows).
+
+---
+
+## Collection: `conflicthistories`
+
+An immutable audit row per resolved/overridden conflict — written once, so
+the Director has a permanent record independent of the live `conflicts`
+documents (which keep changing as new ones are detected and old ones get
+reopened).
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `conflictId` | `String` | `required`, indexed | References `conflicts.id` (soft link — the conflict itself may later be deleted) |
+| `type` / `staff` | `String` | `required` | Snapshot at resolution time |
+| `detectedAt` / `resolvedAt` | `Date` | `required` | |
+| `resolvedBy` | `String` | default `""` | |
+| `originalAssignment` / `newAssignment` | `String` | default `""` | Human-readable before/after |
+| `actionTaken` | `String` | `required` | e.g. `auto_resolve`, `assign_replacement`, `manual_edit` |
+
+**Indexes:** index on `conflictId`.
+
+---
+
 ## Relationships
 
 ```
@@ -220,6 +298,10 @@ EmergencyBroadcast.candidates[] ──> Staff.id (many)
 EmergencyBroadcast.claimedBy    ──> Staff.id (optional)
 EmergencyBroadcast.responses[].staffId ──> Staff.id (many)
 Session.phone / SessionHistory.phone ─≈ Staff.phone (soft link)
+Roster.slotMap[].staffId ──> Staff.id (many; per-slot, per role+month)
+Roster.roster[].subs[].staffId ──> Staff.id (many; per-date override)
+Conflict.meta.staffId ──> Staff.id (optional; auto-detected only)
+ConflictHistory.conflictId ─≈ Conflict.id (soft link — conflict may be deleted later)
 ```
 
 `LeaveRequest.phone` and `Session.phone` are marked as "soft links" because
