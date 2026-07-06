@@ -1,4 +1,5 @@
 import Staff from "../models/Staff.js";
+import { triggerConflictRescan } from "../services/scheduleService.js";
 
 export async function list(req, res) {
   res.json(await Staff.find().lean());
@@ -26,6 +27,7 @@ export async function update(req, res) {
   );
   if (!person) return res.status(404).json({ error: "Staff not found" });
   res.json(person);
+  triggerConflictRescan(); // a role change can create/resolve a Skill Mismatch
 }
 
 export async function updatePattern(req, res) {
@@ -35,6 +37,7 @@ export async function updatePattern(req, res) {
   const person = await Staff.findOneAndUpdate({ id: req.params.id }, { pattern }, { new: true });
   if (!person) return res.status(404).json({ error: "Staff not found" });
   res.json(person);
+  triggerConflictRescan();
 }
 
 export async function remove(req, res) {

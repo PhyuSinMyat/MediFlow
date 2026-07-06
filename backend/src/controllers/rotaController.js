@@ -5,10 +5,12 @@
 // Role enforcement lives in routes/rotaRoutes.js.
 
 import {
-  generateMonth, getSavedRota, editRotaCell, publishMonth, getMyMonth,
+  generateMonth, getSavedRota, editRotaCell, assignRotaSlot, assignRotaShift,
+  clearRotaShift, publishMonth, getMyMonth, calculateStaffHours,
 } from "../services/rotaService.js";
 import { rosterToCSV } from "../../utils/rotaCsvUtils.js";
 import { queryRosterWithAI } from "../services/rotaAiService.js";
+import { triggerConflictRescan } from "../services/scheduleService.js";
 
 function parseYearMonth(source) {
   const year = parseInt(source.year, 10);
@@ -27,10 +29,19 @@ export async function generate(req, res) {
   try {
     const result = await generateMonth({ ...ym, generatedBy: req.user?.email || req.user?.sub || "" });
     res.json(result);
+    triggerConflictRescan(ym.year, ym.month);
   } catch (err) {
     console.error("❌ rota generate error:", err.message);
     res.status(500).json({ error: "Failed to generate rota" });
   }
+}
+
+// GET /api/rota/hours?year=2026&month=7 — real per-staff hours for the
+// month, crediting actual coverage (subs), not just nominal slot holders.
+export async function hours(req, res) {
+  const ym = parseYearMonth(req.query);
+  if (!ym) return res.status(400).json({ error: "Valid year and month (1-12) are required" });
+  res.json(await calculateStaffHours(ym.year, ym.month));
 }
 
 // GET /api/rota?year=2026&month=7&role=Driver — director view (draft or published)
@@ -57,6 +68,61 @@ export async function editCell(req, res) {
   try {
     const updated = await editRotaCell({ ...ym, role, date, slot, value });
     res.json(updated);
+    triggerConflictRescan(ym.year, ym.month);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+// PUT /api/rota/slot  { year, month, role, slot, staffId }
+// Director edit — reassigns which staff member fills an ambulance slot.
+export async function assignSlot(req, res) {
+  const ym = parseYearMonth(req.body);
+  const { role, slot, staffId } = req.body;
+  if (!ym || !role || !slot || !staffId) {
+    return res.status(400).json({ error: "year, month, role, slot and staffId are required" });
+  }
+
+  try {
+    const updated = await assignRotaSlot({ ...ym, role, slot, staffId });
+    res.json(updated);
+    triggerConflictRescan(ym.year, ym.month);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+// PUT /api/rota/shift  { year, month, role, date, slot, staffId }
+// Director edit — adds a one-off shift for ONE date only; every other day
+// and the month-wide slotMap are untouched.
+export async function assignShift(req, res) {
+  const ym = parseYearMonth(req.body);
+  const { role, date, slot, staffId } = req.body;
+  if (!ym || !role || !date || !slot || !staffId) {
+    return res.status(400).json({ error: "year, month, role, date, slot and staffId are required" });
+  }
+
+  try {
+    const updated = await assignRotaShift({ ...ym, role, date, slot, staffId });
+    res.json(updated);
+    triggerConflictRescan(ym.year, ym.month);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+// PUT /api/rota/shift/clear  { year, month, role, date, slot }
+export async function clearShift(req, res) {
+  const ym = parseYearMonth(req.body);
+  const { role, date, slot } = req.body;
+  if (!ym || !role || !date || !slot) {
+    return res.status(400).json({ error: "year, month, role, date and slot are required" });
+  }
+
+  try {
+    const updated = await clearRotaShift({ ...ym, role, date, slot });
+    res.json(updated);
+    triggerConflictRescan(ym.year, ym.month);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

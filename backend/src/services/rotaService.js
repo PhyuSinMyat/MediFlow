@@ -196,9 +196,16 @@ export async function buildOpenConflictBlocklist(year, month) {
 
 // Find a same-role cover for a leave gap: prefers the standby seat (D9),
 // then falls back to any other slot-holder who is genuinely free that day
-// (not already working/on leave/on PH) and has no open conflict logged for
-// them on that date.
-export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedNames) {
+// (not already working/on leave/on PH), isn't themselves on approved leave
+// that day (checked against onLeaveToday, not just this row's cell — the
+// row is mutated in place slot-by-slot as multiple staff's leaves get
+// applied, and syncApprovedLeaveIntoRoster processes each staff member's
+// approval as a separate call, so relying on the row cell alone can race:
+// a candidate whose own leave hasn't been written to this row YET, or was
+// approved in a separate call after this cover was already picked, would
+// otherwise slip through), and has no open conflict logged for them on
+// that date.
+export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedNames, onLeaveToday) {
   const leaveSlotNum = Number(leaveSlotKey.slice(1));
   const order = [9, ...Array.from({ length: 8 }, (_, i) => i + 1)];
   for (const n of order) {
@@ -207,6 +214,7 @@ export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedNames) {
     const candidate = slotMap[key];
     if (!candidate) continue;
     if (row[key] !== "") continue; // must be genuinely free that day
+    if (onLeaveToday?.has(candidate.staffId)) continue; // must not be on leave themselves
     if (blockedNames?.has(candidate.name)) continue; // must have no open conflict
     return { slot: key, staffId: candidate.staffId, name: candidate.name };
   }
@@ -221,13 +229,13 @@ export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedNames) {
 // substitute instead of going unstaffed. Shared by the generation-time
 // overlay (applyApprovedLeave) and the retroactive sync that runs the moment
 // a leave request is approved (syncApprovedLeaveIntoRoster).
-function applyLeaveToRow(row, slotNum, slotMap, blockedNames) {
+function applyLeaveToRow(row, slotNum, slotMap, blockedNames, onLeaveToday) {
   const key = "D" + slotNum;
   const hadShift = row[key] === "W";
   row[key] = "L";
   if (!hadShift) return;
 
-  const cover = findCoverForLeave(row, slotMap, key, blockedNames);
+  const cover = findCoverForLeave(row, slotMap, key, blockedNames, onLeaveToday);
   if (cover) {
     row.subs = { ...(row.subs || {}), [key]: { staffId: cover.staffId, name: cover.name } };
   }
@@ -245,7 +253,7 @@ function applyApprovedLeave(roster, slotMap, leaveIndex, blockedNamesByDate = {}
     for (let slot = 1; slot <= 9; slot++) {
       const person = slotMap["D" + slot];
       if (!person || !onLeave.has(person.staffId)) continue;
-      applyLeaveToRow(row, slot, slotMap, blockedNamesByDate[row.date]);
+      applyLeaveToRow(row, slot, slotMap, blockedNamesByDate[row.date], onLeave);
     }
   }
 }
@@ -274,12 +282,13 @@ export async function syncApprovedLeaveIntoRoster({ staffId, role, dates }) {
     const [slotKey, ] = slotEntry;
     const slotNum = Number(slotKey.slice(1));
     const blockedNamesByDate = await buildOpenConflictBlocklist(year, month);
+    const leaveIndex = await buildLeaveIndex(year, month);
 
     let changed = false;
     for (const date of byMonth[key]) {
       const row = doc.roster.find((r) => r.date === date);
       if (!row || row[slotKey] === "L") continue;
-      applyLeaveToRow(row, slotNum, doc.slotMap, blockedNamesByDate[date]);
+      applyLeaveToRow(row, slotNum, doc.slotMap, blockedNamesByDate[date], leaveIndex[date]);
       changed = true;
     }
     if (!changed) continue;
@@ -315,6 +324,35 @@ export async function patchRosterCell({ year, month, role, date, slot, value }) 
   return doc.toObject();
 }
 
+// Moves a specific (date, slot)'s work away from `awayStaffId` to
+// `toStaffId` — correctly handling both cases a fatigued/overworked staff
+// member could be in: if they're the slot's nominal slotMap holder on a
+// normal "W" day, this excuses them from that day (clears the cell) before
+// assigning the cover; if they were only there via a one-off row.subs
+// override (an additive extra shift), it simply replaces that override.
+// Shared by the Rest Period Breach and Overtime Breach resolution paths
+// when the underlying conflict came from the Roster rather than a Shift
+// document (see conflictResolutionService.js and rotaConflictService.js).
+export async function reassignRosterSlotDay({ year, month, role, date, slot, awayStaffId, toStaffId }) {
+  const doc = await Roster.findOne({ year, month, role });
+  const row = doc?.roster.find((r) => r.date === date);
+  if (!doc || !row) throw new Error("That schedule row no longer exists.");
+
+  const person = await Staff.findOne({ id: toStaffId }).lean();
+  if (!person) throw new Error("Staff member not found.");
+
+  const isNominalHolder = doc.slotMap?.[slot]?.staffId === awayStaffId && row[slot] === "W";
+  if (isNominalHolder) row[slot] = "";
+
+  row.subs = { ...(row.subs || {}), [slot]: { staffId: person.id, name: person.name } };
+  doc.markModified("roster");
+  doc.summary = calculateFullSummary(doc.roster);
+  doc.markModified("summary");
+  await doc.save();
+  emitUpdate("schedule:updated");
+  return person;
+}
+
 // Summary that also counts leave and PH days per slot.
 export function calculateFullSummary(roster) {
   const summary = calculateSummary(roster);
@@ -326,6 +364,75 @@ export function calculateFullSummary(roster) {
     }
   });
   return summary;
+}
+
+// Every roster "W" day is a fixed 12h shift (see shiftForDate's Morning/Night
+// rotation — both variants are exactly 12h), so day counts convert to hours
+// directly.
+const ROSTER_SHIFT_HOURS = 12;
+
+// Real per-STAFF hours for a month, across both scheduling systems this app
+// uses — unlike calculateSummary/calculateFullSummary above, which count
+// days per SLOT POSITION regardless of who actually worked it. Critically,
+// this credits whoever really worked a slot on a given day: the slotMap
+// holder on a normal "W" day, but ALSO (or instead) the row.subs cover when
+// one exists — a leave-cover replaces the missing holder's credit, and a
+// one-off/additive override (e.g. assignRotaShift) adds credit on top of a
+// slot that was already "W" for someone else. Without this, a covering
+// staff member always looks like they worked 0 hours that day, since a
+// plain per-slot count only ever "sees" the nominal holder.
+export async function calculateStaffHours(year, month) {
+  const [driver, paramedic, staffList, shifts] = await Promise.all([
+    Roster.findOne({ year, month, role: "Driver" }).lean(),
+    Roster.findOne({ year, month, role: "Paramedic" }).lean(),
+    Staff.find().lean(),
+    Shift.find({ status: "scheduled" }).lean(),
+  ]);
+
+  const rosterByStaff = {};
+  const credit = (staffId, isExtra) => {
+    const entry = (rosterByStaff[staffId] ??= { days: 0, extraDays: 0 });
+    if (isExtra) entry.extraDays++; else entry.days++;
+  };
+
+  for (const doc of [driver, paramedic]) {
+    if (!doc) continue;
+    for (const row of doc.roster) {
+      for (let n = 1; n <= 9; n++) {
+        const key = "D" + n;
+        const holder = doc.slotMap?.[key];
+        const sub = row.subs?.[key];
+        if (row[key] === "W" && holder?.staffId) credit(holder.staffId, false);
+        if (sub?.staffId) credit(sub.staffId, true);
+      }
+    }
+  }
+
+  const prefix = `${year}-${String(month).padStart(2, "0")}-`;
+  const shiftByStaff = {};
+  for (const s of shifts) {
+    if (!s.date.startsWith(prefix)) continue;
+    const start = new Date(`${s.date}T${s.start}`).getTime();
+    let end = new Date(`${s.date}T${s.end}`).getTime();
+    if (end < start) end += 24 * 60 * 60 * 1000; // shift crosses midnight
+    const entry = (shiftByStaff[s.staffId] ??= { count: 0, hours: 0 });
+    entry.count++;
+    entry.hours += (end - start) / (1000 * 60 * 60);
+  }
+
+  return staffList
+    .map((s) => {
+      const r = rosterByStaff[s.id] || { days: 0, extraDays: 0 };
+      const sh = shiftByStaff[s.id] || { count: 0, hours: 0 };
+      const rosterHours = (r.days + r.extraDays) * ROSTER_SHIFT_HOURS;
+      return {
+        staffId: s.id, name: s.name, role: s.role,
+        rosterDays: r.days, rosterExtraDays: r.extraDays, rosterHours,
+        shiftCount: sh.count, shiftHours: Math.round(sh.hours * 10) / 10,
+        totalHours: Math.round((rosterHours + sh.hours) * 10) / 10,
+      };
+    })
+    .sort((a, b) => b.totalHours - a.totalHours);
 }
 
 // Generate a rota for (year, month, role), apply approved leave, save it
@@ -382,6 +489,81 @@ export async function editRotaCell({ year, month, role, date, slot, value }) {
   doc.summary = calculateFullSummary(doc.roster);
   doc.markModified("summary");
   doc.status = "draft"; // edits always need re-publishing
+  doc.publishedAt = null;
+  await doc.save();
+  return doc.toObject();
+}
+
+// Director edit: reassign which staff member fills an ambulance slot. Same
+// draft/publish semantics as editRotaCell — reassigning knocks a published
+// rota back to draft. Deliberately does NOT block assigning someone who
+// already holds another slot in this role/month — Conflict Detection's
+// auto-scan is the safety net that catches that (a cross-slot Double
+// Booking), the same way it catches a Skill Mismatch rather than the
+// assignment being hard-blocked upfront.
+export async function assignRotaSlot({ year, month, role, slot, staffId }) {
+  if (!/^D[1-9]$/.test(slot)) throw new Error(`Invalid slot "${slot}"`);
+
+  const doc = await Roster.findOne({ year, month, role });
+  if (!doc) throw new Error("No rota generated for that month");
+
+  const person = await Staff.findOne({ id: staffId }).lean();
+  if (!person) throw new Error("Staff member not found");
+
+  doc.slotMap = { ...(doc.slotMap || {}), [slot]: { staffId: person.id, name: person.name, phone: person.phone } };
+  doc.markModified("slotMap");
+  doc.status = "draft"; // reassignment always needs re-publishing
+  doc.publishedAt = null;
+  await doc.save();
+  return doc.toObject();
+}
+
+// Director edit: add a one-off shift for a SINGLE date only, without
+// touching slotMap or any other day — unlike assignRotaSlot (whole month).
+// Reuses row.subs, the same field the leave-cover auto-fix already writes,
+// generalized here to any manual one-off assignment. Additive, not a
+// replacement: the slot's normal slotMap holder is untouched, so assigning
+// someone already working elsewhere that day is exactly how a deliberate
+// (or accidental) same-day double-booking gets recorded and then caught by
+// rotaConflictService's cross-slot Double Booking check.
+export async function assignRotaShift({ year, month, role, date, slot, staffId }) {
+  if (!/^D[1-9]$/.test(slot)) throw new Error(`Invalid slot "${slot}"`);
+
+  const doc = await Roster.findOne({ year, month, role });
+  if (!doc) throw new Error("No rota generated for that month");
+
+  const row = doc.roster.find((r) => r.date === date);
+  if (!row) throw new Error(`Date ${date} is not in this rota`);
+
+  const person = await Staff.findOne({ id: staffId }).lean();
+  if (!person) throw new Error("Staff member not found");
+
+  row.subs = { ...(row.subs || {}), [slot]: { staffId: person.id, name: person.name } };
+  doc.markModified("roster");
+  doc.summary = calculateFullSummary(doc.roster);
+  doc.markModified("summary");
+  doc.status = "draft"; // reassignment always needs re-publishing
+  doc.publishedAt = null;
+  await doc.save();
+  return doc.toObject();
+}
+
+// Clears a one-off shift override for a single date, same scope as
+// assignRotaShift above.
+export async function clearRotaShift({ year, month, role, date, slot }) {
+  if (!/^D[1-9]$/.test(slot)) throw new Error(`Invalid slot "${slot}"`);
+
+  const doc = await Roster.findOne({ year, month, role });
+  if (!doc) throw new Error("No rota generated for that month");
+
+  const row = doc.roster.find((r) => r.date === date);
+  if (!row) throw new Error(`Date ${date} is not in this rota`);
+
+  if (row.subs) delete row.subs[slot];
+  doc.markModified("roster");
+  doc.summary = calculateFullSummary(doc.roster);
+  doc.markModified("summary");
+  doc.status = "draft";
   doc.publishedAt = null;
   await doc.save();
   return doc.toObject();

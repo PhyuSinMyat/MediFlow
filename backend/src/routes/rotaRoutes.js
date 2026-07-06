@@ -20,7 +20,35 @@ router.post(
   rotaController.generate
 );
 router.get("/", rotaController.getRota);
+router.get("/hours", rotaController.hours);
 router.put("/cell", rotaController.editCell);
+router.put(
+  "/slot",
+  validateBody({
+    year: { required: true }, month: { required: true },
+    role: { required: true, type: "string" }, slot: { required: true, type: "string" },
+    staffId: { required: true, type: "string" },
+  }),
+  rotaController.assignSlot
+);
+router.put(
+  "/shift",
+  validateBody({
+    year: { required: true }, month: { required: true },
+    role: { required: true, type: "string" }, date: { required: true, type: "string" },
+    slot: { required: true, type: "string" }, staffId: { required: true, type: "string" },
+  }),
+  rotaController.assignShift
+);
+router.put(
+  "/shift/clear",
+  validateBody({
+    year: { required: true }, month: { required: true },
+    role: { required: true, type: "string" }, date: { required: true, type: "string" },
+    slot: { required: true, type: "string" },
+  }),
+  rotaController.clearShift
+);
 router.post("/publish", rotaController.publish);
 router.get("/csv", rotaController.downloadCsv);
 router.post("/query-ai", rotaController.queryAi);
