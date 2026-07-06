@@ -11,17 +11,25 @@ const router = Router();
 router.use(requireRole("director"));
 
 const conflictFields = {
-  type:     { required: true, type: "string", minLength: 2 },
-  staff:    { required: true, type: "string", minLength: 2 },
-  shift1:   { required: true, type: "string" },
-  shift2:   { required: true, type: "string" },
-  date:     { required: true, type: "string" },
-  severity: { required: true, enum: ["High", "Medium", "Low"] },
+  type:      { required: true, type: "string", minLength: 2 },
+  staff:     { required: true, type: "string", minLength: 2 },
+  ambulance: { required: false, type: "string" },
+  shift1:    { required: true, type: "string" },
+  shift2:    { required: true, type: "string" },
+  date:      { required: true, type: "string" },
+  severity:  { required: true, enum: ["High", "Medium", "Low"] },
 };
 
 router.get("/", conflictController.list);
+router.get("/history", conflictController.history);
 router.post("/scan", conflictController.scan);
 router.post("/", validateBody(conflictFields), conflictController.create);
+router.get("/:id/actions", conflictController.actions);
+router.get("/:id/recommendations", conflictController.recommendations);
+router.post("/:id/resolve", validateBody({
+  action:  { required: true, type: "string" },
+  staffId: { required: false, type: "string" },
+}), conflictController.resolve);
 router.put("/:id", validateBody({
   type:     { required: false, type: "string", minLength: 2 },
   staff:    { required: false, type: "string", minLength: 2 },
