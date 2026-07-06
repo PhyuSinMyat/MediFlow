@@ -1060,6 +1060,63 @@ function DirectorMonthlyTab() {
   const [editMode,setEditMode] = useState(false);
   const [publishing,setPublishing] = useState(false);
   const [scanning,setScanning] = useState(false);
+  const [staffList,setStaffList] = useState([]);
+  const [shiftOverride,setShiftOverride] = useState(null); // { date, slot } | null
+  const [overrideStaffId,setOverrideStaffId] = useState("");
+  const [flagDraft,setFlagDraft] = useState(null); // conflict form draft, prefilled from the clicked cell, or null
+  const [conflicts,setConflicts] = useState([]);
+  const [conflictDrawer,setConflictDrawer] = useState(null); // conflict object shown in the schedule-side drawer, or null
+  const [drawerRecs,setDrawerRecs] = useState([]);
+  const [drawerLoading,setDrawerLoading] = useState(false);
+  const [drawerResolving,setDrawerResolving] = useState(false);
+
+  useEffect(() => {
+    if (!conflictDrawer) { setDrawerRecs([]); return; }
+    setDrawerLoading(true);
+    http.get(`/api/conflicts/${conflictDrawer.id}/recommendations`)
+      .then(recs => setDrawerRecs(Array.isArray(recs) ? recs : []))
+      .catch(() => setDrawerRecs([]))
+      .finally(() => setDrawerLoading(false));
+  }, [conflictDrawer?.id]);
+
+  // Default one-click resolve action per type for the schedule drawer — the
+  // full action picker (with Ignore/Override/Swap etc.) lives in Conflict
+  // Detection; this is the fast path for "just fix it" from the schedule
+  // itself. Types that need a staff member use the top-ranked recommendation
+  // automatically.
+  const DRAWER_DEFAULT_ACTION = {
+    "Double Booking": "auto_resolve", "Rest Period Breach": "auto_resolve", "Overtime Breach": "auto_balance",
+    "Understaffed Crew": "assign_candidate", "Skill Mismatch": "replace",
+  };
+  async function resolveFromDrawer() {
+    const action = DRAWER_DEFAULT_ACTION[conflictDrawer.type];
+    const needsStaff = ["Understaffed Crew", "Skill Mismatch"].includes(conflictDrawer.type);
+    const staffId = needsStaff ? drawerRecs[0]?.staffId : undefined;
+    if (needsStaff && !staffId) { showToast("No qualified candidate available to auto-assign — resolve this one from Conflict Detection instead.", "error"); return; }
+    setDrawerResolving(true);
+    try {
+      const res = await http.post(`/api/conflicts/${conflictDrawer.id}/resolve`, { action, staffId });
+      setDrawerResolving(false);
+      if (res?.error) { showToast(res.error, "error"); return; }
+      showToast(res.message || "Conflict resolved.", "success");
+      setConflictDrawer(null);
+      loadConflicts();
+    } catch {
+      setDrawerResolving(false);
+      showToast("Couldn't reach the server — please try again.", "error");
+    }
+  }
+
+  useEffect(() => { http.get("/api/staff").then(list=>setStaffList(Array.isArray(list)?list:[])); }, []);
+
+  function loadConflicts() {
+    http.get("/api/conflicts").then(list=>setConflicts(Array.isArray(list)?list:[])).catch(()=>{});
+  }
+  useEffect(loadConflicts, []);
+  useEffect(() => {
+    socket.on("conflicts:updated", loadConflicts);
+    return () => socket.off("conflicts:updated", loadConflicts);
+  }, []);
 
   function load() {
     setRotas(null); setErr(null); setSelDay(null);
@@ -1085,6 +1142,66 @@ function DirectorMonthlyTab() {
     if (res?.error) { showToast(res.error, "error"); return; }
     setRotas(r=>({ ...r, [role]: res }));
     if (res.status === "draft") showToast("Edited — schedule is back to DRAFT. Publish again when done.", "info");
+  }
+
+  // Reassigning a slot deliberately allows picking someone already holding
+  // another slot this month — Conflict Detection's auto-scan is the safety
+  // net that flags that as a Double Booking, rather than this being blocked
+  // upfront (same philosophy as Skill Mismatch not being blocked either).
+  async function assignSlot(slot, staffId) {
+    if (!staffId) return;
+    const res = await http.put("/api/rota/slot", { year, month, role, slot, staffId });
+    if (res?.error) { showToast(res.error, "error"); return; }
+    setRotas(r=>({ ...r, [role]: res }));
+    showToast("Slot reassigned — schedule is back to DRAFT. Publish again when done.", "info");
+  }
+
+  // One-off shift override for a SINGLE date — unlike assignSlot above, this
+  // never touches any other day. Additive: it doesn't replace whoever's
+  // normally in that slot, so assigning someone already working elsewhere
+  // that day is exactly how a deliberate same-day double-booking gets
+  // recorded (and then caught by Conflict Detection's auto-scan).
+  async function assignShift() {
+    if (!overrideStaffId || !shiftOverride) return;
+    const res = await http.put("/api/rota/shift", { year, month, role, ...shiftOverride, staffId: overrideStaffId });
+    if (res?.error) { showToast(res.error, "error"); return; }
+    setRotas(r=>({ ...r, [role]: res }));
+    showToast("Shift override saved for that day only — schedule is back to DRAFT. Publish again when done.", "info");
+    setShiftOverride(null); setOverrideStaffId("");
+  }
+
+  async function clearShift() {
+    if (!shiftOverride) return;
+    const res = await http.put("/api/rota/shift/clear", { year, month, role, ...shiftOverride });
+    if (res?.error) { showToast(res.error, "error"); return; }
+    setRotas(r=>({ ...r, [role]: res }));
+    showToast("Shift override cleared.", "info");
+    setShiftOverride(null); setOverrideStaffId("");
+  }
+
+  // Jump from the schedule cell straight into logging a conflict for it,
+  // prefilled with the date/ambulance/role/staff already known from context —
+  // same underlying record as the Conflict Detection tab's manual form
+  // (POST /api/conflicts), just reached without switching tabs.
+  function openFlagConflict() {
+    if (!shiftOverride) return;
+    const { date, slot } = shiftOverride;
+    const staffName = rota?.slotMap?.[slot]?.name || "";
+    const amb = "AMB-0" + slot.slice(1);
+    setFlagDraft({ type: CONFLICT_TYPES[0], staff: staffName, shift1: `${amb} (${role}) on ${date}`, shift2: "", date, severity: "Medium" });
+    setShiftOverride(null); setOverrideStaffId("");
+  }
+
+  async function saveFlaggedConflict() {
+    if (!flagDraft?.staff || !flagDraft?.date) { showToast("Staff and date are required.", "error"); return; }
+    try {
+      const res = await http.post("/api/conflicts", flagDraft);
+      if (res?.error) { showToast(res.error, "error"); return; }
+      showToast("Conflict logged.", "success");
+      setFlagDraft(null);
+    } catch {
+      showToast("Couldn't reach the server — please try again.", "error");
+    }
   }
 
   async function publish() {
@@ -1121,6 +1238,25 @@ function DirectorMonthlyTab() {
   const existing = rotas ? Object.values(rotas).filter(Boolean) : [];
   const published = existing.length>0 && existing.every(r=>r.status==="published");
 
+  // Open, roster-based conflicts (has meta.slot) for this exact role/month —
+  // Shift-based conflicts (Double Booking overlap, Rest Period/Overtime
+  // Breach) have no single roster slot to highlight, so they're left off the
+  // grid; they're still fully visible in the Conflict Detection tab.
+  // Keyed by date -> slot, with a whole-month Skill Mismatch (no meta.date)
+  // applying to every date. Highest severity wins if more than one matches.
+  const conflictsByDateSlot = {};
+  for (const c of conflicts) {
+    if (c.status === "resolved" || !c.meta?.slot) continue;
+    if (c.meta.year !== year || c.meta.month !== month) continue;
+    if ((c.meta.role || c.meta.missingRole) !== role) continue;
+    const dates = c.meta.date ? [c.meta.date] : (rota?.roster || []).map(r => r.date);
+    for (const d of dates) {
+      const bucket = (conflictsByDateSlot[d] ??= {});
+      const existingC = bucket[c.meta.slot];
+      if (!existingC || (existingC.severity !== "High" && c.severity === "High")) bucket[c.meta.slot] = c;
+    }
+  }
+
   // ── Combined calendar data (both roles merged per date/ambulance) ──
   const byDate = { Driver:{}, Paramedic:{} };
   ["Driver","Paramedic"].forEach(r=>{ (rotas?.[r]?.roster||[]).forEach(row=>{ byDate[r][row.date]=row; }); });
@@ -1141,8 +1277,20 @@ function DirectorMonthlyTab() {
         const v = row?.[slot];
         const name = rotas?.[r]?.slotMap?.[slot]?.name;
         const cover = row?.subs?.[slot];
-        if (v==="W") { entry[r] = name || slot; working = true; }
-        else if (v==="L" && cover) { entry[r] = `${cover.name} (covering)`; working = true; }
+        if (v==="W") {
+          entry[r] = name || slot;
+          working = true;
+          // subs on a slot that's already "W" isn't a leave-cover — it's a
+          // one-off shift override (assignRotaShift) additively duplicating
+          // someone into this ambulance on top of its normal holder. Surface
+          // both, since this is exactly the case Skill Mismatch/Double
+          // Booking auto-detection is built to catch.
+          if (cover) entry[r+"Extra"] = cover.name;
+        }
+        // A cover can fill a slot left empty either by approved leave ("L")
+        // or just a normal rest day ("") — e.g. the Understaffed Crew
+        // auto-fix assigns a cover even when the gap wasn't a leave day.
+        else if ((v==="L" || v==="") && cover) { entry[r] = `${cover.name} (covering)`; working = true; }
         if (v==="L" && name) onLeave.push({ name, role:r, covered: Boolean(cover) });
       }
       if (working) crews.push(entry);
@@ -1155,6 +1303,7 @@ function DirectorMonthlyTab() {
   const calCells  = Array(firstDay).fill(null).concat(Array.from({length:daysInMo},(_,i)=>i+1));
   while(calCells.length%7) calCells.push(null);
   const dstr = d => `${year}-${String(month).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+  const inp = { width:"100%",background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none",boxSizing:"border-box" };
 
   return (
     <>
@@ -1256,8 +1405,8 @@ function DirectorMonthlyTab() {
                         {crews.map(c=>(
                           <div key={c.amb} style={{ display:"flex",gap:4,alignItems:"baseline",whiteSpace:"nowrap",overflow:"hidden",lineHeight:1.55 }}>
                             <span style={{ fontSize:8.5,fontWeight:800,color:C.text,flexShrink:0 }}>{c.amb.replace("AMB-0","A")}</span>
-                            <span style={{ fontSize:8.5,fontWeight:600,color:C.indigo,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Driver||"—"}</span>
-                            <span style={{ fontSize:8.5,fontWeight:600,color:C.teal,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Paramedic||"—"}</span>
+                            <span style={{ fontSize:8.5,fontWeight:600,color:C.indigo,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Driver||"—"}{c.DriverExtra&&<span style={{color:C.orange}}> +{c.DriverExtra}</span>}</span>
+                            <span style={{ fontSize:8.5,fontWeight:600,color:C.teal,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Paramedic||"—"}{c.ParamedicExtra&&<span style={{color:C.orange}}> +{c.ParamedicExtra}</span>}</span>
                           </div>
                         ))}
                       </div>
@@ -1275,7 +1424,7 @@ function DirectorMonthlyTab() {
               <>
             {editMode && (
               <div style={{ fontSize:12,color:C.indigo,background:`${C.indigo}08`,border:`1px solid ${C.indigo}25`,borderRadius:8,padding:"8px 12px",marginBottom:12 }}>
-                Edit mode: click any cell to cycle its value → Working (W) → Rest (—) → Public Holiday (PH) → Leave (L). Edits put the schedule back into draft.
+                Edit mode: click any cell to cycle its value → Working (W) → Rest (—) → Public Holiday (PH) → Leave (L). Use the dropdown under each ambulance to reassign who fills that slot. Edits put the schedule back into draft.
               </div>
             )}
 
@@ -1297,9 +1446,23 @@ function DirectorMonthlyTab() {
                     {slots.map(s=>(
                       <th key={s} style={{ padding:"6px 4px",color:C.sub,fontSize:10.5,minWidth:72 }}>
                         <div style={{ fontWeight:800 }}>{s}{s==="D9"&&<span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</div>
-                        <div style={{ fontWeight:500,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:90 }}>
-                          {rota.slotMap?.[s]?.name || "unassigned"}
-                        </div>
+                        {editMode ? (
+                          <select
+                            value={rota.slotMap?.[s]?.staffId || ""}
+                            onChange={e=>assignSlot(s, e.target.value)}
+                            title="Reassign which staff member fills this ambulance slot"
+                            style={{ fontSize:10,fontWeight:600,color:C.text,maxWidth:88,border:`1px solid ${C.border}`,borderRadius:4,padding:"2px 1px" }}
+                          >
+                            {!rota.slotMap?.[s] && <option value="">unassigned</option>}
+                            {staffList.map(p=>(
+                              <option key={p.id} value={p.id}>{p.name}{p.role!==role?` (${p.role})`:""}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div style={{ fontWeight:500,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:90 }}>
+                            {rota.slotMap?.[s]?.name || "unassigned"}
+                          </div>
+                        )}
                       </th>
                     ))}
                   </tr>
@@ -1315,10 +1478,22 @@ function DirectorMonthlyTab() {
                         {slots.map(s=>{
                           const v = row[s] ?? "";
                           const st = CELL_STYLES[v] || CELL_STYLES[""];
+                          const sub = row.subs?.[s];
+                          const conflict = conflictsByDateSlot[row.date]?.[s];
+                          const borderColor = conflict ? (conflict.severity === "High" ? "#dc2626" : "#ea580c") : "transparent";
                           return (
-                            <td key={s} onClick={()=>editMode&&editCell(row.date,s,v)} title={st.title}
-                              style={{ textAlign:"center",padding:"5px 0",borderRadius:5,background:st.bg,color:st.fg,fontWeight:700,cursor:editMode?"pointer":"default",userSelect:"none" }}>
+                            <td key={s} onClick={()=>{ if (!editMode) return; if (conflict) setConflictDrawer(conflict); else editCell(row.date,s,v); }}
+                              title={conflict ? `⚠ ${conflict.type} — click to view` : (sub ? `${st.title} — plus one-off shift for ${sub.name}` : st.title)}
+                              style={{ position:"relative",textAlign:"center",padding:"5px 0",borderRadius:5,background:st.bg,color:st.fg,fontWeight:700,cursor:editMode?"pointer":"default",userSelect:"none",border:`2px solid ${borderColor}`,boxSizing:"border-box" }}>
                               {st.label}
+                              {editMode && (
+                                <span
+                                  onClick={e=>{ e.stopPropagation(); setShiftOverride({ date: row.date, slot: s }); setOverrideStaffId(sub?.staffId || ""); }}
+                                  title="Add/edit a one-off shift for just this day"
+                                  style={{ position:"absolute",top:-3,right:-3,width:13,height:13,borderRadius:"50%",background:sub?"#f59e0b":"rgba(255,255,255,0.6)",border:"1px solid rgba(0,0,0,0.15)",fontSize:9,lineHeight:"12px",display:"flex",alignItems:"center",justifyContent:"center",color:"#000",cursor:"pointer" }}>
+                                  {sub ? "•" : "+"}
+                                </span>
+                              )}
                             </td>
                           );
                         })}
@@ -1352,6 +1527,7 @@ function DirectorMonthlyTab() {
       {/* Day detail — full crew list for the selected calendar day */}
       {view==="calendar" && selDay && rotas && (()=>{
         const { crews, onLeave } = crewsFor(selDay);
+        const skillMismatches = conflicts.filter(c => c.type==="Skill Mismatch" && c.status!=="resolved" && c.date===selDay);
         const d = new Date(selDay+"T00:00:00");
         return (
           <SCard title={`🚑 Crews on ${d.toLocaleDateString("en-SG",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}`} g={G.indigo}>
@@ -1364,8 +1540,14 @@ function DirectorMonthlyTab() {
                   {crews.map(c=>(
                     <tr key={c.amb}>
                       <td style={{ ...TD,fontWeight:700,color:C.text }}>{c.amb}{c.standby && <span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</td>
-                      <td style={TD}>{c.Driver ? <><span style={{ fontWeight:600,color:C.text }}>{c.Driver}</span> <Badge label="Driver" color={C.indigo} /></> : <span style={{ color:C.muted }}>—</span>}</td>
-                      <td style={TD}>{c.Paramedic ? <><span style={{ fontWeight:600,color:C.text }}>{c.Paramedic}</span> <Badge label="Paramedic" color={C.teal} /></> : <span style={{ color:C.muted }}>—</span>}</td>
+                      <td style={TD}>
+                        {c.Driver ? <><span style={{ fontWeight:600,color:C.text }}>{c.Driver}</span> <Badge label="Driver" color={C.indigo} /></> : <span style={{ color:C.muted }}>—</span>}
+                        {c.DriverExtra && <div style={{ fontSize:11,color:C.orange,marginTop:2 }}>⚠ + {c.DriverExtra} (extra shift)</div>}
+                      </td>
+                      <td style={TD}>
+                        {c.Paramedic ? <><span style={{ fontWeight:600,color:C.text }}>{c.Paramedic}</span> <Badge label="Paramedic" color={C.teal} /></> : <span style={{ color:C.muted }}>—</span>}
+                        {c.ParamedicExtra && <div style={{ fontSize:11,color:C.orange,marginTop:2 }}>⚠ + {c.ParamedicExtra} (extra shift)</div>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1376,9 +1558,152 @@ function DirectorMonthlyTab() {
                 🌴 On approved leave: {onLeave.map(p=>`${p.name} (${p.role})${p.covered?" — covered":" — ⚠ uncovered"}`).join(", ")}
               </div>
             )}
+            {skillMismatches.length>0 && (
+              <div style={{ marginTop:12,fontSize:12,color:C.orange }}>
+                ⚠️ Skill Mismatch: {skillMismatches.map(c=>`${c.staff} (${c.shift2})`).join(", ")}
+              </div>
+            )}
           </SCard>
         );
       })()}
+
+      {shiftOverride && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}>
+          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:380,boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:6 }}>One-off Shift</div>
+            <div style={{ fontSize:12.5,color:C.muted,marginBottom:16 }}>
+              {shiftOverride.slot} ({role}) on {shiftOverride.date} only — doesn't touch any other day or the usual slot assignment.
+            </div>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Assign staff member</label>
+            <select value={overrideStaffId} onChange={e=>setOverrideStaffId(e.target.value)} style={{ ...inp,width:"100%",boxSizing:"border-box",marginBottom:16 }}>
+              <option value="">— none —</option>
+              {staffList.map(p=><option key={p.id} value={p.id}>{p.name}{p.role!==role?` (${p.role})`:""}</option>)}
+            </select>
+            <div style={{ display:"flex",gap:10,justifyContent:"space-between",marginBottom:4 }}>
+              <button onClick={openFlagConflict} style={{ padding:"9px 14px",borderRadius:8,background:C.orange+"18",border:`1px solid ${C.orange}`,color:C.orange,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                🚩 Flag as Conflict
+              </button>
+              <div style={{ display:"flex",gap:10 }}>
+                <button onClick={clearShift} style={{ padding:"9px 16px",borderRadius:8,background:C.red+"18",border:`1px solid ${C.red}`,color:C.red,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                  Clear
+                </button>
+                <button onClick={()=>{ setShiftOverride(null); setOverrideStaffId(""); }} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                  Cancel
+                </button>
+                <button onClick={assignShift} disabled={!overrideStaffId} style={{ padding:"9px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:overrideStaffId?"pointer":"default",opacity:overrideStaffId?1:0.5 }}>
+                  Assign
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {flagDraft && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}>
+          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:420,boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:16 }}>🚩 Flag as Conflict</div>
+            <div style={{ display:"flex",flexDirection:"column",gap:12 }}>
+              <div>
+                <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Type</label>
+                <select value={flagDraft.type} onChange={e=>setFlagDraft(d=>({...d,type:e.target.value}))} style={{ ...inp,width:"100%" }}>
+                  {CONFLICT_TYPES.map(t=><option key={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Staff / Unit</label>
+                <input value={flagDraft.staff} onChange={e=>setFlagDraft(d=>({...d,staff:e.target.value}))} style={{ ...inp,width:"100%" }} />
+              </div>
+              <div style={{ display:"flex",gap:10 }}>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{CONFLICT_FIELD_META[flagDraft.type].label1}</label>
+                  <input value={flagDraft.shift1} onChange={e=>setFlagDraft(d=>({...d,shift1:e.target.value}))} placeholder={CONFLICT_FIELD_META[flagDraft.type].ph1} style={{ ...inp,width:"100%" }} />
+                </div>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{CONFLICT_FIELD_META[flagDraft.type].label2}</label>
+                  <input value={flagDraft.shift2} onChange={e=>setFlagDraft(d=>({...d,shift2:e.target.value}))} placeholder={CONFLICT_FIELD_META[flagDraft.type].ph2} style={{ ...inp,width:"100%" }} />
+                </div>
+              </div>
+              <div style={{ display:"flex",gap:10 }}>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Date</label>
+                  <input type="date" value={flagDraft.date} onChange={e=>setFlagDraft(d=>({...d,date:e.target.value}))} style={{ ...inp,width:"100%" }} />
+                </div>
+                <div style={{ flex:1 }}>
+                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Severity</label>
+                  <select value={flagDraft.severity} onChange={e=>setFlagDraft(d=>({...d,severity:e.target.value}))} style={{ ...inp,width:"100%" }}>
+                    <option>High</option><option>Medium</option><option>Low</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div style={{ display:"flex",gap:10,justifyContent:"flex-end",marginTop:20 }}>
+              <button onClick={()=>setFlagDraft(null)} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                Cancel
+              </button>
+              <button onClick={saveFlaggedConflict} style={{ padding:"9px 16px",borderRadius:8,background:C.orange,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
+                Log Conflict
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Schedule-side conflict drawer — click a red/orange-bordered cell to open */}
+      {conflictDrawer && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"flex-end",zIndex:100 }}
+          onClick={()=>setConflictDrawer(null)}>
+          <div onClick={e=>e.stopPropagation()} style={{ background:"#ffffff",width:400,height:"100%",boxShadow:shadowMd,padding:"28px 26px",overflowY:"auto",display:"flex",flexDirection:"column" }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:4 }}>
+              <span style={{ color: conflictDrawer.severity==="High"?"#dc2626":"#ea580c" }}>⚠</span> {conflictDrawer.type}
+            </div>
+            <div style={{ fontSize:11,color:C.muted,marginBottom:18 }}>{conflictDrawer.id}</div>
+
+            <div style={{ marginBottom:14 }}>
+              <div style={{ fontSize:10.5,color:C.muted,fontWeight:700,textTransform:"uppercase",marginBottom:3 }}>Staff / Unit</div>
+              <div style={{ fontSize:13,color:C.text }}>{conflictDrawer.staff}</div>
+            </div>
+            <div style={{ marginBottom:14 }}>
+              <div style={{ fontSize:10.5,color:C.muted,fontWeight:700,textTransform:"uppercase",marginBottom:3 }}>Reason</div>
+              <div style={{ fontSize:13,color:C.text }}>{conflictDrawer.shift1}</div>
+            </div>
+            <div style={{ marginBottom:20 }}>
+              <div style={{ fontSize:10.5,color:C.muted,fontWeight:700,textTransform:"uppercase",marginBottom:3 }}>Suggested Fix</div>
+              <div style={{ fontSize:13,color:C.text }}>{conflictDrawer.shift2}</div>
+            </div>
+
+            <div style={{ fontSize:10.5,color:C.muted,fontWeight:700,textTransform:"uppercase",marginBottom:8 }}>Recommended Staff</div>
+            {drawerLoading ? (
+              <div style={{ fontSize:12.5,color:C.muted,marginBottom:20 }}>Ranking candidates...</div>
+            ) : drawerRecs.length===0 ? (
+              <div style={{ fontSize:12.5,color:C.muted,marginBottom:20 }}>No ranked candidates for this conflict.</div>
+            ) : (
+              <div style={{ display:"flex",flexDirection:"column",gap:8,marginBottom:20 }}>
+                {drawerRecs.slice(0,3).map((c,i)=>(
+                  <div key={c.staffId} style={{ border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",background:i===0?`${C.indigo}08`:"#fff" }}>
+                    <div style={{ display:"flex",justifyContent:"space-between" }}>
+                      <span style={{ fontWeight:700,fontSize:12.5,color:C.text }}>{c.name}</span>
+                      <span style={{ fontWeight:800,fontSize:12.5,color:C.indigo }}>{c.score}%</span>
+                    </div>
+                    <div style={{ fontSize:10.5,color:C.sub }}>
+                      {c.available?"✓":"✗"} Available · {c.weeklyHours}h this week{c.restHours!=null?` · ${c.restHours}h rest`:""}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ marginTop:"auto",display:"flex",gap:10 }}>
+              <button onClick={()=>setConflictDrawer(null)} style={{ flex:1,padding:"10px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                Close
+              </button>
+              <button onClick={resolveFromDrawer} disabled={drawerResolving} style={{ flex:1,padding:"10px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
+                {drawerResolving ? "Resolving..." : "Resolve"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -1624,16 +1949,56 @@ const CONFLICT_FIELD_META = {
   "Skill Mismatch":     { label1: "Assigned Slot",      ph1: "AMB-04 driver slot", label2: "Requirement",   ph2: "Req. paramedic" },
 };
 
+// Resolution-workflow action set per type — mirrors ACTIONS_BY_TYPE in
+// backend/src/services/conflictResolutionService.js exactly. Kept as a
+// static map here (rather than round-tripping GET /:id/actions per row) since
+// the mapping is fixed and small.
+const ACTIONS_BY_TYPE = {
+  "Double Booking":     ["auto_resolve", "assign_replacement", "swap_staff", "ignore", "view_details"],
+  "Overtime Breach":    ["auto_balance", "assign_replacement", "edit_shift", "override", "ignore"],
+  "Rest Period Breach": ["auto_resolve", "swap_staff", "assign_replacement", "override"],
+  "Understaffed Crew":  ["assign_candidate", "broadcast_shift", "manual_assignment"],
+  "Skill Mismatch":     ["replace", "swap_staff", "manual_assign"],
+};
+const ACTION_LABELS = {
+  auto_resolve: "Auto Resolve", assign_replacement: "Assign Replacement", swap_staff: "Swap Staff",
+  ignore: "Ignore", view_details: "View Details", auto_balance: "Auto Balance", edit_shift: "Edit Shift",
+  override: "Override", assign_candidate: "Assign Candidate", broadcast_shift: "Broadcast Shift",
+  manual_assignment: "Manual Assignment", replace: "Replace", manual_assign: "Manual Assign",
+  manual_edit: "Manual Edit", unknown: "Resolved (no logged action)",
+};
+// Actions that need the Director to pick a specific staff member first —
+// everything else (auto_resolve/auto_balance/ignore/override/broadcast_shift
+// /view_details/edit_shift) runs immediately with no picker.
+const STAFF_PICKER_ACTIONS = new Set(["assign_replacement", "swap_staff", "assign_candidate", "manual_assignment", "replace", "manual_assign"]);
+const priorityFor = (c) => c.severity === "High" ? "Critical" : "Warning";
+const PRIORITY_COLOR = { Critical: "#dc2626", Warning: "#ea580c" };
+
 function ConflictsTab() {
   const [conflicts, setConflicts] = useState([]);
   const [loading, setLoading]     = useState(true);
   const [form, setForm]           = useState(BLANK_CONFLICT);
   const [saving, setSaving]       = useState(false);
   const [scanning, setScanning]   = useState(false);
+  const [filter, setFilter]       = useState("all"); // all | critical | warnings | resolved
+  const [showLogForm, setShowLogForm] = useState(false);
 
   const [editingConflict, setEditingConflict] = useState(null); // conflict object being edited, or null
   const [editDraft, setEditDraft] = useState(BLANK_CONFLICT);
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Resolution-action picker: { conflict, action } while a staff-picker
+  // action's modal is open, showing Smart Recommendation Engine candidates.
+  const [actionTarget, setActionTarget] = useState(null);
+  const [recommendations, setRecommendations] = useState([]);
+  const [loadingRecs, setLoadingRecs] = useState(false);
+  const [pickedStaffId, setPickedStaffId] = useState("");
+  const [submittingAction, setSubmittingAction] = useState(false);
+  const [detailsTarget, setDetailsTarget] = useState(null); // conflict shown in the View Details drawer
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [topPickByConflict, setTopPickByConflict] = useState({});
 
   function fetchConflicts() {
     setLoading(true);
@@ -1684,23 +2049,70 @@ function ConflictsTab() {
     fetchConflicts();
   }
 
-  async function toggleResolved(conflict) {
-    const nextStatus = conflict.status === "resolved" ? "open" : "resolved";
-    const res = await http.put(`/api/conflicts/${conflict.id}`, { status: nextStatus });
-    if (res?.error) { showToast(res.error, "error"); return; }
-    const msg = nextStatus === "resolved"
-      ? (res.scheduleFixed ? "Conflict resolved — schedule updated immediately." : "Conflict marked resolved.")
-      : "Conflict reopened.";
-    showToast(msg, "success");
-    fetchConflicts();
-  }
-
   async function deleteConflict(conflict) {
     if (!confirm(`Delete conflict ${conflict.id} permanently?`)) return;
-    const res = await http.del(`/api/conflicts/${conflict.id}`);
-    if (res?.error) { showToast(res.error, "error"); return; }
-    showToast(res.message || "Conflict deleted.", "success");
-    fetchConflicts();
+    try {
+      const res = await http.del(`/api/conflicts/${conflict.id}`);
+      if (res?.error) { showToast(res.error, "error"); return; }
+      showToast(res.message || "Conflict deleted.", "success");
+      fetchConflicts();
+    } catch {
+      showToast("Couldn't reach the server — please try again.", "error");
+    }
+  }
+
+  // Reopening only flips status back to "open" — it does NOT undo whatever
+  // schedule change a resolution action already made (e.g. a reassigned
+  // shift stays reassigned). Use this when a conflict was closed prematurely
+  // and still needs attention, not to roll back an applied fix.
+  async function reopenConflict(conflict) {
+    try {
+      const res = await http.put(`/api/conflicts/${conflict.id}`, { status: "open" });
+      if (res?.error) { showToast(res.error, "error"); return; }
+      showToast("Conflict reopened.", "success");
+      fetchConflicts();
+    } catch {
+      showToast("Couldn't reach the server — please try again.", "error");
+    }
+  }
+
+  // Fires an action button. Staff-picker actions open the recommendation
+  // modal first; everything else runs immediately.
+  async function runAction(conflict, action) {
+    if (action === "view_details") { setDetailsTarget(conflict); return; }
+    if (STAFF_PICKER_ACTIONS.has(action)) {
+      setActionTarget({ conflict, action });
+      setPickedStaffId("");
+      setRecommendations([]);
+      setLoadingRecs(true);
+      try {
+        const recs = await http.get(`/api/conflicts/${conflict.id}/recommendations`);
+        setRecommendations(Array.isArray(recs) ? recs : []);
+      } catch { setRecommendations([]); }
+      setLoadingRecs(false);
+      return;
+    }
+    await submitAction(conflict, action, null);
+  }
+
+  async function submitAction(conflict, action, staffId) {
+    setSubmittingAction(true);
+    try {
+      const res = await http.post(`/api/conflicts/${conflict.id}/resolve`, { action, staffId });
+      setSubmittingAction(false);
+      if (res?.error) { showToast(res.error, "error"); return; }
+      showToast(res.message || `${ACTION_LABELS[action]} applied.`, "success");
+      setActionTarget(null);
+      fetchConflicts();
+    } catch {
+      setSubmittingAction(false);
+      showToast("Couldn't reach the server — please try again.", "error");
+    }
+  }
+
+  function openHistory() {
+    setHistoryOpen(true);
+    http.get("/api/conflicts/history").then(data => setHistory(Array.isArray(data) ? data : [])).catch(() => setHistory([]));
   }
 
   // Only show conflicts dated in the current month — e.g. it's July now, so
@@ -1710,18 +2122,40 @@ function ConflictsTab() {
   const monthLabel  = now.toLocaleString("en-US", { month: "long", year: "numeric" });
   const monthPrefix = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`;
   const monthConflicts = conflicts.filter(c => c.date?.startsWith(monthPrefix));
-
   const openConflicts = monthConflicts.filter(c => c.status !== "resolved");
+
+  const filtered = monthConflicts.filter(c => {
+    if (filter === "resolved") return c.status === "resolved";
+    if (filter === "critical") return c.status !== "resolved" && c.severity === "High";
+    if (filter === "warnings") return c.status !== "resolved" && c.severity !== "High";
+    return true;
+  });
+
   const summary = [
-    { count: openConflicts.filter(c => c.severity === "High").length,   label: "High Severity",   col: C.red },
-    { count: openConflicts.filter(c => c.severity === "Medium").length, label: "Medium Severity", col: C.orange },
-    { count: openConflicts.filter(c => c.severity === "Low").length,    label: "Low Severity",    col: C.yellow },
-    { count: openConflicts.length,                                     label: "Open Conflicts",  col: C.indigo },
+    { key: "all",       count: monthConflicts.length,                                              label: "All",       col: C.indigo },
+    { key: "critical",  count: openConflicts.filter(c => c.severity === "High").length,             label: "Critical",  col: C.red },
+    { key: "warnings",  count: openConflicts.filter(c => c.severity !== "High").length,             label: "Warnings",  col: C.orange },
+    { key: "resolved",  count: monthConflicts.filter(c => c.status === "resolved").length,          label: "Resolved",  col: C.green },
   ];
   const breakdown = CONFLICT_TYPES.map(type => ({
     type, count: openConflicts.filter(c => c.type === type).length, col: SEVERITY_COLOR[openConflicts.find(c => c.type === type)?.severity || "Low"],
   })).filter(b => b.count > 0);
   const maxBreakdown = Math.max(1, ...breakdown.map(b => b.count));
+
+  // Lazily fetch a "top pick" preview for the Recommendation column — only
+  // for open conflicts with actionable meta (role/missingRole), only once
+  // per conflict id, so this doesn't re-fire on every render.
+  useEffect(() => {
+    const actionable = monthConflicts.filter(c => c.status !== "resolved" && c.meta && (c.meta.role || c.meta.missingRole));
+    const toFetch = actionable.filter(c => !(c.id in topPickByConflict));
+    if (!toFetch.length) return;
+    toFetch.forEach(c => {
+      http.get(`/api/conflicts/${c.id}/recommendations`).then(recs => {
+        setTopPickByConflict(prev => ({ ...prev, [c.id]: Array.isArray(recs) && recs[0] ? recs[0] : null }));
+      }).catch(() => setTopPickByConflict(prev => ({ ...prev, [c.id]: null })));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monthConflicts.map(c => c.id).join(",")]);
 
   const inp = { background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none" };
   const fieldMeta     = CONFLICT_FIELD_META[form.type] || CONFLICT_FIELD_META["Double Booking"];
@@ -1729,92 +2163,116 @@ function ConflictsTab() {
 
   return (
     <>
-      <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:14,marginBottom:20 }}>
+      <div style={{ display:"flex",gap:10,marginBottom:20,flexWrap:"wrap" }}>
         {summary.map(s=>(
-          <Card key={s.label} g={G.orange} style={{ padding:"18px 20px" }}>
-            <div style={{ fontSize:28,fontWeight:800,color:s.col,marginBottom:4 }}>{s.count}</div>
-            <div style={{ fontSize:12,color:C.muted }}>{s.label}</div>
-          </Card>
+          <button key={s.key} onClick={()=>setFilter(s.key)}
+            style={{ flex:"1 1 160px",textAlign:"left",cursor:"pointer",background:filter===s.key?`${s.col}12`:"#ffffff",border:`1px solid ${filter===s.key?s.col:C.border}`,borderRadius:12,padding:"16px 20px" }}>
+            <div style={{ fontSize:26,fontWeight:800,color:s.col,marginBottom:4 }}>{s.count}</div>
+            <div style={{ fontSize:12,color:C.muted,fontWeight:600 }}>{s.label}</div>
+          </button>
         ))}
       </div>
 
-      <SCard title="➕ Log a Conflict" sub="Manually record a scheduling conflict for tracking and resolution" g={G.orange}>
-        <form onSubmit={addConflict} style={{ display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end" }}>
-          <div style={{ flex:"1 1 160px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Type</label>
-            <select value={form.type} onChange={e=>setForm(f=>({...f,type:e.target.value}))} style={{ ...inp,width:"100%" }}>
-              {CONFLICT_TYPES.map(t=><option key={t}>{t}</option>)}
-            </select>
-          </div>
-          <div style={{ flex:"1 1 140px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Staff / Unit</label>
-            <input value={form.staff} onChange={e=>setForm(f=>({...f,staff:e.target.value}))} placeholder="e.g. Nur Aisyah" style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
-          </div>
-          <div style={{ flex:"1 1 140px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{fieldMeta.label1}</label>
-            <input value={form.shift1} onChange={e=>setForm(f=>({...f,shift1:e.target.value}))} placeholder={fieldMeta.ph1} style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
-          </div>
-          <div style={{ flex:"1 1 140px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{fieldMeta.label2}</label>
-            <input value={form.shift2} onChange={e=>setForm(f=>({...f,shift2:e.target.value}))} placeholder={fieldMeta.ph2} style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
-          </div>
-          <div>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Date</label>
-            <input type="date" value={form.date} onChange={e=>setForm(f=>({...f,date:e.target.value}))} style={inp} required />
-          </div>
-          <div style={{ flex:"1 1 120px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Severity</label>
-            <select value={form.severity} onChange={e=>setForm(f=>({...f,severity:e.target.value}))} style={{ ...inp,width:"100%" }}>
-              <option>High</option><option>Medium</option><option>Low</option>
-            </select>
-          </div>
-          <button type="submit" disabled={saving} style={{ padding:"10px 22px",borderRadius:8,background:C.orange,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer" }}>
-            {saving ? "Logging..." : "Log Conflict"}
+      <SCard title="🛡️ Conflict Resolution Panel" sub={`${monthLabel} — enterprise resolution workflows for every detected conflict`} g={G.orange}>
+        <div style={{ display:"flex",justifyContent:"flex-end",gap:10,marginBottom:14,flexWrap:"wrap" }}>
+          <button onClick={openHistory} style={{ padding:"8px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+            📜 Resolution History
           </button>
-        </form>
-      </SCard>
-
-      <SCard title="⚠️ Scheduling Conflicts" sub={`Showing ${monthLabel} only — auto-detected double-bookings and rest-period breaches, plus anything logged manually above`} g={G.orange}>
-        <div style={{ display:"flex",justifyContent:"flex-end",marginBottom:14 }}>
+          <button onClick={()=>setShowLogForm(s=>!s)} style={{ padding:"8px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+            {showLogForm ? "Hide Manual Log" : "➕ Log a Conflict"}
+          </button>
           <button onClick={runScan} disabled={scanning} style={{ padding:"8px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
             {scanning ? "Scanning..." : "🔍 Run Auto-Detection Now"}
           </button>
         </div>
+
+        {showLogForm && (
+          <form onSubmit={addConflict} style={{ display:"flex",gap:10,flexWrap:"wrap",alignItems:"flex-end",background:C.cardDeep,border:`1px solid ${C.border}`,borderRadius:10,padding:14,marginBottom:16 }}>
+            <div style={{ flex:"1 1 160px" }}>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Type</label>
+              <select value={form.type} onChange={e=>setForm(f=>({...f,type:e.target.value}))} style={{ ...inp,width:"100%" }}>
+                {CONFLICT_TYPES.map(t=><option key={t}>{t}</option>)}
+              </select>
+            </div>
+            <div style={{ flex:"1 1 140px" }}>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Staff / Unit</label>
+              <input value={form.staff} onChange={e=>setForm(f=>({...f,staff:e.target.value}))} placeholder="e.g. Nur Aisyah" style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+            </div>
+            <div style={{ flex:"1 1 140px" }}>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{fieldMeta.label1}</label>
+              <input value={form.shift1} onChange={e=>setForm(f=>({...f,shift1:e.target.value}))} placeholder={fieldMeta.ph1} style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+            </div>
+            <div style={{ flex:"1 1 140px" }}>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{fieldMeta.label2}</label>
+              <input value={form.shift2} onChange={e=>setForm(f=>({...f,shift2:e.target.value}))} placeholder={fieldMeta.ph2} style={{ ...inp,width:"100%",boxSizing:"border-box" }} required />
+            </div>
+            <div>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Date</label>
+              <input type="date" value={form.date} onChange={e=>setForm(f=>({...f,date:e.target.value}))} style={inp} required />
+            </div>
+            <div style={{ flex:"1 1 120px" }}>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Severity</label>
+              <select value={form.severity} onChange={e=>setForm(f=>({...f,severity:e.target.value}))} style={{ ...inp,width:"100%" }}>
+                <option>High</option><option>Medium</option><option>Low</option>
+              </select>
+            </div>
+            <button type="submit" disabled={saving} style={{ padding:"10px 22px",borderRadius:8,background:C.orange,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer" }}>
+              {saving ? "Logging..." : "Log Conflict"}
+            </button>
+          </form>
+        )}
+
         {loading ? (
           <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>Loading...</div>
-        ) : monthConflicts.length===0 ? (
-          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>No conflicts logged for {monthLabel}.</div>
+        ) : filtered.length===0 ? (
+          <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>No conflicts match this filter for {monthLabel}.</div>
         ) : (
+          <div style={{ overflowX:"auto" }}>
           <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-            <thead><tr>{["ID","Type","Staff / Unit","Detail 1","Detail 2","Date","Severity","Status",""].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+            <thead><tr>{["Priority","Type","Staff","Ambulance","Shift","Recommendation","Status","Actions"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
             <tbody>
-              {monthConflicts.map(r=>(
-                <tr key={r.id} style={{ opacity: r.status==="resolved" ? 0.6 : 1 }}>
-                  <td style={{ ...TD,fontWeight:700,color:C.muted,fontSize:11 }}>{r.id}</td>
-                  <td style={{ ...TD,fontWeight:600,color:C.text }}>{r.type}</td>
-                  <td style={TD}>{r.staff}</td>
-                  <td style={{ ...TD,fontSize:12 }}>{r.shift1}</td>
-                  <td style={{ ...TD,fontSize:12 }}>{r.shift2}</td>
-                  <td style={{ ...TD,fontSize:12,color:C.muted }}>{r.date}</td>
-                  <td style={TD}><Badge label={r.severity} color={SEVERITY_COLOR[r.severity]} /></td>
-                  <td style={TD}><Badge label={r.status==="resolved"?"Resolved":"Open"} color={r.status==="resolved"?C.green:C.yellow} /></td>
-                  <td style={TD}>
-                    <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
-                      <button onClick={()=>toggleResolved(r)} style={{ padding:"5px 12px",borderRadius:6,background:C.green+"18",border:`1px solid ${C.green}`,color:C.green,fontSize:11,fontWeight:600,cursor:"pointer" }}>
-                        {r.status==="resolved" ? "Reopen" : "Resolve"}
-                      </button>
-                      <button onClick={()=>openEditor(r)} style={{ padding:"5px 12px",borderRadius:6,background:C.indigo+"18",border:`1px solid ${C.indigo}`,color:C.indigo,fontSize:11,fontWeight:600,cursor:"pointer" }}>
-                        Edit
-                      </button>
-                      <button onClick={()=>deleteConflict(r)} style={{ padding:"5px 12px",borderRadius:6,background:C.red+"18",border:`1px solid ${C.red}`,color:C.red,fontSize:11,fontWeight:600,cursor:"pointer" }}>
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {filtered.map(r=>{
+                const pri = priorityFor(r);
+                const top = topPickByConflict[r.id];
+                const actionsForType = ACTIONS_BY_TYPE[r.type] || [];
+                return (
+                  <tr key={r.id} style={{ opacity: r.status==="resolved" ? 0.6 : 1 }}>
+                    <td style={TD}><Badge label={pri} color={PRIORITY_COLOR[pri]} /></td>
+                    <td style={{ ...TD,fontWeight:600,color:C.text }}>{r.type}</td>
+                    <td style={TD}>{r.staff}</td>
+                    <td style={{ ...TD,color:C.muted }}>{r.ambulance || "—"}</td>
+                    <td style={{ ...TD,fontSize:12,color:C.muted }}>{r.date}</td>
+                    <td style={{ ...TD,fontSize:12 }}>
+                      {r.status==="resolved" ? "—" : top === undefined ? <span style={{color:C.muted}}>…</span>
+                        : top ? <span style={{color:C.indigo,fontWeight:600}}>{top.name} · {top.score}%</span>
+                        : <span style={{color:C.muted}}>—</span>}
+                    </td>
+                    <td style={TD}><Badge label={r.status==="resolved"?"Resolved":"Open"} color={r.status==="resolved"?C.green:C.yellow} /></td>
+                    <td style={TD}>
+                      <div style={{ display:"flex",gap:6,flexWrap:"wrap",maxWidth:260 }}>
+                        {r.status==="resolved" ? (
+                          <button onClick={()=>reopenConflict(r)} style={{ padding:"5px 10px",borderRadius:6,background:C.green+"18",border:`1px solid ${C.green}`,color:C.green,fontSize:10.5,fontWeight:600,cursor:"pointer" }}>
+                            Reopen
+                          </button>
+                        ) : actionsForType.map(a=>(
+                          <button key={a} onClick={()=>runAction(r,a)} style={{ padding:"5px 10px",borderRadius:6,background:C.indigo+"18",border:`1px solid ${C.indigo}`,color:C.indigo,fontSize:10.5,fontWeight:600,cursor:"pointer" }}>
+                            {ACTION_LABELS[a]}
+                          </button>
+                        ))}
+                        <button onClick={()=>openEditor(r)} style={{ padding:"5px 10px",borderRadius:6,background:C.cardDeep,border:`1px solid ${C.border}`,color:C.sub,fontSize:10.5,fontWeight:600,cursor:"pointer" }}>
+                          Edit
+                        </button>
+                        <button onClick={()=>deleteConflict(r)} style={{ padding:"5px 10px",borderRadius:6,background:C.red+"18",border:`1px solid ${C.red}`,color:C.red,fontSize:10.5,fontWeight:600,cursor:"pointer" }}>
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+          </div>
         )}
       </SCard>
 
@@ -1834,6 +2292,108 @@ function ConflictsTab() {
             ))}
           </div>
         </SCard>
+      )}
+
+      {/* Smart Recommendation Engine — staff picker for actions that need one */}
+      {actionTarget && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}>
+          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:460,maxHeight:"80vh",overflowY:"auto",boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:4 }}>{ACTION_LABELS[actionTarget.action]}</div>
+            <div style={{ fontSize:12.5,color:C.muted,marginBottom:16 }}>
+              {actionTarget.conflict.type} — {actionTarget.conflict.staff}{actionTarget.conflict.ambulance ? ` · ${actionTarget.conflict.ambulance}` : ""}
+            </div>
+            {loadingRecs ? (
+              <div style={{ textAlign:"center",padding:"20px 0",color:C.muted,fontSize:13 }}>Ranking candidates...</div>
+            ) : recommendations.length===0 ? (
+              <div style={{ textAlign:"center",padding:"20px 0",color:C.muted,fontSize:13 }}>No ranked candidates available — pick manually isn't possible without a role/date on this conflict.</div>
+            ) : (
+              <div style={{ display:"flex",flexDirection:"column",gap:8,marginBottom:16 }}>
+                {recommendations.map(c=>(
+                  <div key={c.staffId} onClick={()=>setPickedStaffId(c.staffId)}
+                    style={{ cursor:"pointer",border:`2px solid ${pickedStaffId===c.staffId?C.indigo:C.border}`,borderRadius:10,padding:"10px 14px",background:pickedStaffId===c.staffId?`${C.indigo}08`:"#fff" }}>
+                    <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6 }}>
+                      <span style={{ fontWeight:700,color:C.text,fontSize:13.5 }}>{c.name}</span>
+                      <span style={{ fontWeight:800,color:C.indigo,fontSize:13.5 }}>{c.score}%</span>
+                    </div>
+                    <div style={{ display:"flex",gap:10,flexWrap:"wrap",fontSize:11,color:C.sub }}>
+                      <span>{c.available ? "✓" : "✗"} Available</span>
+                      <span>✓ {c.role}</span>
+                      <span>✓ {c.weeklyHours}h this week</span>
+                      {c.restHours != null && <span>✓ {c.restHours}h rest</span>}
+                      {c.emergencyHistory > 0 && <span>✓ {c.emergencyHistory} past emergency cover{c.emergencyHistory>1?"s":""}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ display:"flex",gap:10,justifyContent:"flex-end" }}>
+              <button onClick={()=>setActionTarget(null)} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                Cancel
+              </button>
+              <button onClick={()=>submitAction(actionTarget.conflict, actionTarget.action, pickedStaffId)} disabled={!pickedStaffId || submittingAction}
+                style={{ padding:"9px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:pickedStaffId?"pointer":"default",opacity:pickedStaffId?1:0.5 }}>
+                {submittingAction ? "Applying..." : ACTION_LABELS[actionTarget.action]}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* View Details drawer */}
+      {detailsTarget && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"flex-end",zIndex:100 }}
+          onClick={()=>setDetailsTarget(null)}>
+          <div onClick={e=>e.stopPropagation()} style={{ background:"#ffffff",width:400,height:"100%",boxShadow:shadowMd,padding:"28px 26px",overflowY:"auto" }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:4 }}>{detailsTarget.type}</div>
+            <div style={{ fontSize:11,color:C.muted,marginBottom:18 }}>{detailsTarget.id}</div>
+            {[["Staff / Unit",detailsTarget.staff],["Ambulance",detailsTarget.ambulance||"—"],["Date",detailsTarget.date],
+              ["Severity",detailsTarget.severity],["Status",detailsTarget.status],["Reason",detailsTarget.shift1],
+              ["Suggested Fix",detailsTarget.shift2],["Resolution Action",detailsTarget.resolutionAction||"—"],
+              ["Resolved By",detailsTarget.resolvedBy||"—"]].map(([label,value])=>(
+              <div key={label} style={{ marginBottom:14 }}>
+                <div style={{ fontSize:10.5,color:C.muted,fontWeight:700,textTransform:"uppercase",marginBottom:3 }}>{label}</div>
+                <div style={{ fontSize:13,color:C.text }}>{value}</div>
+              </div>
+            ))}
+            <button onClick={()=>setDetailsTarget(null)} style={{ marginTop:10,padding:"9px 18px",borderRadius:8,background:C.cardDeep,border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Resolution History */}
+      {historyOpen && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}
+          onClick={()=>setHistoryOpen(false)}>
+          <div onClick={e=>e.stopPropagation()} style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:820,maxHeight:"80vh",overflowY:"auto",boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:16 }}>📜 Resolution History</div>
+            {history.length===0 ? (
+              <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No resolved conflicts yet.</div>
+            ) : (
+              <table style={{ width:"100%",borderCollapse:"collapse",fontSize:12.5 }}>
+                <thead><tr>{["Type","Staff","Detected","Resolved","By","Original","New","Action"].map(h=><th key={h} style={{...TH,padding:"6px 8px"}}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {history.map(h=>(
+                    <tr key={h._id}>
+                      <td style={{...TD,padding:"6px 8px",fontWeight:600}}>{h.type}</td>
+                      <td style={{...TD,padding:"6px 8px"}}>{h.staff}</td>
+                      <td style={{...TD,padding:"6px 8px",fontSize:11,color:C.muted}}>{new Date(h.detectedAt).toLocaleString()}</td>
+                      <td style={{...TD,padding:"6px 8px",fontSize:11,color:C.muted}}>{new Date(h.resolvedAt).toLocaleString()}</td>
+                      <td style={{...TD,padding:"6px 8px",fontSize:11}}>{h.resolvedBy || "—"}</td>
+                      <td style={{...TD,padding:"6px 8px",fontSize:11}}>{h.originalAssignment || "—"}</td>
+                      <td style={{...TD,padding:"6px 8px",fontSize:11}}>{h.newAssignment || "—"}</td>
+                      <td style={{...TD,padding:"6px 8px",fontSize:11}}><Badge label={ACTION_LABELS[h.actionTaken]||h.actionTaken} color={C.indigo} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <button onClick={()=>setHistoryOpen(false)} style={{ marginTop:16,padding:"9px 18px",borderRadius:8,background:C.cardDeep,border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+              Close
+            </button>
+          </div>
+        </div>
       )}
 
       {editingConflict && (
