@@ -60,3 +60,4 @@
 - The July **Driver** rota was already in draft state before this session — it needs to be published from the Monthly Schedule tab for staff to see it.
 - The paramedic **Dashboard** tab still uses a hardcoded demo `SCHEDULE` for shift stats (only the name/identity was in scope); the Monthly Schedule tab uses the real published rota.
 - No commits were made by the assistant — all code changes are in the working tree.
+

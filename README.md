@@ -13,11 +13,16 @@ EFAR is a Singapore-based private ambulance provider. Shift scheduling, leave ma
 
 | Student | Student ID | Responsibilities |
 |---------|-----------|-----------------|
+
 | Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MC document storage/verification, Conflict Detection & enterprise resolution workflows, MongoDB data layer, authentication, testing, deployment configuration |
 | Phyu Sin Myat | *(update)* | Operations Director dashboard: KPI cards, Schedule Health & Utilisation, Today's Ambulance Coverage, Smart Conflict Alerts, and Workforce Availability Board sections |
 | Abdul Malik Shafiya Sulthana | *(update)* | Auto-Scheduler / Monthly Schedule (rota) feature — frontend and rota generation logic |
 
 *(Student IDs above are placeholders — please fill in Phyu's and Shafiya's actual IDs; I only had commit history to go on, not the class roster.)*
+
+| Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal, Operations Director dashboard, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MongoDB data layer, authentication, testing, deployment configuration |
+| Abdul Malik Shafiya Sulthana | _____ | Auto-scheduler and rota system: real staff identity on sign-in (removing hardcoded mock data), single sign-in flow, combined Driver + Paramedic monthly calendar view for the Operations Director, full 9-per-role seed data with idempotent top-up seeding, and live-roster slot-map migration |
+
 
 ## How to Run Locally
 
@@ -107,6 +112,8 @@ See [`deployment.md`](deployment.md) for the full variable reference.
 
 ```
 efar_final/
+├── .agents/                         # Agent configuration
+│
 ├── design/                          # System design documentation
 │   ├── problem-statement.md
 │   ├── architecture.md
@@ -121,20 +128,34 @@ efar_final/
 │   ├── ai-logs/claude/              # AI usage logs, one file per session
 │   └── ai-reflection.md             # Reflection on AI's role in this project
 │
+├── Abdul Malik Shafiya Sulthana/
+│   ├── ai log/                      # AI usage logs, one file per session
+│   └── ai-relection.md              # Reflection on AI's role in this project
+│
 ├── frontend/                        # React + Vite application
 │   ├── src/                         # App source code (App.jsx, http.js)
 │   ├── tests/Bhargavi Venkatesh/    # Frontend tests
+│   ├── dist/                        # Production build output
 │   ├── vercel.json                  # Vercel deployment config
 │   ├── package.json
 │   └── .env.example
 │
 ├── backend/                         # Node.js + Express API
 │   ├── src/
-│   │   ├── index.js                 # Routes, WhatsApp bot, Socket.IO
+│   │   ├── index.js                 # App bootstrap (Express, Socket.IO, seed)
 │   │   ├── db.js                    # MongoDB connection
 │   │   ├── migrate.js               # One-off data.json → MongoDB migration
-│   │   ├── middleware/auth.js       # JWT sign + verify
-│   │   └── models/                  # Mongoose schemas (7 collections)
+│   │   ├── config/                  # env.js — environment config loader
+│   │   ├── controllers/             # Request handlers (auth, rota, leave,
+│   │   │                            #   shift, schedule, emergency, staff,
+│   │   │                            #   conflict, webhook, health, debug)
+│   │   ├── routes/                  # Express route definitions + index.js
+│   │   ├── services/                # Business logic (rota, rota-AI, schedule,
+│   │   │                            #   bot, whatsapp, realtime, holidays)
+│   │   ├── middleware/              # auth, authorize, validate
+│   │   ├── models/                  # Mongoose schemas (10 collections)
+│   │   └── data/                    # seed.js + holidays.json
+│   ├── utils/                       # rota CSV, leave-date, and rota helpers
 │   ├── tests/Bhargavi Venkatesh/    # Backend tests
 │   ├── render.yaml                  # Render deployment config
 │   ├── package.json
