@@ -10,7 +10,12 @@ import { mountRoutes } from "./routes/index.js";
 
 const app = express();
 
-app.use(cors({ origin: ALLOWED_ORIGINS }));
+const corsOptions = {
+  origin: ALLOWED_ORIGINS.includes("*") ? true : ALLOWED_ORIGINS,
+  optionsSuccessStatus: 200,
+};
+app.use(cors(corsOptions));
+app.options("*", cors(corsOptions));
 app.use(express.json());
 
 // Single global broadcast, no rooms/auth — this is a one-Director-dashboard
