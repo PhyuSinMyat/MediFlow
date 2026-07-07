@@ -1,0 +1,210 @@
+import { useMemo, useState } from "react";
+import {
+  Box, Chip, IconButton, InputAdornment, Menu, MenuItem, Checkbox, ListItemText, Paper, Stack,
+  Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TableSortLabel,
+  TextField, Tooltip, Typography, ToggleButton, ToggleButtonGroup,
+} from "@mui/material";
+import SearchIcon from "@mui/icons-material/Search";
+import ViewColumnIcon from "@mui/icons-material/ViewColumn";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import DeleteOutlineIcon from "@mui/icons-material/Delete";
+import { severityColor, statusColor, relativeTime } from "./conflictUiUtils.js";
+
+const COLUMNS = [
+  { key: "id", label: "Conflict ID", sortable: true },
+  { key: "severity", label: "Severity", sortable: true },
+  { key: "type", label: "Conflict Type", sortable: true },
+  { key: "staff", label: "Employee", sortable: true },
+  { key: "staffType", label: "Staff Type", sortable: true },
+  { key: "ambulance", label: "Assigned Ambulance", sortable: true },
+  { key: "shift", label: "Affected Shift", sortable: false },
+  { key: "detectedAt", label: "Detected", sortable: true },
+  { key: "impact", label: "Operational Impact", sortable: false },
+  { key: "status", label: "Status", sortable: true },
+  { key: "actions", label: "Actions", sortable: false },
+];
+const DEFAULT_VISIBLE = Object.fromEntries(COLUMNS.map((c) => [c.key, true]));
+
+function cellValue(c, key) {
+  switch (key) {
+    case "id": return c.id;
+    case "severity": return c.severity;
+    case "type": return c.type;
+    case "staff": return c.staff;
+    case "staffType": return c.staffType || "";
+    case "ambulance": return c.ambulance || "";
+    case "detectedAt": return new Date(c.detectedAt).getTime();
+    case "status": return c.status;
+    default: return "";
+  }
+}
+
+// Professional, filterable/sortable/paginated conflict grid, built on plain
+// MUI Table primitives rather than @mui/x-data-grid — this project
+// deliberately keeps its MUI footprint to material+icons+emotion (see
+// LeaveManagement's dependency choices), and a Table/TableSortLabel/
+// TablePagination combination covers every capability asked for (search,
+// filter, sort, paginate, sticky header, column visibility, responsive)
+// without a new package.
+export default function ConflictTable({ conflicts, onView, onDelete }) {
+  const [search, setSearch] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("open");
+  const [sortBy, setSortBy] = useState("priorityRank");
+  const [sortDir, setSortDir] = useState("asc");
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [visible, setVisible] = useState(DEFAULT_VISIBLE);
+  const [colMenuAnchor, setColMenuAnchor] = useState(null);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return conflicts.filter((c) => {
+      if (statusFilter !== "all" && c.status !== statusFilter) return false;
+      if (severityFilter !== "all" && c.severity !== severityFilter) return false;
+      if (!q) return true;
+      return [c.id, c.type, c.staff, c.ambulance, c.staffType].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+  }, [conflicts, search, severityFilter, statusFilter]);
+
+  const sorted = useMemo(() => {
+    const rows = [...filtered];
+    rows.sort((a, b) => {
+      const av = sortBy === "priorityRank" ? a.priorityRank : cellValue(a, sortBy);
+      const bv = sortBy === "priorityRank" ? b.priorityRank : cellValue(b, sortBy);
+      const cmp = av < bv ? -1 : av > bv ? 1 : 0;
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return rows;
+  }, [filtered, sortBy, sortDir]);
+
+  const paged = sorted.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
+
+  function toggleSort(key) {
+    if (sortBy === key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    else { setSortBy(key); setSortDir("asc"); }
+  }
+
+  return (
+    <Paper variant="outlined" sx={{ borderRadius: 3 }}>
+      <Stack direction="row" spacing={1.5} sx={{ p: 2, alignItems: "center", flexWrap: "wrap" }} useFlexGap>
+        <TextField
+          size="small" placeholder="Search conflicts…" value={search}
+          onChange={(e) => { setSearch(e.target.value); setPage(0); }}
+          sx={{ minWidth: 220 }}
+          slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> } }}
+        />
+        <ToggleButtonGroup size="small" exclusive value={statusFilter} onChange={(e, v) => v && (setStatusFilter(v), setPage(0))}>
+          <ToggleButton value="open">Open</ToggleButton>
+          <ToggleButton value="resolved">Resolved</ToggleButton>
+          <ToggleButton value="all">All</ToggleButton>
+        </ToggleButtonGroup>
+        <ToggleButtonGroup size="small" exclusive value={severityFilter} onChange={(e, v) => v && (setSeverityFilter(v), setPage(0))}>
+          <ToggleButton value="all">Any severity</ToggleButton>
+          <ToggleButton value="High">High</ToggleButton>
+          <ToggleButton value="Medium">Medium</ToggleButton>
+          <ToggleButton value="Low">Low</ToggleButton>
+        </ToggleButtonGroup>
+        <Box sx={{ flex: 1 }} />
+        <Tooltip title="Show/hide columns">
+          <IconButton size="small" onClick={(e) => setColMenuAnchor(e.currentTarget)}><ViewColumnIcon fontSize="small" /></IconButton>
+        </Tooltip>
+        <Menu anchorEl={colMenuAnchor} open={Boolean(colMenuAnchor)} onClose={() => setColMenuAnchor(null)}>
+          {COLUMNS.filter((c) => c.key !== "actions").map((c) => (
+            <MenuItem key={c.key} dense onClick={() => setVisible((v) => ({ ...v, [c.key]: !v[c.key] }))}>
+              <Checkbox size="small" checked={visible[c.key]} />
+              <ListItemText primary={c.label} />
+            </MenuItem>
+          ))}
+        </Menu>
+      </Stack>
+
+      <TableContainer sx={{ maxHeight: 560, overflowX: "auto" }}>
+        <Table stickyHeader size="small">
+          <TableHead>
+            <TableRow>
+              {COLUMNS.filter((c) => visible[c.key]).map((c) => (
+                <TableCell key={c.key}>
+                  {c.sortable ? (
+                    <TableSortLabel active={sortBy === c.key} direction={sortBy === c.key ? sortDir : "asc"} onClick={() => toggleSort(c.key)}>
+                      {c.label}
+                    </TableSortLabel>
+                  ) : c.label}
+                </TableCell>
+              ))}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {paged.map((c) => (
+              <TableRow key={c.id} hover sx={{ cursor: "pointer" }} onClick={() => onView(c)}>
+                {visible.id && <TableCell><Typography variant="body2" fontFamily="monospace" fontSize={11.5}>{c.id}</Typography></TableCell>}
+                {visible.severity && (
+                  <TableCell>
+                    <Chip size="small" label={c.severity} sx={{ bgcolor: `${severityColor(c.severity)}22`, color: severityColor(c.severity), fontWeight: 700 }} />
+                  </TableCell>
+                )}
+                {visible.type && <TableCell>{c.type}</TableCell>}
+                {visible.staff && <TableCell>{c.staff}</TableCell>}
+                {visible.staffType && <TableCell>{c.staffType || "—"}</TableCell>}
+                {visible.ambulance && <TableCell>{c.ambulance || "—"}</TableCell>}
+                {visible.shift && (
+                  <TableCell>
+                    <Tooltip title={<>{c.shift1}<br />{c.shift2}</>}>
+                      <Typography variant="body2" fontSize={12} noWrap sx={{ maxWidth: 200 }}>{c.shift1}</Typography>
+                    </Tooltip>
+                  </TableCell>
+                )}
+                {visible.detectedAt && (
+                  <TableCell>
+                    <Tooltip title={new Date(c.detectedAt).toLocaleString()}>
+                      <Typography variant="body2" fontSize={12}>{relativeTime(c.detectedAt)}</Typography>
+                    </Tooltip>
+                  </TableCell>
+                )}
+                {visible.impact && (
+                  <TableCell>
+                    <Tooltip title={c.insight?.operationalImpact?.serviceImpactText || ""}>
+                      <Typography variant="body2" fontSize={12} noWrap sx={{ maxWidth: 240 }}>
+                        {c.insight?.operationalImpact?.serviceImpactText || "—"}
+                      </Typography>
+                    </Tooltip>
+                  </TableCell>
+                )}
+                {visible.status && (
+                  <TableCell>
+                    <Chip size="small" label={c.status} sx={{ bgcolor: `${statusColor(c.status)}22`, color: statusColor(c.status), fontWeight: 700 }} />
+                  </TableCell>
+                )}
+                {visible.actions && (
+                  <TableCell onClick={(e) => e.stopPropagation()}>
+                    <Tooltip title="View details">
+                      <IconButton size="small" onClick={() => onView(c)}><VisibilityIcon fontSize="small" /></IconButton>
+                    </Tooltip>
+                    <Tooltip title="Delete this conflict record">
+                      <IconButton size="small" onClick={() => { if (confirm(`Delete conflict ${c.id}?`)) onDelete(c.id); }}>
+                        <DeleteOutlineIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </TableCell>
+                )}
+              </TableRow>
+            ))}
+            {paged.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={COLUMNS.filter((c) => visible[c.key]).length}>
+                  <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>No conflicts match the current filters.</Typography>
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      <TablePagination
+        component="div" count={sorted.length} page={page} onPageChange={(e, p) => setPage(p)}
+        rowsPerPage={rowsPerPage} onRowsPerPageChange={(e) => { setRowsPerPage(Number(e.target.value)); setPage(0); }}
+        rowsPerPageOptions={[10, 25, 50]}
+      />
+    </Paper>
+  );
+}

@@ -26,3 +26,16 @@ export async function connectDB() {
   await mongoose.connect(uri);
   console.log(`💾 Connected to in-memory MongoDB (${uri})`);
 }
+
+// For tests: closes the mongoose connection and, if connectDB() fell back to
+// an in-memory instance, stops that mongod child process too. Without this,
+// the spawned mongod keeps the Node process's event loop alive indefinitely
+// (mongodb-memory-server doesn't unref it), so a test file that only calls
+// mongoose.disconnect() hangs forever instead of exiting.
+export async function disconnectDB() {
+  await mongoose.disconnect();
+  if (memoryServer) {
+    await memoryServer.stop();
+    memoryServer = undefined;
+  }
+}

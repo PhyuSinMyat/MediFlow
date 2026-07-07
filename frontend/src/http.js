@@ -17,10 +17,30 @@ function handleUnauthorized(res) {
   return res;
 }
 
+// Response bodies aren't guaranteed to be JSON (e.g. a 405 from a
+// misconfigured/misrouted host arrives with an empty body) — parse
+// defensively instead of letting res.json() throw on empty/non-JSON content
+// and crash callers as an unhandled rejection.
+async function parseResponse(res) {
+  handleUnauthorized(res);
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok) {
+    return { error: (data && data.error) || `Request failed (${res.status})` };
+  }
+  return data;
+}
+
 async function get(path) {
   const res = await fetch(`${BASE}${path}`, { headers: authHeaders() });
-  handleUnauthorized(res);
-  return res.json();
+  return parseResponse(res);
 }
 
 async function post(path, body = {}) {
@@ -29,8 +49,7 @@ async function post(path, body = {}) {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body:    JSON.stringify(body),
   });
-  handleUnauthorized(res);
-  return res.json();
+  return parseResponse(res);
 }
 
 async function put(path, body = {}) {
@@ -39,14 +58,12 @@ async function put(path, body = {}) {
     headers: authHeaders({ "Content-Type": "application/json" }),
     body:    JSON.stringify(body),
   });
-  handleUnauthorized(res);
-  return res.json();
+  return parseResponse(res);
 }
 
 async function del(path) {
   const res = await fetch(`${BASE}${path}`, { method: "DELETE", headers: authHeaders() });
-  handleUnauthorized(res);
-  return res.json();
+  return parseResponse(res);
 }
 
 function setToken(token) {

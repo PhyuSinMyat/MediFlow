@@ -22,6 +22,14 @@ export const CLOUDINARY_API_SECRET  = process.env.CLOUDINARY_API_SECRET  || "";
 
 // Comma-separated so both a local dev origin and a deployed frontend domain
 // can be allowed at once, e.g. "http://localhost:5173,https://efar.vercel.app".
-export const ALLOWED_ORIGINS = (process.env.CLIENT_URL || "http://localhost:5173")
+const rawClientUrl = process.env.CLIENT_URL || "";
+const clientUrls = rawClientUrl
   .split(",")
-  .map((s) => s.trim());
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+export const ALLOWED_ORIGINS = clientUrls.length
+  ? clientUrls
+  : process.env.NODE_ENV === "production"
+    ? ["*"]
+    : ["http://localhost:5173"];

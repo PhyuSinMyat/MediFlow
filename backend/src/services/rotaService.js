@@ -222,18 +222,21 @@ export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedNames, onLe
 }
 
 // Mark a single slot on leave for one row — leave always wins, never assign
-// a shift on leave — then try to assign a same-role cover so the ambulance
-// isn't left short-staffed. The leave-taker's own cell stays "L" (for
-// leave-day tracking); the cover is recorded separately in row.subs so the
-// original slot's crew — the specific ambulance affected — shows the
-// substitute instead of going unstaffed. Shared by the generation-time
-// overlay (applyApprovedLeave) and the retroactive sync that runs the moment
-// a leave request is approved (syncApprovedLeaveIntoRoster).
-function applyLeaveToRow(row, slotNum, slotMap, blockedNames, onLeaveToday) {
+// a shift on leave. The leave-taker's own cell becomes "L" (for leave-day
+// tracking); the ambulance is left uncovered until someone actually fills
+// row.subs. Shared by the generation-time overlay (applyApprovedLeave),
+// which auto-picks a same-role cover so a freshly generated month doesn't
+// start out short-staffed, and the retroactive sync that runs the moment a
+// leave request is approved (syncApprovedLeaveIntoRoster), which does NOT
+// auto-pick — the Director decides who covers via the Leave Decision
+// Support drawer's Assign Replacement action (assignRotaShift), so the
+// Operational Impact preview only ever shows 100% once that real assignment
+// has actually happened, never as a simulated guess.
+function applyLeaveToRow(row, slotNum, slotMap, blockedNames, onLeaveToday, { autoAssignCover = true } = {}) {
   const key = "D" + slotNum;
   const hadShift = row[key] === "W";
   row[key] = "L";
-  if (!hadShift) return;
+  if (!hadShift || !autoAssignCover) return;
 
   const cover = findCoverForLeave(row, slotMap, key, blockedNames, onLeaveToday);
   if (cover) {
@@ -244,7 +247,11 @@ function applyLeaveToRow(row, slotNum, slotMap, blockedNames, onLeaveToday) {
 // Overlay approved leave onto a generated roster: anyone on approved leave
 // is marked "L" that day and CANNOT hold a shift, and — if they had a
 // shift — another same-role staff member who's free that day covers their
-// ambulance (see applyLeaveToRow/findCoverForLeave).
+// ambulance (see applyLeaveToRow/findCoverForLeave). Auto-assigns cover
+// here (unlike syncApprovedLeaveIntoRoster below) since this only runs at
+// schedule-generation time, before the Director has had any chance to
+// review or pick a replacement — a freshly generated month should start
+// fully staffed, not with pre-existing gaps.
 function applyApprovedLeave(roster, slotMap, leaveIndex, blockedNamesByDate = {}) {
   for (const row of roster) {
     const onLeave = leaveIndex[row.date];
@@ -288,7 +295,7 @@ export async function syncApprovedLeaveIntoRoster({ staffId, role, dates }) {
     for (const date of byMonth[key]) {
       const row = doc.roster.find((r) => r.date === date);
       if (!row || row[slotKey] === "L") continue;
-      applyLeaveToRow(row, slotNum, doc.slotMap, blockedNamesByDate[date], leaveIndex[date]);
+      applyLeaveToRow(row, slotNum, doc.slotMap, blockedNamesByDate[date], leaveIndex[date], { autoAssignCover: false });
       changed = true;
     }
     if (!changed) continue;

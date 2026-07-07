@@ -10,6 +10,7 @@ import { detectRosterConflicts } from "../services/rotaConflictService.js";
 import { emitUpdate } from "../services/realtimeService.js";
 import { uploadToCloudinary } from "../services/mediaService.js";
 import { verifyMedicalCertificate } from "../services/mcVerificationService.js";
+import { computeLeaveImpact } from "../services/leaveImpactService.js";
 
 // The instant leave is approved, push it into any Monthly Schedule that's
 // already been generated for the covered dates — staff shouldn't have to
@@ -105,6 +106,7 @@ export async function create(req, res) {
     submittedAt: new Date(),
   };
   await LeaveRequest.create(record);
+  emitUpdate("leave:updated");
 
   await notifyDirector(
     `📋 *New Leave Request (Web Portal)*\n\n` +
@@ -146,6 +148,7 @@ export async function approve(req, res) {
   await syncScheduleForApprovedLeave(record).catch((err) =>
     console.error("❌ leave→schedule sync error:", err.message)
   );
+  emitUpdate("leave:updated");
 
   res.json({ message: "Approved. Staff notified.", record });
 }
@@ -171,6 +174,7 @@ export async function reject(req, res) {
     `Type *leave* to submit a new request.\n\n` +
     `Reference ID: *${record.id}*`
   );
+  emitUpdate("leave:updated");
 
   res.json({ message: "Rejected. Staff notified.", record });
 }
@@ -178,5 +182,16 @@ export async function reject(req, res) {
 export async function remove(req, res) {
   const result = await LeaveRequest.deleteOne({ id: req.params.id });
   if (result.deletedCount === 0) return res.status(404).json({ error: "Not found" });
+  emitUpdate("leave:updated");
   res.json({ message: "Leave request deleted." });
+}
+
+// GET /api/leave/:id/impact — Leave Decision Support enrichment: coverage
+// before/after, a deterministic recommendation, ranked replacements, etc.
+// Computed fresh on every call (see leaveImpactService.js) — nothing here
+// is persisted or duplicates the approve/reject logic above.
+export async function impact(req, res) {
+  const record = await LeaveRequest.findOne({ id: req.params.id }).lean();
+  if (!record) return res.status(404).json({ error: "Not found" });
+  res.json(await computeLeaveImpact(record));
 }

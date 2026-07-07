@@ -27,7 +27,6 @@ import Conflict from "../models/Conflict.js";
 import ConflictHistory from "../models/ConflictHistory.js";
 import { buildLeaveIndex, ambulanceForSlot, shiftForDate, reassignRosterSlotDay } from "./rotaService.js";
 import { rankCandidates } from "./recommendationService.js";
-import { notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
 
 const OFF_LABEL = { "": "resting", PH: "on public holiday", L: "on approved leave" };
@@ -122,11 +121,6 @@ async function upsertConflict(record) {
 
   await Conflict.create({ ...record, status: "open" });
   emitUpdate("conflicts:updated");
-  if (record.severity === "High") {
-    await notifyDirector(
-      `⚠️ *Auto-detected conflict: ${record.type}*\n\n👤 ${record.staff}\n${record.shift1}\nvs\n${record.shift2}`
-    ).catch(() => {});
-  }
   return true;
 }
 

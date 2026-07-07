@@ -1,12 +1,113 @@
 import Conflict from "../models/Conflict.js";
 import ConflictHistory from "../models/ConflictHistory.js";
+import Staff from "../models/Staff.js";
 import { detectConflicts, triggerConflictRescan } from "../services/scheduleService.js";
 import { detectRosterConflicts } from "../services/rotaConflictService.js";
 import { resolveConflict, ACTIONS_BY_TYPE } from "../services/conflictResolutionService.js";
 import { rankCandidates } from "../services/recommendationService.js";
+import { priorityRank } from "../services/conflictPriorityService.js";
+import { rootCause, operationalImpact } from "../services/conflictInsightService.js";
+
+// Which meta field holds this conflict's staff-member ROLE (Driver/
+// Paramedic/EMT) — varies by type since each hazard class's meta shape is
+// different (see rotaConflictService.js/scheduleService.js). Skill Mismatch
+// deliberately has no entry here: meta.role there is the SLOT's expected
+// role, not the person's actual one (that's the whole mismatch) — its real
+// staff type has to come from the Staff lookup below instead.
+const STAFF_TYPE_META_FIELD = {
+  "Double Booking": "role",
+  "Understaffed Crew": "presentRole",
+  "Overtime Breach": "role",
+  "Rest Period Breach": "role",
+};
+
+// Adds `staffType` (Driver/Paramedic/EMT), `priorityRank` (Smart
+// Prioritisation, lower = more urgent), and `insight` (root cause +
+// operational impact) to each conflict for the Conflict Intelligence
+// Center's table/drawer — additive fields only, so this stays a
+// backward-compatible enrichment of the existing list response rather than
+// a new endpoint. The drawer needs no separate detail fetch: the row object
+// already loaded by the table carries everything it shows, same convention
+// the existing (App.jsx) Conflict Detection tab's View Details drawer uses.
+async function enrichConflicts(conflicts) {
+  const staffList = await Staff.find().lean();
+  const roleByName = Object.fromEntries(staffList.map((s) => [s.name, s.role]));
+
+  return conflicts.map((c) => {
+    const metaField = STAFF_TYPE_META_FIELD[c.type];
+    const staffType = (metaField && c.meta?.[metaField]) || roleByName[c.staff] || null;
+    return {
+      ...c,
+      staffType,
+      priorityRank: priorityRank(c),
+      insight: { rootCause: rootCause(c), operationalImpact: operationalImpact(c) },
+    };
+  });
+}
 
 export async function list(req, res) {
-  res.json(await Conflict.find().lean());
+  const conflicts = await Conflict.find().lean();
+  res.json(await enrichConflicts(conflicts));
+}
+
+// GET /api/conflicts/kpis — executive summary tiles for the Conflict
+// Intelligence Center. Every number is a real aggregate over Conflict/
+// ConflictHistory; "Operational Readiness Score" deliberately isn't here —
+// the frontend reuses GET /api/dashboard/summary's already-computed
+// healthScore/ambulanceCoverage rather than this endpoint re-deriving the
+// same composite score a second way.
+function todayLocalStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function addDaysStr(dateStr, n) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export async function kpis(req, res) {
+  const today = todayLocalStr();
+  const weekAhead = addDaysStr(today, 6);
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+  const [openConflicts, recentHistory] = await Promise.all([
+    Conflict.find({ status: "open" }).lean(),
+    ConflictHistory.find({ resolvedAt: { $gte: thirtyDaysAgo } }).lean(),
+  ]);
+
+  const activeConflicts = openConflicts.length;
+  const criticalConflicts = openConflicts.filter((c) => c.severity === "High").length;
+
+  const resolvedToday = recentHistory.filter((h) => {
+    const d = new Date(h.resolvedAt);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` === today;
+  }).length;
+
+  // Null (not 0) with no data in the window — 0 minutes would misleadingly
+  // read as "resolved instantly" rather than "nothing to measure yet".
+  const resolutionMinutes = recentHistory.map((h) => (new Date(h.resolvedAt) - new Date(h.detectedAt)) / 60000);
+  const avgResolutionMinutes = resolutionMinutes.length
+    ? Math.round(resolutionMinutes.reduce((a, b) => a + b, 0) / resolutionMinutes.length)
+    : null;
+
+  // Distinct (ambulance, date) pairs among open conflicts landing in the
+  // next 7 days that are either High severity or an active staffing gap —
+  // real upcoming risk, not a forecast/guess.
+  const upcomingKeys = new Set(
+    openConflicts
+      .filter((c) => c.date >= today && c.date <= weekAhead && (c.severity === "High" || c.type === "Understaffed Crew"))
+      .map((c) => `${c.ambulance || c.staff}-${c.date}`)
+  );
+
+  res.json({
+    activeConflicts,
+    criticalConflicts,
+    resolvedToday,
+    avgResolutionMinutes,
+    upcomingHighRiskShifts: upcomingKeys.size,
+    windowDays: 30, // scope of avgResolutionMinutes, so the UI can label it honestly
+  });
 }
 
 // Scans both hazard sources: recurring weekly Shift assignments, and the

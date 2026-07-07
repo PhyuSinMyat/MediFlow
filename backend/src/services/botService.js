@@ -223,6 +223,26 @@ export async function handleMessage(phone, text, media) {
     return;
   }
 
+  if (session) {
+    if (lower === "leave") {
+      const currentStep = STEPS[session.step];
+      await sendText(phone,
+        "📌 You already have an active leave application in progress. " +
+        "Please answer the current question below, or type *cancel* to start over.\n\n" +
+        (currentStep ? currentStep.ask : "Type *cancel* to restart.")
+      );
+      return;
+    }
+    if (lower === "cancel") {
+      await archiveSession(phone, "cancelled");
+      await sendText(phone,
+        "✅ Your current leave application has been cancelled. " +
+        "Type *leave* when you're ready to start again."
+      );
+      return;
+    }
+  }
+
   // ── No active session ──
   if (!session) {
     if (lower === "leave") {

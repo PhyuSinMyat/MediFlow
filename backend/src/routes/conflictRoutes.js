@@ -21,6 +21,7 @@ const conflictFields = {
 };
 
 router.get("/", conflictController.list);
+router.get("/kpis", conflictController.kpis);
 router.get("/history", conflictController.history);
 router.post("/scan", conflictController.scan);
 router.post("/", validateBody(conflictFields), conflictController.create);
