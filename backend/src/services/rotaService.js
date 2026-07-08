@@ -132,13 +132,10 @@ import Conflict from "../models/Conflict.js";
 import Shift from "../models/Shift.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 
-// Shift pattern shown to staff: groups alternate Morning/Night by ISO week
-// (matches the design: week 1 morning 08:00-20:00, week 2 night 20:00-08:00...).
+// Every working day is the same fixed 10h shift — there is no shift-type
+// rotation (no morning/afternoon/night split).
 export function shiftForDate(dateStr) {
-  const isoWeek = getISOWeek(new Date(dateStr));
-  return isoWeek % 2 === 1
-    ? { type: "Morning", start: "08:00", end: "20:00" }
-    : { type: "Night", start: "20:00", end: "08:00" };
+  return { start: "08:00", end: "18:00" };
 }
 
 // Slot n (D1..D9) crews ambulance AMB-0n. Driver D3 + Paramedic D3 are the
@@ -373,10 +370,10 @@ export function calculateFullSummary(roster) {
   return summary;
 }
 
-// Every roster "W" day is a fixed 12h shift (see shiftForDate's Morning/Night
-// rotation — both variants are exactly 12h), so day counts convert to hours
+// Every roster "W" day is a fixed 10h shift (see shiftForDate — 08:00-18:00
+// for everyone, no shift-type rotation), so day counts convert to hours
 // directly.
-const ROSTER_SHIFT_HOURS = 12;
+const ROSTER_SHIFT_HOURS = 10;
 
 // Real per-STAFF hours for a month, across both scheduling systems this app
 // uses — unlike calculateSummary/calculateFullSummary above, which count

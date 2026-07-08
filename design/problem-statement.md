@@ -14,7 +14,7 @@ EFAR (Emergency First Aid Response) is a Singapore-based private ambulance and e
 
 ## Problems Being Solved
 
-1. **Roster planning is manual** — scheduling 12-hour shifts (08:00–20:00 morning, 20:00–08:00 night) across dozens of employees with paired ambulance units requires hours of manual work each month.
+1. **Roster planning is manual** — scheduling 10-hour shifts (08:00–18:00) across dozens of employees with paired ambulance units requires hours of manual work each month.
 2. **Leave requests are untracked** — requests via WhatsApp are lost, duplicated, or unanswered, leading to unplanned gaps in coverage.
 3. **Conflicts are discovered late** — two employees requesting the same leave period, or an ambulance unit left without a crew, is only noticed on the day.
 4. **No self-service for employees** — paramedics and drivers must call or message the director to find out their schedule.

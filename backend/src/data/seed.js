@@ -6,11 +6,11 @@ import Conflict from "../models/Conflict.js";
 // Default weekly shift template, used only to seed a handful of staff into a
 // brand-new (empty) database. Existing data lives in MongoDB, not here.
 const DEFAULT_PATTERN = {
-  mon: { start: "08:00", end: "20:00", ambulance: "AMB-01" },
+  mon: { start: "08:00", end: "18:00", ambulance: "AMB-01" },
   tue: null,
-  wed: { start: "08:00", end: "20:00", ambulance: "AMB-01" },
+  wed: { start: "08:00", end: "18:00", ambulance: "AMB-01" },
   thu: null,
-  fri: { start: "08:00", end: "20:00", ambulance: "AMB-02" },
+  fri: { start: "08:00", end: "18:00", ambulance: "AMB-02" },
   sat: null,
   sun: null,
 };

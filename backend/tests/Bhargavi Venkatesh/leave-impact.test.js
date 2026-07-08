@@ -238,7 +238,7 @@ describe('computeLeaveImpact — partial cover across a multi-day request (Appro
   })
 })
 
-describe('computeLeaveImpact — cover found but would breach the 60h/week roster threshold', () => {
+describe('computeLeaveImpact — cover found but would breach the 50h/week roster threshold', () => {
   it('demotes to Approve with Caution and surfaces an overtime warning', async () => {
     const leaveDate = '2027-03-17'
     const weekStart = mondayOf(leaveDate)
