@@ -99,9 +99,8 @@ cd backend && npm test
 
 ## Deploying to the cloud
 
-See [`deployment.md`](deployment.md) for the full Vercel (frontend) + Render
-(backend) + MongoDB Atlas setup, including the `render.yaml` and
-`vercel.json` config files already in this repo.
+See [`deployment.md`](deployment.md) for the full Render (frontend + backend)
++ MongoDB Atlas setup, using the `render.yaml` Blueprint already in this repo.
 
 ## Environment Variables
 
@@ -136,7 +135,6 @@ efar_final/
 │   ├── src/                         # App source code (App.jsx, http.js)
 │   ├── tests/Bhargavi Venkatesh/    # Frontend tests
 │   ├── dist/                        # Production build output
-│   ├── vercel.json                  # Vercel deployment config
 │   ├── package.json
 │   └── .env.example
 │
@@ -157,10 +155,10 @@ efar_final/
 │   │   └── data/                    # seed.js + holidays.json
 │   ├── utils/                       # rota CSV, leave-date, and rota helpers
 │   ├── tests/Bhargavi Venkatesh/    # Backend tests
-│   ├── render.yaml                  # Render deployment config
 │   ├── package.json
 │   └── .env.example
 │
+├── render.yaml                      # Render Blueprint (frontend + backend)
 ├── deployment.md
 └── README.md
 ```

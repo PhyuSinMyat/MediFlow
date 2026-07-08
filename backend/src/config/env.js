@@ -21,7 +21,7 @@ export const CLOUDINARY_API_KEY     = process.env.CLOUDINARY_API_KEY     || "";
 export const CLOUDINARY_API_SECRET  = process.env.CLOUDINARY_API_SECRET  || "";
 
 // Comma-separated so both a local dev origin and a deployed frontend domain
-// can be allowed at once, e.g. "http://localhost:5173,https://efar.vercel.app".
+// can be allowed at once, e.g. "http://localhost:5173,https://efar-frontend.onrender.com".
 const rawClientUrl = process.env.CLIENT_URL || "";
 const clientUrls = rawClientUrl
   .split(",")

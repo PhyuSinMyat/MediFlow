@@ -95,8 +95,8 @@ JWT-based, implemented in `backend/src/middleware/auth.js`:
 
 | Layer | Service | Notes |
 |-------|---------|-------|
-| Frontend | Vercel | Hosts the static React build |
-| Backend | Render | Runs the Node/Express + Socket.IO server |
+| Frontend | Render (static site) | Hosts the static React build |
+| Backend | Render (web service) | Runs the Node/Express + Socket.IO server |
 | Database | MongoDB Atlas | Free-tier cluster |
 | File Storage | *(not implemented — see Known Gap above)* | |
 

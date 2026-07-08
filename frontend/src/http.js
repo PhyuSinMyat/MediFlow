@@ -2,7 +2,7 @@
 // (see vite.config.js). This works whether the page is loaded from localhost
 // or through a tunnel (ngrok/localtunnel), since the proxy runs on the same
 // machine as the backend regardless of which host reached the dev server.
-const BASE = import.meta.env.VITE_API_BASE_URL || "";
+export const BASE = import.meta.env.VITE_API_BASE_URL || "";
 const TOKEN_KEY = "efar_token";
 
 function authHeaders(extra = {}) {

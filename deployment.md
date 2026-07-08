@@ -4,14 +4,17 @@
 
 | Layer | Service | Public URL |
 |-------|---------|------------|
-| Frontend | Vercel | *(update once deployed — see steps below)* |
-| Backend | Render | *(update once deployed — see steps below)* |
+| Frontend | Render (static site) | *(update once deployed — see steps below)* |
+| Backend | Render (web service) | *(update once deployed — see steps below)* |
 | Database | MongoDB Atlas | *(connection string only — no public URL)* |
 | File Storage | *(not implemented)* | See `design/architecture.md`'s "Known gap" note — leave-request MC uploads are not persisted anywhere yet |
 
 > This replaces an earlier version of this doc that referenced Neon
 > (PostgreSQL) and Cloudinary — neither was ever implemented. The actual
-> database is MongoDB Atlas (see `backend/src/db.js`).
+> database is MongoDB Atlas (see `backend/src/db.js`). It also replaces an
+> even earlier Vercel-for-frontend setup — both frontend and backend now
+> deploy from a single Render Blueprint (`render.yaml` at the repo root),
+> so there's only one dashboard to manage.
 
 ---
 
@@ -29,14 +32,17 @@
 
 ---
 
-## Deploying the backend (Render)
+## Deploying both frontend and backend (Render Blueprint)
 
-A `backend/render.yaml` Blueprint is included — Render can read it directly.
+A `render.yaml` Blueprint at the repo root defines both services — Render
+reads it automatically when you connect the repo as a Blueprint.
 
 1. Push this repo to GitHub/GitLab (already done — see the repo's own remotes).
-2. In the [Render dashboard](https://dashboard.render.com), click **New → Blueprint**, connect the repo, and point it at `backend/render.yaml`.
-3. Render will provision a Web Service named `efar-backend` running `npm install && npm start` on port `3001` (via `PORT` env var, which Render sets automatically).
-4. Set the following environment variables in Render's dashboard (they're declared as required-but-unset in `render.yaml`, so Render will prompt for them):
+2. In the [Render dashboard](https://dashboard.render.com), click **New → Blueprint** and connect the repo. Render auto-detects `render.yaml` at the root and shows two services to create: `efar-backend` (web service) and `efar-frontend` (static site).
+3. Click **Apply** — Render provisions both. `efar-backend` runs `npm install` then `npm start` on the `PORT` it assigns automatically. `efar-frontend` runs `npm install && npm run build` and serves the `dist` folder, with a SPA rewrite (`/*` → `/index.html`) already configured.
+4. Both services declare their secrets as required-but-unset, so Render will prompt for them (or set them afterward under each service's **Environment** tab):
+
+   **`efar-backend`:**
 
    | Variable | Value |
    |----------|-------|
@@ -46,26 +52,17 @@ A `backend/render.yaml` Blueprint is included — Render can read it directly.
    | `ACCESS_TOKEN` | Meta WhatsApp Business API access token |
    | `PHONE_NUMBER_ID` | From Meta Developer Console |
    | `DIRECTOR_PHONE` | WhatsApp number to alert on emergencies/no-shows |
-   | `CLIENT_URL` | Your Vercel frontend URL, once you have it (comma-separate multiple origins) |
+   | `CLIENT_URL` | The `efar-frontend` URL once it's deployed (step 5) — comma-separate if you add more origins |
 
-5. Deploy. Render gives you a URL like `https://efar-backend.onrender.com` — update the table above and `design/architecture.md`.
-6. Point Meta's WhatsApp webhook at `https://efar-backend.onrender.com/webhook` with the same `VERIFY_TOKEN`.
-
----
-
-## Deploying the frontend (Vercel)
-
-A `frontend/vercel.json` is included specifying the Vite build.
-
-1. In the [Vercel dashboard](https://vercel.com/new), import this repo, set the **Root Directory** to `frontend`.
-2. Vercel auto-detects the Vite framework preset from `vercel.json`.
-3. Add one environment variable:
+   **`efar-frontend`:**
 
    | Variable | Value |
    |----------|-------|
-   | `VITE_API_BASE_URL` | Your Render backend URL, e.g. `https://efar-backend.onrender.com` |
+   | `VITE_API_BASE_URL` | The `efar-backend` URL, e.g. `https://efar-backend.onrender.com` |
 
-4. Deploy. Vercel gives you a URL like `https://efar.vercel.app` — update the table above, then go back to Render and set `CLIENT_URL` to that same URL so CORS allows it.
+5. This is chicken-and-egg on the first deploy — each service's URL isn't known until it's deployed once. Deploy `efar-backend` first, copy its URL into `efar-frontend`'s `VITE_API_BASE_URL`, deploy `efar-frontend`, then copy *that* URL into `efar-backend`'s `CLIENT_URL` and trigger a manual redeploy of the backend (env var changes don't auto-redeploy a web service). `VITE_API_BASE_URL` is baked in at build time, so any later change to it also needs a redeploy (not just a restart) of `efar-frontend`.
+6. Update the table above and `design/architecture.md` with both final URLs.
+7. Point Meta's WhatsApp webhook at `https://efar-backend.onrender.com/webhook` with the same `VERIFY_TOKEN`.
 
 ---
 
@@ -90,7 +87,7 @@ Copy `backend/.env.example` → `backend/.env` and fill in real values.
 | `ACCESS_TOKEN` | Meta WhatsApp Business API access token | *(from Meta Developer Console)* |
 | `PHONE_NUMBER_ID` | Phone number ID from Meta Developer Console | *(numeric string)* |
 | `DIRECTOR_PHONE` | WhatsApp number that receives emergency/no-show alerts | `6588094195` |
-| `CLIENT_URL` | Allowed frontend origin(s) for CORS — comma-separate for multiple | `http://localhost:5173,https://efar.vercel.app` |
+| `CLIENT_URL` | Allowed frontend origin(s) for CORS — comma-separate for multiple | `http://localhost:5173,https://efar-frontend.onrender.com` |
 | `MONGODB_URI` | MongoDB Atlas connection string | `mongodb+srv://user:pass@cluster.mongodb.net/efar` |
 | `JWT_SECRET` | Secret key for signing login JWTs | *(random 32+ byte hex string)* |
 
