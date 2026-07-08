@@ -127,7 +127,7 @@ Uses the token's `staffId` — no way to request another person's schedule.
   "publishedAt": "2026-07-01T09:00:00.000Z",
   "days": [
     { "date": "2026-07-01", "day": "Wed", "status": "work",
-      "shift": { "type": "Morning", "start": "08:00", "end": "20:00" },
+      "shift": { "start": "08:00", "end": "18:00" },
       "ambulance": "AMB-03", "partner": { "name": "Kumar Raj", "role": "Paramedic" } },
     { "date": "2026-07-05", "day": "Sun", "status": "rest" },
     { "date": "2026-07-10", "day": "Fri", "status": "leave" }

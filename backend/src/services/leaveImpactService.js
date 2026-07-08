@@ -22,16 +22,16 @@ import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { ambulanceForSlot, shiftForDate, findCoverForLeave, buildLeaveIndex, buildOpenConflictBlocklist } from "./rotaService.js";
 import { rankCandidates } from "./recommendationService.js";
 
-// Every roster "W" day is a fixed 12h shift (see rotaService.js's
+// Every roster "W" day is a fixed 10h shift (see rotaService.js's
 // shiftForDate) — mirrors ROSTER_SHIFT_HOURS in rotaService.js/rotaConflictService.js.
-const ROSTER_SHIFT_HOURS = 12;
+const ROSTER_SHIFT_HOURS = 10;
 
 // Deliberately duplicated rather than imported from rotaConflictService.js
 // (which itself avoids importing scheduleService.js's constant for the same
 // reason — no circular import). This app's rosters routinely run staff
-// 48-72h/week by design, so 60h — not the 44h Employment Act figure used for
+// 40-50h/week by design, so 50h — not the 44h Employment Act figure used for
 // the sparser Shift collection — is the right comparison here too.
-const ROSTER_MAX_WEEKLY_HOURS = 60;
+const ROSTER_MAX_WEEKLY_HOURS = 50;
 
 function normPhone(p) {
   return String(p).replace(/\D/g, "");
@@ -335,7 +335,7 @@ export async function computeLeaveImpact(record) {
   // collapsing both to the same pass/fail.
   const coveringStaffIds = [...new Set(shiftBreakdown.filter((d) => d.coverFound).map((d) => d.coverStaffId))];
   let overtimeSafe = true;
-  let tightestMarginHours = null; // smallest (60h - projected), across covering weeks
+  let tightestMarginHours = null; // smallest (ROSTER_MAX_WEEKLY_HOURS - projected), across covering weeks
   const overtimeDetails = [];
   for (const staffId of coveringStaffIds) {
     for (const weekStart of coveringWeeks[staffId] || []) {
@@ -393,10 +393,10 @@ export async function computeLeaveImpact(record) {
     reasons = [`No qualified ${role} replacement is available on any of the ${totalAffectedWorkingDays} affected working day(s).`];
   } else if (daysUnderstaffedAfter === 0 && overtimeSafe) {
     decision = "Approve";
-    reasons = ["A replacement has already been assigned for every affected working day.", "No covering staff member would exceed the 60h/week roster threshold."];
+    reasons = [`A replacement has already been assigned for every affected working day.`, `No covering staff member would exceed the ${ROSTER_MAX_WEEKLY_HOURS}h/week roster threshold.`];
   } else if (daysUnderstaffedAfter === 0 && !overtimeSafe) {
     decision = "Approve with Caution";
-    reasons = ["Coverage is fully assigned, but at least one covering staff member would exceed the 60h/week roster threshold."];
+    reasons = [`Coverage is fully assigned, but at least one covering staff member would exceed the ${ROSTER_MAX_WEEKLY_HOURS}h/week roster threshold.`];
   } else if (infeasibleDays.length > 0) {
     decision = "Approve with Caution";
     reasons = [`${infeasibleDays.length} of ${totalAffectedWorkingDays} affected working day(s) have no available ${role} replacement at all — those will run short-staffed regardless.`];
@@ -449,7 +449,7 @@ export async function computeLeaveImpact(record) {
 
   const conflictComponent = warnings.filter((w) => w.severity === "High").length === 0 ? 20 : 0;
 
-  // Margin to the 60h/week threshold, not just whether it was crossed —
+  // Margin to the ROSTER_MAX_WEEKLY_HOURS/week threshold, not just whether it was crossed —
   // tightestMarginHours is null when nobody needed to cover anything.
   let overtimeComponent;
   if (tightestMarginHours === null) overtimeComponent = 10;

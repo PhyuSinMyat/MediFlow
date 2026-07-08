@@ -278,7 +278,7 @@ async function resolveUnderstaffedCrew(conflict, action, staffId) {
   if (!doc || !row) throw new Error("That schedule row no longer exists.");
 
   if (action === "broadcast_shift") {
-    const { type, start, end } = { type: "shift", start: "08:00", end: "20:00" }; // generic window; director can refine on the shift itself
+    const { start, end } = { start: "08:00", end: "18:00" }; // the standard shift window; director can refine on the shift itself
     const result = await createEmergencyBroadcast({
       date: meta.date, start, end, ambulance: ambulanceForSlot(Number(meta.slot.slice(1))), role: missingRole,
     });

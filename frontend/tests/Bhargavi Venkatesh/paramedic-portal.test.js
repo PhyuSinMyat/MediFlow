@@ -8,29 +8,29 @@ import { describe, it, expect } from 'vitest'
 
 const SCHEDULE = {
   '2026-06': {
-    1: 'morning', 2: 'morning', 3: 'morning', 4: 'morning',
+    1: 'work', 2: 'work', 3: 'work', 4: 'work',
     5: 'rest', 6: 'rest',
-    7: 'night', 8: 'night', 9: 'night', 10: 'night',
+    7: 'work', 8: 'work', 9: 'work', 10: 'work',
     11: 'leaveApproved', 12: 'leaveApproved',
-    13: 'morning', 14: 'morning', 15: 'morning', 16: 'morning',
+    13: 'work', 14: 'work', 15: 'work', 16: 'work',
     17: 'rest', 18: 'leavePending',
-    19: 'night', 20: 'night', 21: 'night', 22: 'night',
+    19: 'work', 20: 'work', 21: 'work', 22: 'work',
     23: 'rest', 24: 'rest',
-    25: 'morning', 26: 'morning', 27: 'morning', 28: 'morning', 29: 'morning',
+    25: 'work', 26: 'work', 27: 'work', 28: 'work', 29: 'work',
     30: 'rest',
   },
   '2026-07': {
     1: 'rest', 2: 'rest',
-    3: 'night', 4: 'night', 5: 'night', 6: 'night',
+    3: 'work', 4: 'work', 5: 'work', 6: 'work',
     7: 'rest', 8: 'rest',
-    9: 'morning', 10: 'morning', 11: 'morning', 12: 'morning',
+    9: 'work', 10: 'work', 11: 'work', 12: 'work',
     13: 'rest',
-    14: 'night', 15: 'night', 16: 'night', 17: 'night',
+    14: 'work', 15: 'work', 16: 'work', 17: 'work',
     18: 'rest', 19: 'rest',
-    20: 'morning', 21: 'morning', 22: 'morning', 23: 'morning',
+    20: 'work', 21: 'work', 22: 'work', 23: 'work',
     24: 'rest',
-    25: 'night', 26: 'night', 27: 'night', 28: 'night',
-    29: 'morning', 30: 'morning', 31: 'morning',
+    25: 'work', 26: 'work', 27: 'work', 28: 'work',
+    29: 'work', 30: 'work', 31: 'work',
   },
 }
 
@@ -40,7 +40,7 @@ function getShift(year, month, day) {
 }
 
 function isWorkingShift(shiftType) {
-  return shiftType === 'morning' || shiftType === 'night'
+  return shiftType === 'work'
 }
 
 function toMonthKey(year, month) {
@@ -61,14 +61,11 @@ describe('getShift', () => {
     expect(getShift(2027, 5, 15)).toBe('rest')
   })
 
-  it('returns the correct shift type for a known morning day', () => {
-    expect(getShift(2026, 5, 1)).toBe('morning')   // June 1
-    expect(getShift(2026, 5, 13)).toBe('morning')  // June 13
-  })
-
-  it('returns the correct shift type for a known night day', () => {
-    expect(getShift(2026, 5, 7)).toBe('night')     // June 7
-    expect(getShift(2026, 6, 3)).toBe('night')     // July 3
+  it('returns the correct shift type for a known working day', () => {
+    expect(getShift(2026, 5, 1)).toBe('work')   // June 1
+    expect(getShift(2026, 5, 13)).toBe('work')  // June 13
+    expect(getShift(2026, 5, 7)).toBe('work')   // June 7
+    expect(getShift(2026, 6, 3)).toBe('work')   // July 3
   })
 
   it('returns "leaveApproved" for an approved leave day', () => {
@@ -87,9 +84,8 @@ describe('getShift', () => {
 })
 
 describe('isWorkingShift', () => {
-  it('returns true for morning and night only', () => {
-    expect(isWorkingShift('morning')).toBe(true)
-    expect(isWorkingShift('night')).toBe(true)
+  it('returns true for a working shift', () => {
+    expect(isWorkingShift('work')).toBe(true)
   })
 
   it('returns false for non-working shift types', () => {
@@ -114,7 +110,7 @@ describe('countWorkingDays', () => {
   })
 
   it('counts correctly for July 2026', () => {
-    // July: night days (3-6,14-17,25-28) = 12, morning days (9-12,20-23,29-31) = 11 → 23 total
+    // July: working days (3-6,9-12,14-17,20-23,25-31) = 23 total
     expect(countWorkingDays(SCHEDULE['2026-07'])).toBe(23)
   })
 

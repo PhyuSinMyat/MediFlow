@@ -54,7 +54,7 @@ One object per day of the month, in date order:
 
 - `date` — `YYYY-MM-DD`.
 - `day` — three-letter day name (`Sun`…`Sat`).
-- `WOY` — ISO week-of-year (drives the weekend group rotation and Morning/Night shift alternation).
+- `WOY` — ISO week-of-year (drives the weekend group rotation). Every working day is the same fixed 08:00–18:00 shift — there is no shift-type alternation.
 - `D1`–`D9` — the nine crew slots. Each cell is one of:
   - `"W"` — working
   - `"PH"` — public holiday (off)

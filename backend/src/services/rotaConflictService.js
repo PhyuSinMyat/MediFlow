@@ -36,12 +36,13 @@ const OFF_LABEL = { "": "resting", PH: "on public holiday", L: "on approved leav
 // circular import (scheduleService.js already imports detectRosterConflicts
 // from this file). MIN_REST_HOURS matches the Shift-based check for
 // consistency. MAX_WEEKLY_HOURS is deliberately higher here: this app's real
-// rosters routinely run staff 48-72h/week (5-6 shifts of 12h) by design, so
+// rosters routinely run staff 40-50h/week (4-5 shifts of 10h) by design, so
 // the same 44h legal threshold used for the sparser Shift collection would
-// flag nearly every staff member every week.
+// flag nearly every staff member every week. Set to flag once a 6th shift
+// (60h) is scheduled in the same week.
 const ROSTER_MIN_REST_HOURS = 8;
-const ROSTER_MAX_WEEKLY_HOURS = 60;
-const ROSTER_SHIFT_HOURS = 12;
+const ROSTER_MAX_WEEKLY_HOURS = 50;
+const ROSTER_SHIFT_HOURS = 10;
 
 function toMs(date, time) {
   const ms = new Date(`${date}T${time}`).getTime();
@@ -70,7 +71,7 @@ function buildWorkedShiftsByStaff(driver, paramedic) {
       const { start, end } = shiftForDate(row.date);
       const startMs = toMs(row.date, start);
       let endMs = toMs(row.date, end);
-      if (startMs !== null && endMs !== null && endMs <= startMs) endMs += 24 * 60 * 60 * 1000; // night shift crosses midnight
+      if (startMs !== null && endMs !== null && endMs <= startMs) endMs += 24 * 60 * 60 * 1000; // guard in case a shift ever crosses midnight
       for (let n = 1; n <= 9; n++) {
         const key = "D" + n;
         const holder = doc.slotMap?.[key];

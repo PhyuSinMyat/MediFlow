@@ -2040,124 +2040,124 @@ const DAY_NAMES   = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
 const SCHEDULE = {
   // ── June ──────────────────────────────────────────────────────────────────
-  "2026-06-01":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-03":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-04":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-06":{ type:"morning", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-06-08":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-06-01":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-06-03":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-06-04":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-06-06":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-06-08":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
   "2026-06-10":{ type:"leave_approved", leaveType:"Annual Leave" },
   "2026-06-11":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-06-13":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-06-15":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-16":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-18":{ type:"morning", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-06-21":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-22":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-23":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-25":{ type:"morning", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-06-13":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-06-15":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-06-16":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-06-18":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-06-21":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-06-22":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-06-23":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-06-25":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
   "2026-06-27":{ type:"leave_pending", leaveType:"Medical Leave" },
   "2026-06-28":{ type:"leave_pending", leaveType:"Medical Leave" },
-  "2026-06-29":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-06-29":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
 
   // ── July ──────────────────────────────────────────────────────────────────
   // Wk Jun30-Jul4  (Wed-Fri shifts)
-  "2026-07-01":{ type:"morning", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-02":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-03":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-07-01":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-07-02":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-07-03":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Jul6-10
-  "2026-07-06":{ type:"morning", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-07":{ type:"morning", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-08":{ type:"morning", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-09":{ type:"morning", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-10":{ type:"morning", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-07-06":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-07-07":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-07-08":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-07-09":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-07-10":{ type:"work", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Jul13-17
-  "2026-07-13":{ type:"morning", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-14":{ type:"morning", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-15":{ type:"morning", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-07-13":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-07-14":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-07-15":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
   "2026-07-16":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-07-17":{ type:"morning", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-07-17":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
   // Weekend
-  "2026-07-18":{ type:"morning", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-07-18":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Jul20-24
-  "2026-07-20":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-21":{ type:"morning", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-22":{ type:"morning", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-23":{ type:"morning", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-24":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-07-20":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-07-21":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-07-22":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-07-23":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-07-24":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Jul27-31
-  "2026-07-27":{ type:"morning", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-28":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-29":{ type:"morning", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-30":{ type:"morning", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-31":{ type:"morning", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-07-27":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-07-28":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-07-29":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-07-30":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-07-31":{ type:"work", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
 
   // ── August ────────────────────────────────────────────────────────────────
   // Wk Aug3-7
-  "2026-08-03":{ type:"morning", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-04":{ type:"morning", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-05":{ type:"morning", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-06":{ type:"morning", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-07":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-08-03":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-08-04":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-08-05":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-08-06":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-08-07":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
   // National Day public holiday
   "2026-08-09":{ type:"leave_approved", leaveType:"National Day" },
   // Wk Aug10-14
-  "2026-08-10":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-11":{ type:"morning", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-12":{ type:"morning", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-13":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-14":{ type:"morning", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-08-10":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-08-11":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-08-12":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-08-13":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-08-14":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Aug17-21
-  "2026-08-17":{ type:"morning", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-18":{ type:"morning", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-19":{ type:"morning", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-20":{ type:"morning", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-21":{ type:"morning", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-08-17":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-08-18":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-08-19":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-08-20":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-08-21":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Leave block
   "2026-08-22":{ type:"leave_approved", leaveType:"Annual Leave" },
   "2026-08-23":{ type:"leave_approved", leaveType:"Annual Leave" },
   // Wk Aug24-28
-  "2026-08-24":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-25":{ type:"morning", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-26":{ type:"morning", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-27":{ type:"morning", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-28":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-08-24":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-08-25":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-08-26":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-08-27":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-08-28":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Aug31
-  "2026-08-31":{ type:"morning", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-08-31":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
 
   // ── September ─────────────────────────────────────────────────────────────
   // Wk Sep1-5
-  "2026-09-01":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-02":{ type:"morning", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-03":{ type:"morning", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-09-04":{ type:"morning", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-09-01":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-09-02":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-09-03":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-09-04":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
   // Wk Sep7-11
-  "2026-09-07":{ type:"morning", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-08":{ type:"morning", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-09":{ type:"morning", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-10":{ type:"morning", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-09-11":{ type:"morning", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-09-07":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-09-08":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-09-09":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-09-10":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-09-11":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Sep14-18
-  "2026-09-14":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-15":{ type:"morning", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-16":{ type:"morning", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-09-14":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-09-15":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-09-16":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
   "2026-09-17":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-09-18":{ type:"morning", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-09-18":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
   // Weekend
-  "2026-09-19":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-09-19":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
   // Wk Sep21-25
-  "2026-09-21":{ type:"morning", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-22":{ type:"morning", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-23":{ type:"morning", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-24":{ type:"morning", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
+  "2026-09-21":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-09-22":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-09-23":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
+  "2026-09-24":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
   "2026-09-25":{ type:"leave_approved", leaveType:"Annual Leave" },
   // Wk Sep28-30
-  "2026-09-28":{ type:"morning", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-29":{ type:"morning", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-09-30":{ type:"morning", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
+  "2026-09-28":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
+  "2026-09-29":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
+  "2026-09-30":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
 };
 
 function shiftMeta(type) {
-  if(type==="morning")       return { label:"Morning Shift", time:"08:00 – 18:00", color:C.indigo  };
+  if(type==="work")          return { label:"Shift",         time:"08:00 – 18:00", color:C.indigo  };
   if(type==="leave_approved")return { label:"Approved Leave",time:"",             color:C.green   };
   if(type==="leave_pending") return { label:"Pending Leave", time:"",             color:C.yellow  };
   return                            { label:"Rest Day",      time:"",             color:C.muted   };
@@ -2186,12 +2186,12 @@ function getDayCrews(dateStr, myAmbulance) {
 function PaDashboardTab({ staff }) {
   const today = new Date();
   const upcoming = Object.entries(SCHEDULE)
-    .filter(([k,v])=> new Date(k) >= today && v.type==="morning")
+    .filter(([k,v])=> new Date(k) >= today && v.type==="work")
     .sort(([a],[b])=>a.localeCompare(b));
   const nextEntry  = upcoming[0];
   const nextShift  = nextEntry ? nextEntry[1] : null;
   const nextDate   = nextEntry ? nextEntry[0] : null;
-  const workDays   = Object.values(SCHEDULE).filter(v=>v.type==="morning").length;
+  const workDays   = Object.values(SCHEDULE).filter(v=>v.type==="work").length;
   const apvLeave   = Object.values(SCHEDULE).filter(v=>v.type==="leave_approved").length;
   const pendLeave  = Object.values(SCHEDULE).filter(v=>v.type==="leave_pending").length;
   const remainAL   = 14 - apvLeave;
@@ -2517,7 +2517,7 @@ function PaScheduleTab() {
     if (entry.status==="leave") return C.green;
     if (entry.status==="ph") return C.teal;
     if (entry.emergency) return C.orange;
-    return entry.shift?.type==="Night" ? "#4338ca" : C.indigo; // work
+    return C.indigo; // work
   };
 
   return (
@@ -2557,7 +2557,7 @@ function PaScheduleTab() {
           <>
             {/* Legend */}
             <div style={{ display:"flex",gap:12,flexWrap:"wrap",marginBottom:16 }}>
-              {[["Morning Shift",C.indigo],["Night Shift","#4338ca"],["Emergency Shift",C.orange],["Approved Leave",C.green],["Public Holiday",C.teal],["Rest Day","#9ca3af"]].map(([l,c])=>(
+              {[["Working Day",C.indigo],["Emergency Shift",C.orange],["Approved Leave",C.green],["Public Holiday",C.teal],["Rest Day","#9ca3af"]].map(([l,c])=>(
                 <span key={l} style={{ display:"flex",alignItems:"center",gap:5,fontSize:11.5,color:C.sub }}>
                   <span style={{ width:10,height:10,borderRadius:2,background:c,display:"inline-block" }} />{l}
                 </span>
@@ -2586,7 +2586,7 @@ function PaScheduleTab() {
                     <div style={{ fontSize:10,fontWeight:600,color:col,lineHeight:1.45 }}>
                       {status==="work" && (
                         <>
-                          <div>{entry.emergency ? "🚨 Emergency" : entry.shift.type}</div>
+                          {entry.emergency && <div>🚨 Emergency</div>}
                           <div style={{ fontWeight:700 }}>{entry.shift.start}–{entry.shift.end}</div>
                           <div style={{ color:C.teal,fontWeight:700,fontSize:9 }}>{entry.ambulance}{entry.covering && " (covering)"}</div>
                           {entry.partner && <div style={{ color:C.sub,fontWeight:600,fontSize:9 }}>{entry.partner.name.split(" ")[0]}</div>}
@@ -2616,9 +2616,11 @@ function PaScheduleTab() {
                 </div>
                 {sel.status==="work" && (
                   <>
-                    <div style={{ display:"inline-block",padding:"7px 18px",borderRadius:18,background:sel.emergency?`${C.orange}12`:`${C.indigo}12`,color:sel.emergency?C.orange:C.indigo,fontWeight:800,fontSize:13.5,marginBottom:12 }}>
-                      {sel.emergency ? "🚨 Emergency Shift" : `${sel.shift.type} Shift`}
-                    </div>
+                    {sel.emergency && (
+                      <div style={{ display:"inline-block",padding:"7px 18px",borderRadius:18,background:`${C.orange}12`,color:C.orange,fontWeight:800,fontSize:13.5,marginBottom:12 }}>
+                        🚨 Emergency Shift
+                      </div>
+                    )}
                     <div style={{ display:"flex",gap:26,flexWrap:"wrap",marginBottom:14 }}>
                       <div>
                         <div style={{ fontSize:10.5,fontWeight:700,color:C.muted,letterSpacing:"0.05em" }}>SHIFT HOURS</div>
