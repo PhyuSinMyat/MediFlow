@@ -4,9 +4,11 @@ import LeaveRequest from "../models/LeaveRequest.js";
 import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import Session from "../models/Session.js";
 import SessionHistory from "../models/SessionHistory.js";
+import Roster from "../models/Roster.js";
 import { sendText, sendTemplate, notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
-import { detectConflicts } from "./scheduleService.js";
+import { triggerConflictRescan } from "./scheduleService.js";
+import { calculateFullSummary } from "./rotaService.js";
 import { storeLeaveDocument } from "./mediaService.js";
 import { verifyMedicalCertificate } from "./mcVerificationService.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
@@ -132,10 +134,37 @@ export async function archiveSession(phone, reason) {
   await Session.deleteOne({ phone });
 }
 
+// Writes the emergency broadcast's winner into the exact Roster slot the
+// originating Understaffed Crew conflict flagged as missing — mirrors
+// conflictResolutionService.resolveUnderstaffedCrew's assign_candidate
+// branch (same row.subs shape, same summary recompute), since accepting an
+// emergency broadcast is really just a delayed version of that same action.
+async function applyRosterCoverage(broadcast, person) {
+  const doc = await Roster.findOne({ year: broadcast.rosterYear, month: broadcast.rosterMonth, role: broadcast.rosterRole });
+  const row = doc?.roster.find((r) => r.date === broadcast.date);
+  if (!doc || !row) {
+    console.error(`❌ emergency accept: Roster row not found (${broadcast.rosterYear}-${broadcast.rosterMonth} ${broadcast.rosterRole} ${broadcast.date}) — Shift record was still created.`);
+    return;
+  }
+  row.subs = { ...(row.subs || {}), [broadcast.rosterSlot]: { staffId: person.id, name: person.name } };
+  doc.markModified("roster");
+  doc.summary = calculateFullSummary(doc.roster);
+  doc.markModified("summary");
+  await doc.save();
+  emitUpdate("schedule:updated");
+}
+
 export async function handleEmergencyAccept(phone) {
   try {
-    const person    = await Staff.findOne({ phone });
-    const broadcast = person && await EmergencyBroadcast.findOne({ status: "open", candidates: person.id });
+    const person = await Staff.findOne({ phone });
+    // Sorted newest-first: a staff member can be an eligible candidate on
+    // more than one still-open broadcast at once (e.g. several understaffed
+    // shifts broadcast in quick succession, or an older one whose in-memory
+    // expiry timer was lost to a server restart before it could mark itself
+    // "expired"). Without an explicit sort, MongoDB has no guaranteed order,
+    // so a bare ACCEPT could silently claim the wrong shift. "ACCEPT" always
+    // means "the most recent message I got", so match on that.
+    const broadcast = person && await EmergencyBroadcast.findOne({ status: "open", candidates: person.id }).sort({ createdAt: -1 });
 
     if (!broadcast) {
       await sendText(phone, "There's no open emergency shift for you to accept right now.");
@@ -160,10 +189,21 @@ export async function handleEmergencyAccept(phone) {
       status: "scheduled", released: true, reminderSent: false,
     });
 
+    // Only set when this broadcast came from an Understaffed Crew
+    // "Broadcast Shift" resolution (see conflictResolutionService.js) —
+    // writes the winner straight into that Roster slot so the Monthly
+    // Schedule (the view Director/staff actually look at) shows them as
+    // covering, not just the sparser Shift collection above.
+    if (broadcast.rosterYear && broadcast.rosterMonth && broadcast.rosterRole && broadcast.rosterSlot) {
+      await applyRosterCoverage(broadcast, person);
+    }
+
     // Slotting an emergency shift next to the crew member's existing roster
     // can breach their rest period even though the eligibility filter already
-    // ruled out same-day double-booking — rescan right away.
-    detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
+    // ruled out same-day double-booking — rescan right away (both the Shift
+    // collection and, since accepting can now fill a Roster slot too, the
+    // Monthly Schedule's own conflict scan).
+    triggerConflictRescan();
 
     await sendText(phone,
       `✅ *You're confirmed!*\n\n📅 ${broadcast.date}\n⏰ ${broadcast.start}–${broadcast.end}\n🚑 ${broadcast.ambulance}\n\nThank you for stepping up! 🙏`
@@ -175,8 +215,9 @@ export async function handleEmergencyAccept(phone) {
       if (cand) await sendText(cand.phone, `ℹ️ The urgent shift on ${broadcast.date} (${broadcast.start}–${broadcast.end}) has been filled by another team member. Thanks for responding!`);
     }
 
+    const scheduleNote = broadcast.rosterSlot ? "Monthly Schedule updated — they now show as covering that slot." : "Logged as a scheduled shift.";
     await notifyDirector(
-      `✅ *Emergency shift filled*\n\n📅 ${broadcast.date} · ${broadcast.start}–${broadcast.end}\n🚑 ${broadcast.ambulance}\n👤 Covered by: ${person.name}\n\nRoster updated successfully.`
+      `✅ *Emergency shift filled*\n\n📅 ${broadcast.date} · ${broadcast.start}–${broadcast.end}\n🚑 ${broadcast.ambulance}\n👤 Covered by: ${person.name}\n\n${scheduleNote}`
     );
   } finally {
     emitUpdate("emergency:updated");
@@ -186,7 +227,7 @@ export async function handleEmergencyAccept(phone) {
 export async function handleEmergencyDecline(phone) {
   try {
     const person    = await Staff.findOne({ phone });
-    const broadcast = person && await EmergencyBroadcast.findOne({ status: "open", candidates: person.id });
+    const broadcast = person && await EmergencyBroadcast.findOne({ status: "open", candidates: person.id }).sort({ createdAt: -1 });
 
     if (!broadcast) {
       await sendText(phone, "There's no open emergency shift for you to respond to right now.");

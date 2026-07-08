@@ -20,6 +20,14 @@ const emergencyBroadcastSchema = new mongoose.Schema({
   claimedBy:  { type: String, default: null },
   createdAt:  { type: Date, default: Date.now },
   filledAt:   { type: Date, default: null },
+  // Set only when this broadcast came from the Understaffed Crew "Broadcast
+  // Shift" resolution action — lets handleEmergencyAccept write the winner
+  // straight into that exact Roster slot instead of just logging a Shift
+  // record nobody's Monthly Schedule view actually reads.
+  rosterYear:  { type: Number, default: null },
+  rosterMonth: { type: Number, default: null },
+  rosterRole:  { type: String, default: null },
+  rosterSlot:  { type: String, default: null },
 });
 
 export default mongoose.model("EmergencyBroadcast", emergencyBroadcastSchema);

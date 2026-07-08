@@ -234,7 +234,12 @@ export async function resolve(req, res) {
       ).lean();
     }
 
-    res.json({ ...updated, scheduleFixed: Boolean(result.scheduleFixed), message: result.message });
+    // Most resolvers (resolveDoubleBooking, resolveUnderstaffedCrew, etc.)
+    // describe what happened via newAssignment, not message — only the
+    // ignore/override/no-meta early-returns in resolveConflict set message
+    // directly. Fall back so the toast always shows the real outcome
+    // ("Broadcast sent to 3 eligible staff.") instead of a generic default.
+    res.json({ ...updated, scheduleFixed: Boolean(result.scheduleFixed), message: result.message || result.newAssignment });
     const now = new Date();
     triggerConflictRescan(now.getFullYear(), now.getMonth() + 1);
   } catch (err) {
