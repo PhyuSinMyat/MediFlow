@@ -2,7 +2,7 @@ import { Box, Card, CardContent, Chip, Stack, Typography } from "@mui/material";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import { C } from "../theme.js";
 
-const ROSTER_SHIFT_HOURS = 12; // matches rotaService.js's fixed 12h roster shift
+const ROSTER_SHIFT_HOURS = 10; // matches rotaService.js's fixed 10h roster shift
 
 // Client-side "what if I pick this candidate" preview — deliberately not a
 // backend round trip, since it's simple, deterministic arithmetic over data

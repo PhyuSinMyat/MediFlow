@@ -1,14 +1,17 @@
 import { useState, useEffect, useRef, Fragment } from "react";
 import { io } from "socket.io-client";
-import http from "./http.js";
+import http, { BASE } from "./http.js";
 import { showToast } from "./toast.js";
 import LeaveManagement from "./LeaveManagement/LeaveManagement.jsx";
 import ConflictCenter from "./ConflictCenter/ConflictCenter.jsx";
 
-// Single shared socket instance — connects to the page's own origin, which the
-// Vite dev-server proxy (see vite.config.js) forwards to the backend, exactly
-// like http.js's relative-path fetches.
-export const socket = io(undefined, { path: "/socket.io", autoConnect: true });
+// Single shared socket instance. In local dev BASE is empty, so this connects
+// to the page's own origin, which the Vite dev-server proxy (see
+// vite.config.js) forwards to the backend, exactly like http.js's
+// relative-path fetches. In production the frontend and backend are on
+// different Render domains, so BASE (VITE_API_BASE_URL) points it at the
+// real backend host instead.
+export const socket = io(BASE || undefined, { path: "/socket.io", autoConnect: true });
 
 /* ── Light theme: white background + indigo accents ── */
 const C = {

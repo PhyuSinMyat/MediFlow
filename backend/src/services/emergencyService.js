@@ -10,7 +10,34 @@ import { isAlreadyScheduled } from "./scheduleService.js";
 
 const CLAIM_WINDOW_MS = 10 * 60 * 1000;
 
-export async function createEmergencyBroadcast({ date, start, end, ambulance, role }) {
+async function expireBroadcast(id) {
+  const current = await EmergencyBroadcast.findOne({ id });
+  if (!current || current.status !== "open") return;
+  current.status = "expired";
+  await current.save();
+  emitUpdate("emergency:updated");
+  await notifyDirector(
+    `⚠️ *No eligible replacement found*\n\n📅 ${current.date} · ${current.start}–${current.end}\n🚑 ${current.ambulance}\n\nPlease assign manually.`
+  );
+}
+
+// Run once at server startup, alongside seedIfEmpty(). The setTimeout in
+// createEmergencyBroadcast only lives in this process's memory — a restart,
+// crash, or Render free-tier spin-down loses it, leaving that broadcast
+// "open" forever. That's not just cosmetic clutter in the Director's
+// Emergency tab: a stale open broadcast can still match a later ACCEPT
+// reply (see handleEmergencyAccept's findOne), silently assigning the wrong
+// shift. Sweeping these on boot means "open" always genuinely means "still
+// within its claim window", regardless of what happened while the process
+// was down.
+export async function expireStaleOpenBroadcasts() {
+  const cutoff = new Date(Date.now() - CLAIM_WINDOW_MS);
+  const stale = await EmergencyBroadcast.find({ status: "open", createdAt: { $lt: cutoff } });
+  for (const b of stale) await expireBroadcast(b.id);
+  if (stale.length) console.log(`⏱️  Expired ${stale.length} stale emergency broadcast(s) from before the last restart.`);
+}
+
+export async function createEmergencyBroadcast({ date, start, end, ambulance, role, rosterYear, rosterMonth, rosterRole, rosterSlot }) {
   const allStaff = await Staff.find().lean();
   const eligible = [];
   for (const s of allStaff) {
@@ -25,6 +52,7 @@ export async function createEmergencyBroadcast({ date, start, end, ambulance, ro
   const now = new Date();
   const broadcastDoc = {
     id: `EM-${Date.now()}`, date, start, end, ambulance, role: role || "Any",
+    rosterYear: rosterYear ?? null, rosterMonth: rosterMonth ?? null, rosterRole: rosterRole ?? null, rosterSlot: rosterSlot ?? null,
     candidates: eligible.map((s) => s.id),
     responses: eligible.map((s) => ({ staffId: s.id, status: "sent", sentAt: now, respondedAt: null })),
     status: "open", claimedBy: null, createdAt: now,
@@ -38,16 +66,8 @@ export async function createEmergencyBroadcast({ date, start, end, ambulance, ro
     );
   }
 
-  setTimeout(async () => {
-    const current = await EmergencyBroadcast.findOne({ id: broadcastDoc.id });
-    if (current && current.status === "open") {
-      current.status = "expired";
-      await current.save();
-      emitUpdate("emergency:updated");
-      await notifyDirector(
-        `⚠️ *No eligible replacement found*\n\n📅 ${current.date} · ${current.start}–${current.end}\n🚑 ${current.ambulance}\n\nPlease assign manually.`
-      );
-    }
+  setTimeout(() => {
+    expireBroadcast(broadcastDoc.id).catch((err) => console.error("❌ broadcast expiry error:", err.message));
   }, CLAIM_WINDOW_MS);
 
   return { message: `Broadcast sent to ${eligible.length} eligible staff.`, broadcast: broadcastDoc };

@@ -5,6 +5,7 @@ import { PORT, VERIFY_TOKEN, API_TOKEN, PHONE_ID, ALLOWED_ORIGINS } from "./conf
 import { connectDB } from "./db.js";
 import { initRealtime } from "./services/realtimeService.js";
 import { startBackgroundJobs } from "./services/scheduleService.js";
+import { expireStaleOpenBroadcasts } from "./services/emergencyService.js";
 import { seedIfEmpty } from "./data/seed.js";
 import { mountRoutes } from "./routes/index.js";
 
@@ -29,6 +30,7 @@ mountRoutes(app);
 
 await connectDB();
 await seedIfEmpty();
+await expireStaleOpenBroadcasts();
 startBackgroundJobs();
 
 httpServer.listen(PORT, () => {

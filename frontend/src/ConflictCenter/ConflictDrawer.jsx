@@ -5,6 +5,7 @@ import ConflictSummary from "./ConflictSummary.jsx";
 import RootCauseAnalysis from "./RootCauseAnalysis.jsx";
 import OperationalImpact from "./OperationalImpact.jsx";
 import SmartRecommendations from "./SmartRecommendations.jsx";
+import DecisionExplanationPanel from "./DecisionExplanationPanel.jsx";
 import ReplacementCandidates from "./ReplacementCandidates.jsx";
 import ResolutionSimulator from "./ResolutionSimulator.jsx";
 import ConflictTimeline from "./ConflictTimeline.jsx";
@@ -53,6 +54,11 @@ export default function ConflictDrawer({ conflict, allConflicts, onClose, onChan
               conflict={conflict} candidates={candidates} loading={candidatesLoading}
               selectedStaffId={selectedStaffId} onSelect={setSelectedStaffId}
             />
+            {candidates.length > 0 && (
+              <DecisionExplanationPanel
+                conflict={conflict} candidates={candidates} allConflicts={allConflicts} selectedStaffId={selectedStaffId}
+              />
+            )}
             <ReplacementCandidates
               candidates={candidates} loading={candidatesLoading}
               selectedStaffId={selectedStaffId} onSelect={setSelectedStaffId}

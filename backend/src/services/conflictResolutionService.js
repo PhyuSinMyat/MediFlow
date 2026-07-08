@@ -281,6 +281,10 @@ async function resolveUnderstaffedCrew(conflict, action, staffId) {
     const { start, end } = { start: "08:00", end: "18:00" }; // the standard shift window; director can refine on the shift itself
     const result = await createEmergencyBroadcast({
       date: meta.date, start, end, ambulance: ambulanceForSlot(Number(meta.slot.slice(1))), role: missingRole,
+      // Lets handleEmergencyAccept write the winner straight into this exact
+      // Roster slot once someone accepts, instead of only logging a Shift
+      // record the Monthly Schedule view never reads.
+      rosterYear: meta.year, rosterMonth: meta.month, rosterRole: missingRole, rosterSlot: meta.slot,
     });
     return { scheduleFixed: false, originalAssignment: `${missingRole} missing on ${conflict.ambulance}`, newAssignment: result.message };
   }

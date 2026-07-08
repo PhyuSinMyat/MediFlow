@@ -9,11 +9,11 @@ graph TD
         W["WhatsApp\n(Paramedic / Driver / EMT)"]
     end
 
-    subgraph FE["Frontend — Vercel"]
+    subgraph FE["Frontend — Render (static site)"]
         R["React App (Vite build)\nJWT stored client-side, attached\nto every API request"]
     end
 
-    subgraph BE["Backend — Render"]
+    subgraph BE["Backend — Render (web service)"]
         E["Express Server (Node.js)"]
         AUTH["Auth middleware\n(JWT verify on every\n/api & /debug route)"]
         BOT["WhatsApp Bot Handler\n(leave applications,\nschedule delivery,\nemergency broadcasts)"]

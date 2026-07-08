@@ -13,13 +13,14 @@ import LeaveRequest from "../models/LeaveRequest.js";
 import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 
-// This app's real rosters routinely run staff 48-72h/week (5-6 shifts of
-// 12h) without that alone being an Overtime Breach (a separate 44h
+// This app's real rosters routinely run staff 40-50h/week (4-5 shifts of
+// 10h) without that alone being an Overtime Breach (a separate 44h
 // compliance threshold, checked elsewhere) — normalizing this score term
 // against 44h would clamp almost every real candidate to the same zero,
 // making the "spread load" signal meaningless. This ceiling exists purely
 // to keep that one term differentiating real candidates from each other.
-const SCORING_HOURS_CEILING = 84;
+const SCORING_HOURS_CEILING = 70;
+const ROSTER_SHIFT_HOURS = 10; // matches rotaService.js's fixed 10h roster shift
 
 function toMs(date, time) {
   const ms = new Date(`${date}T${time}`).getTime();
@@ -74,7 +75,7 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
   // calculateStaffHours in rotaService.js uses. Counts every matching slot
   // (not just whether they worked at all that day), so someone genuinely
   // double-booked across two ambulances the same day is correctly credited
-  // 24h, not 12h.
+  // 20h, not 10h.
   function isRosteredOn(staffId, onDate) {
     const row = rosterRowByDate[onDate];
     if (!row || !rosterDoc) return false;
@@ -101,7 +102,7 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
     let hours = 0;
     for (const row of rosterDoc.roster) {
       if (row.date < fromDate || row.date > toDate) continue;
-      hours += rosterSlotsWorked(staffId, row.date) * 12;
+      hours += rosterSlotsWorked(staffId, row.date) * ROSTER_SHIFT_HOURS;
     }
     return hours;
   }
