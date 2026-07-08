@@ -474,6 +474,10 @@ export async function computeLeaveImpact(record) {
       decision, reasons, confidenceScore,
       scoreBreakdown: { coverageComponent, benchComponent, conflictComponent, overtimeComponent, documentComponent },
     },
+    // Exposed alongside warnings (rather than making the frontend re-derive
+    // it by scanning warning message text) so DecisionExplanationPanel can
+    // show a real pass/fail check instead of guessing from a string match.
+    overtimeSafe,
     warnings,
     replacementSuggestions,
     timeline: baseTimeline(record),

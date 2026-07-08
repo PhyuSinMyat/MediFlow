@@ -7,6 +7,7 @@ import OperationalImpactCard from "./OperationalImpactCard.jsx";
 import CoverageComparison from "./CoverageComparison.jsx";
 import RiskAssessment from "./RiskAssessment.jsx";
 import RecommendationCard from "./RecommendationCard.jsx";
+import DecisionExplanationPanel from "./DecisionExplanationPanel.jsx";
 import ReplacementSuggestions from "./ReplacementSuggestions.jsx";
 import ScheduleImpact from "./ScheduleImpact.jsx";
 import WorkflowTimeline from "./WorkflowTimeline.jsx";
@@ -52,6 +53,7 @@ export default function LeaveDecisionDrawer({ leaveId, onClose, onListRefresh, o
             <EmployeeSummaryCard impact={impact} />
             {impact.coverage && <OperationalImpactCard impact={impact} />}
             {impact.recommendation && <RecommendationCard impact={impact} />}
+            {impact.recommendation && <DecisionExplanationPanel impact={impact} />}
             {impact.coverage && <RiskAssessment impact={impact} />}
             {impact.coverage && <CoverageComparison impact={impact} />}
             {impact.replacementSuggestions && (
