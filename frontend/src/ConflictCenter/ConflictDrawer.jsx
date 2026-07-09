@@ -5,21 +5,22 @@ import ConflictSummary from "./ConflictSummary.jsx";
 import RootCauseAnalysis from "./RootCauseAnalysis.jsx";
 import OperationalImpact from "./OperationalImpact.jsx";
 import SmartRecommendations from "./SmartRecommendations.jsx";
-import DecisionExplanationPanel from "./DecisionExplanationPanel.jsx";
-import ReplacementCandidates from "./ReplacementCandidates.jsx";
 import ResolutionSimulator from "./ResolutionSimulator.jsx";
 import ConflictTimeline from "./ConflictTimeline.jsx";
 import QuickActions from "./QuickActions.jsx";
 import { useConflictRecommendations } from "./useConflictRecommendations.js";
 import { useConflictActions } from "./useConflictActions.js";
+import { defaultAssignAction } from "./conflictUiUtils.js";
 
 export default function ConflictDrawer({ conflict, allConflicts, onClose, onChanged }) {
   const open = Boolean(conflict);
   const [selectedStaffId, setSelectedStaffId] = useState(null);
-  const { candidates, loading: candidatesLoading } = useConflictRecommendations(conflict?.id);
+  const [dismissedIds, setDismissedIds] = useState([]);
+  const { candidates: allCandidates, loading: candidatesLoading } = useConflictRecommendations(conflict?.id);
+  const candidates = allCandidates.filter((c) => !dismissedIds.includes(c.staffId));
   const { resolve, reopen, busyId } = useConflictActions(() => { onChanged?.(); });
 
-  useEffect(() => { setSelectedStaffId(null); }, [conflict?.id]);
+  useEffect(() => { setSelectedStaffId(null); setDismissedIds([]); }, [conflict?.id]);
 
   async function handleResolve(id, action, staffId) {
     const res = await resolve(id, action, staffId);
@@ -32,6 +33,10 @@ export default function ConflictDrawer({ conflict, allConflicts, onClose, onChan
   }
   async function handleReopen(id) {
     await reopen(id);
+  }
+  function handleDismiss(staffId) {
+    setDismissedIds((prev) => [...prev, staffId]);
+    if (selectedStaffId === staffId) setSelectedStaffId(null);
   }
 
   return (
@@ -51,18 +56,9 @@ export default function ConflictDrawer({ conflict, allConflicts, onClose, onChan
             <RootCauseAnalysis conflict={conflict} />
             <OperationalImpact conflict={conflict} />
             <SmartRecommendations
-              conflict={conflict} candidates={candidates} loading={candidatesLoading}
+              conflict={conflict} candidates={candidates} allConflicts={allConflicts} loading={candidatesLoading}
               selectedStaffId={selectedStaffId} onSelect={setSelectedStaffId}
-            />
-            {candidates.length > 0 && (
-              <DecisionExplanationPanel
-                conflict={conflict} candidates={candidates} allConflicts={allConflicts} selectedStaffId={selectedStaffId}
-              />
-            )}
-            <ReplacementCandidates
-              candidates={candidates} loading={candidatesLoading}
-              selectedStaffId={selectedStaffId} onSelect={setSelectedStaffId}
-              onAssign={handleAssign} busy={busyId === conflict.id}
+              onApply={handleAssign} onDismiss={handleDismiss} busy={busyId === conflict.id}
             />
             <ResolutionSimulator conflict={conflict} allConflicts={allConflicts} selectedStaffId={selectedStaffId} />
             <ConflictTimeline conflict={conflict} />
@@ -75,16 +71,4 @@ export default function ConflictDrawer({ conflict, allConflicts, onClose, onChan
       </Box>
     </Drawer>
   );
-}
-
-// Which action the "Assign" button on a Replacement Candidate card should
-// use — the one staffId-accepting action each type's resolver supports for
-// a direct pick (see conflictResolutionService.ACTIONS_BY_TYPE); Quick
-// Actions above offers the rest (swap_staff, etc.) explicitly.
-function defaultAssignAction(conflict) {
-  switch (conflict.type) {
-    case "Understaffed Crew": return "assign_candidate";
-    case "Skill Mismatch": return "replace";
-    default: return "assign_replacement";
-  }
 }

@@ -4,6 +4,7 @@ import http, { BASE } from "./http.js";
 import { showToast } from "./toast.js";
 import LeaveManagement from "./LeaveManagement/LeaveManagement.jsx";
 import ConflictCenter from "./ConflictCenter/ConflictCenter.jsx";
+import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
 
 // Single shared socket instance. In local dev BASE is empty, so this connects
 // to the page's own origin, which the Vite dev-server proxy (see
@@ -1962,7 +1963,8 @@ function DashboardShell({ user, onLogout }) {
   const [tab,setTab]=useState("dashboard");
   const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
-  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictCenter/>,employees:<EmployeesTab/> };
+  const [conflictDeepLinkId, setConflictDeepLinkId] = useState(null);
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
   const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
 
@@ -1996,6 +1998,12 @@ function DashboardShell({ user, onLogout }) {
           <div style={{ fontSize:11,color:C.muted }}>
             <div style={{ fontSize:10 }}>Today</div>
             <div style={{ fontWeight:600,color:C.sub }}>Mon, May 25</div>
+          </div>
+          <div style={{ flex:1,display:"flex",justifyContent:"center" }} onClick={e=>e.stopPropagation()}>
+            <GlobalSearch
+              onNavigate={(t)=>setTab(t)}
+              onOpenConflict={(id)=>{ setConflictDeepLinkId(id); setTab("conflicts"); }}
+            />
           </div>
           <div style={{ position:"relative" }} onClick={e=>{ e.stopPropagation(); setShowSignOut(v=>!v); }}>
             <div style={{ display:"flex",alignItems:"center",gap:8,cursor:"pointer",padding:"4px 6px",borderRadius:8,transition:"background 0.15s" }}>

@@ -7,6 +7,7 @@ import { resolveConflict, ACTIONS_BY_TYPE } from "../services/conflictResolution
 import { rankCandidates } from "../services/recommendationService.js";
 import { priorityRank } from "../services/conflictPriorityService.js";
 import { rootCause, operationalImpact } from "../services/conflictInsightService.js";
+import { logDecision, staffTypeByName } from "../services/decisionLogService.js";
 
 // Which meta field holds this conflict's staff-member ROLE (Driver/
 // Paramedic/EMT) — varies by type since each hazard class's meta shape is
@@ -173,6 +174,25 @@ export async function update(req, res) {
       originalAssignment: conflict.staff, newAssignment: "(marked resolved manually — no schedule change)",
       actionTaken: "manual_edit",
     });
+    try {
+      await logDecision({
+        decisionType: "conflict_resolved",
+        decidedBy: conflict.resolvedBy || "",
+        decidedByRole: "Operations Director",
+        affectedEmployee: conflict.staff,
+        staffType: await staffTypeByName(conflict.staff),
+        affectedAmbulance: conflict.ambulance || "",
+        reason: `${conflict.type} — manual edit`,
+        operationalImpact: conflict.severity,
+        status: "Resolved",
+        before: { assignment: conflict.staff },
+        after: { assignment: "(marked resolved manually — no schedule change)" },
+        sourceType: "Conflict",
+        sourceId: conflict.id,
+      });
+    } catch (err) {
+      console.error("❌ decision log error (conflict manual edit):", err.message);
+    }
   }
 
   res.json({ ...conflict, scheduleFixed: false });

@@ -14,6 +14,8 @@ import sessionRoutes from "./sessionRoutes.js";
 import conflictRoutes from "./conflictRoutes.js";
 import rotaRoutes from "./rotaRoutes.js";
 import dashboardRoutes from "./dashboardRoutes.js";
+import decisionRoutes from "./decisionRoutes.js";
+import searchRoutes from "./searchRoutes.js";
 
 // Mounts every route on `app`, in an order that matters: anything public
 // must be registered *before* the requireAuth boundary below, since Express
@@ -52,4 +54,6 @@ export function mountRoutes(app) {
   app.use("/api/conflicts", conflictRoutes);
   app.use("/api/rota", rotaRoutes); // auto-rota — Ops Director only (role check inside)
   app.use("/api/dashboard", dashboardRoutes);
+  app.use("/api/decisions", decisionRoutes);
+  app.use("/api/search", searchRoutes);
 }

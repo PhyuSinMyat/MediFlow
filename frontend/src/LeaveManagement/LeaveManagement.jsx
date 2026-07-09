@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { ThemeProvider } from "@mui/material/styles";
+import { Button, Stack } from "@mui/material";
+import HistoryIcon from "@mui/icons-material/History";
 import http from "../http.js";
 import { showToast } from "../toast.js";
 import { socket } from "../App.jsx";
@@ -7,6 +9,7 @@ import { muiTheme, shadowMd, C } from "../theme.js";
 import LeaveRequestTable from "./LeaveRequestTable.jsx";
 import EmergencyReplacementSection from "./EmergencyReplacementSection.jsx";
 import LeaveDecisionDrawer from "./LeaveDecisionDrawer.jsx";
+import DecisionHistoryDrawer from "../DecisionHistory/DecisionHistoryDrawer.jsx";
 
 // Replaces App.jsx's old LeaveTab body. Owns exactly the state LeaveTab used
 // to own (requests/loading/search, the reject-reason modal, and the
@@ -21,6 +24,7 @@ export default function LeaveManagement() {
   const [rejectId, setRejectId] = useState(null);
   const [rejectReason, setRejectReason] = useState("");
   const [selectedId, setSelectedId] = useState(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [staffList, setStaffList] = useState([]);
   const [broadcasts, setBroadcasts] = useState([]);
@@ -84,6 +88,12 @@ export default function LeaveManagement() {
 
   return (
     <ThemeProvider theme={muiTheme}>
+      <Stack direction="row" sx={{ justifyContent: "flex-end", mb: 1.5 }}>
+        <Button variant="text" startIcon={<HistoryIcon />} onClick={() => setHistoryOpen(true)}>
+          Decision History
+        </Button>
+      </Stack>
+
       <LeaveRequestTable
         requests={requests} loading={loading} search={search} onSearchChange={setSearch}
         onRefresh={fetchRequests} onApprove={approve} onReject={setRejectId} onDelete={deleteRequest}
@@ -115,6 +125,8 @@ export default function LeaveManagement() {
         onListRefresh={fetchRequests}
         onOpenReject={(id) => { setSelectedId(null); setRejectId(id); }}
       />
+
+      <DecisionHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
     </ThemeProvider>
   );
 }

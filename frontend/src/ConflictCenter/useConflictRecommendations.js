@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import http from "../http.js";
 
-// Shared by SmartRecommendations and ReplacementCandidates (both render the
-// same ranked list at different levels of detail) so the drawer only ever
-// fetches GET /:id/recommendations once per conflict, not twice.
+// Fetches the ranked candidate list once per conflict for SmartRecommendations.
 export function useConflictRecommendations(conflictId) {
   const [candidates, setCandidates] = useState(null);
   const [loading, setLoading] = useState(true);
