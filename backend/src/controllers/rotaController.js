@@ -11,6 +11,7 @@ import {
 import { rosterToCSV } from "../../utils/rotaCsvUtils.js";
 import { queryRosterWithAI } from "../services/rotaAiService.js";
 import { triggerConflictRescan } from "../services/scheduleService.js";
+import { logDecision } from "../services/decisionLogService.js";
 
 function parseYearMonth(source) {
   const year = parseInt(source.year, 10);
@@ -30,6 +31,17 @@ export async function generate(req, res) {
     const result = await generateMonth({ ...ym, generatedBy: req.user?.email || req.user?.sub || "" });
     res.json(result);
     triggerConflictRescan(ym.year, ym.month);
+
+    await logDecision({
+      decisionType: "schedule_optimised",
+      decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
+      decidedByRole: "Operations Director",
+      reason: `Auto-generated Driver + Paramedic schedule for ${ym.month}/${ym.year}`,
+      status: "Generated",
+      after: { year: ym.year, month: ym.month, status: "draft" },
+      sourceType: "Roster",
+      sourceId: `${ym.year}-${ym.month}`,
+    }).catch((err) => console.error("❌ decision log error (rota generate):", err.message));
   } catch (err) {
     console.error("❌ rota generate error:", err.message);
     res.status(500).json({ error: "Failed to generate rota" });
@@ -137,6 +149,18 @@ export async function publish(req, res) {
   try {
     const result = await publishMonth({ ...ym, publishedBy: req.user?.email || req.user?.sub || "" });
     res.json({ message: `Schedule for ${ym.year}-${ym.month} published.`, ...result });
+
+    await logDecision({
+      decisionType: "schedule_published",
+      decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
+      decidedByRole: "Operations Director",
+      reason: `Published the ${ym.month}/${ym.year} schedule (${result.published} roster document(s))`,
+      status: "Published",
+      before: { status: "draft" },
+      after: { status: "published" },
+      sourceType: "Roster",
+      sourceId: `${ym.year}-${ym.month}`,
+    }).catch((err) => console.error("❌ decision log error (rota publish):", err.message));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

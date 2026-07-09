@@ -13,6 +13,7 @@ import { storeLeaveDocument } from "./mediaService.js";
 import { verifyMedicalCertificate } from "./mcVerificationService.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { AMBULANCE_ID_REGEX } from "../../utils/leaveFieldRules.js";
+import { logDecision } from "./decisionLogService.js";
 
 // Same normalization used everywhere else phone numbers get matched
 // (leaveController.js, rotaService.js) — WhatsApp's `from` is digits-only,
@@ -219,6 +220,27 @@ export async function handleEmergencyAccept(phone) {
     await notifyDirector(
       `✅ *Emergency shift filled*\n\n📅 ${broadcast.date} · ${broadcast.start}–${broadcast.end}\n🚑 ${broadcast.ambulance}\n👤 Covered by: ${person.name}\n\n${scheduleNote}`
     );
+
+    // A staff member accepting an emergency broadcast is a real, self-service
+    // decision, not a Director click — recorded that way (decidedByRole
+    // "Staff") rather than misattributing it to whoever's logged into the
+    // portal. Coverage always goes from open→filled, so operationalImpact is
+    // honestly "Low" (risk reduced), never a fabricated urgency score.
+    await logDecision({
+      decisionType: "emergency_assignment",
+      decidedBy: person.name,
+      decidedByRole: "Staff",
+      affectedEmployee: person.name,
+      staffType: person.role,
+      affectedAmbulance: broadcast.ambulance,
+      reason: `Accepted emergency shift on ${broadcast.date} (${broadcast.start}–${broadcast.end})`,
+      operationalImpact: "Low",
+      status: "Assigned",
+      before: { status: "open" },
+      after: { status: "filled", coveredBy: person.name },
+      sourceType: "EmergencyBroadcast",
+      sourceId: broadcast.id,
+    }).catch((err) => console.error("❌ decision log error (emergency accept):", err.message));
   } finally {
     emitUpdate("emergency:updated");
   }

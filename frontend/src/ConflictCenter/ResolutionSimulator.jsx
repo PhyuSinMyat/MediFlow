@@ -1,37 +1,7 @@
 import { Box, Card, CardContent, Chip, Stack, Typography } from "@mui/material";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import { C } from "../theme.js";
-
-const ROSTER_SHIFT_HOURS = 10; // matches rotaService.js's fixed 10h roster shift
-
-// Client-side "what if I pick this candidate" preview — deliberately not a
-// backend round trip, since it's simple, deterministic arithmetic over data
-// the drawer already has (conflict.meta + the selected candidate), and
-// nothing here mutates anything: only Quick Actions' buttons actually call
-// POST /:id/resolve. Metric shown depends on conflict type, same reasoning
-// as OperationalImpact.jsx — a coverage % only makes sense for Understaffed
-// Crew, not a double-booking or fatigue-compliance issue.
-function projected(conflict, resolved) {
-  const meta = conflict.meta || {};
-  switch (conflict.type) {
-    case "Understaffed Crew":
-      return { metric: "Crew Coverage", before: "50%", after: resolved ? "100%" : "50%", unit: "" };
-    case "Overtime Breach": {
-      const before = meta.totalHours ?? null;
-      if (before === null) return { metric: "Weekly Hours", before: "—", after: "—" };
-      const after = Math.max(0, before - ROSTER_SHIFT_HOURS);
-      return { metric: "Weekly Hours", before: `${before}h`, after: resolved ? `${after}h` : `${before}h` };
-    }
-    case "Double Booking":
-      return { metric: "Assignment Clarity", before: "Ambiguous", after: resolved ? "Resolved" : "Ambiguous" };
-    case "Rest Period Breach":
-      return { metric: "Rest Compliance", before: "Breach", after: resolved ? "Compliant" : "Breach" };
-    case "Skill Mismatch":
-      return { metric: "Role Match", before: "Mismatched", after: resolved ? "Matched" : "Mismatched" };
-    default:
-      return { metric: "Status", before: "Open", after: resolved ? "Resolved" : "Open" };
-  }
-}
+import { projected } from "./conflictUiUtils.js";
 
 export default function ResolutionSimulator({ conflict, allConflicts, selectedStaffId }) {
   const resolved = Boolean(selectedStaffId);

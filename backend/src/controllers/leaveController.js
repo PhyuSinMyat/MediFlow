@@ -11,6 +11,7 @@ import { emitUpdate } from "../services/realtimeService.js";
 import { uploadToCloudinary } from "../services/mediaService.js";
 import { verifyMedicalCertificate } from "../services/mcVerificationService.js";
 import { computeLeaveImpact } from "../services/leaveImpactService.js";
+import { logDecision, impactFromCoverageDrop } from "../services/decisionLogService.js";
 
 // The instant leave is approved, push it into any Monthly Schedule that's
 // already been generated for the covered dates — staff shouldn't have to
@@ -150,6 +151,28 @@ export async function approve(req, res) {
   );
   emitUpdate("leave:updated");
 
+  try {
+    const impact = await computeLeaveImpact(record.toObject());
+    const coverage = impact?.coverage;
+    await logDecision({
+      decisionType: "leave_approved",
+      decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
+      decidedByRole: "Operations Director",
+      affectedEmployee: record.fullName,
+      staffType: record.role,
+      affectedAmbulance: record.ambulance,
+      reason: `${record.leaveType} for ${record.leaveDates}`,
+      operationalImpact: impactFromCoverageDrop(coverage?.coverageDropPct),
+      status: "Approved",
+      before: coverage ? { coveragePct: coverage.coveragePctBefore } : null,
+      after: coverage ? { coveragePct: coverage.coveragePctAfter } : null,
+      sourceType: "LeaveRequest",
+      sourceId: record.id,
+    });
+  } catch (err) {
+    console.error("❌ decision log error (leave approve):", err.message);
+  }
+
   res.json({ message: "Approved. Staff notified.", record });
 }
 
@@ -175,6 +198,23 @@ export async function reject(req, res) {
     `Reference ID: *${record.id}*`
   );
   emitUpdate("leave:updated");
+
+  try {
+    await logDecision({
+      decisionType: "leave_rejected",
+      decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
+      decidedByRole: "Operations Director",
+      affectedEmployee: record.fullName,
+      staffType: record.role,
+      affectedAmbulance: record.ambulance,
+      reason,
+      status: "Rejected",
+      sourceType: "LeaveRequest",
+      sourceId: record.id,
+    });
+  } catch (err) {
+    console.error("❌ decision log error (leave reject):", err.message);
+  }
 
   res.json({ message: "Rejected. Staff notified.", record });
 }

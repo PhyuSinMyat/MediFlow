@@ -29,6 +29,20 @@ import {
 import { rankCandidates } from "./recommendationService.js";
 import { createEmergencyBroadcast } from "./emergencyService.js";
 import { emitUpdate } from "./realtimeService.js";
+import { logDecision, staffTypeByName } from "./decisionLogService.js";
+
+// Maps a resolution button to the Enterprise Decision History category it
+// represents — swap_staff is a genuine Manual Shift Swap, the direct-pick
+// actions are a Replacement Assigned, everything else (auto-resolve,
+// auto-balance, override, ignore, manual status edit) is a plain Conflict
+// Resolved. Matches the taxonomy comment at the top of this file.
+function decisionTypeForAction(action) {
+  if (action === "swap_staff") return "manual_shift_swap";
+  if (["assign_replacement", "assign_candidate", "replace", "manual_assignment", "manual_assign"].includes(action)) {
+    return "replacement_assigned";
+  }
+  return "conflict_resolved";
+}
 
 export const ACTIONS_BY_TYPE = {
   "Double Booking":     ["auto_resolve", "assign_replacement", "swap_staff", "ignore", "view_details"],
@@ -44,6 +58,33 @@ async function logHistory(conflict, action, { originalAssignment = "", newAssign
     detectedAt: conflict.detectedAt, resolvedAt: new Date(), resolvedBy,
     originalAssignment, newAssignment, actionTaken: action,
   });
+}
+
+// Writes both the conflict-scoped ConflictHistory row (above) and a
+// cross-module DecisionLog row (Enterprise Decision History) for the same
+// event — every resolveConflict exit point below calls this instead of
+// logHistory directly, so the two audit trails can never drift apart.
+async function logResolution(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "" }) {
+  await logHistory(conflict, action, { originalAssignment, newAssignment, resolvedBy });
+  try {
+    await logDecision({
+      decisionType: decisionTypeForAction(action),
+      decidedBy: resolvedBy,
+      decidedByRole: "Operations Director",
+      affectedEmployee: conflict.staff,
+      staffType: await staffTypeByName(conflict.staff),
+      affectedAmbulance: conflict.ambulance || "",
+      reason: `${conflict.type} — ${action.replace(/_/g, " ")}`,
+      operationalImpact: conflict.severity,
+      status: "Resolved",
+      before: { assignment: originalAssignment || conflict.staff },
+      after: { assignment: newAssignment },
+      sourceType: "Conflict",
+      sourceId: conflict.id,
+    });
+  } catch (err) {
+    console.error("❌ decision log error (conflict resolve):", err.message);
+  }
 }
 
 async function nameOf(staffId) {
@@ -353,7 +394,7 @@ async function resolveSkillMismatch(conflict, action, staffId) {
 // ── Entry point ───────────────────────────────────────────────────────────
 export async function resolveConflict(conflict, action, { staffId, resolvedBy } = {}) {
   if (action === "ignore" || action === "override") {
-    await logHistory(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(no schedule change)", resolvedBy });
+    await logResolution(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(no schedule change)", resolvedBy });
     return { scheduleFixed: false, message: action === "override" ? "Overridden — accepted as-is." : "Ignored." };
   }
   if (action === "view_details" || action === "edit_shift") {
@@ -361,7 +402,7 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
   }
 
   if (!conflict.meta) {
-    await logHistory(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(manually logged — status only)", resolvedBy });
+    await logResolution(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(manually logged — status only)", resolvedBy });
     return { scheduleFixed: false, message: "No underlying schedule record to act on (manually logged) — marked resolved." };
   }
 
@@ -375,6 +416,6 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
     default: throw new Error(`Unknown conflict type "${conflict.type}".`);
   }
 
-  await logHistory(conflict, action, { ...result, resolvedBy });
+  await logResolution(conflict, action, { ...result, resolvedBy });
   return result;
 }
