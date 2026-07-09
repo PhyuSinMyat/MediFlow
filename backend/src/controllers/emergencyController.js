@@ -14,9 +14,9 @@ export async function remove(req, res) {
 }
 
 export async function broadcast(req, res) {
-  const { date, start, end, ambulance, role } = req.body || {};
+  const { date, start, end, ambulance, role, staffId } = req.body || {};
   try {
-    const result = await createEmergencyBroadcast({ date, start, end, ambulance, role });
+    const result = await createEmergencyBroadcast({ date, start, end, ambulance, role, staffId });
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });

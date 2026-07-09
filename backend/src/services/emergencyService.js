@@ -37,21 +37,37 @@ export async function expireStaleOpenBroadcasts() {
   if (stale.length) console.log(`⏱️  Expired ${stale.length} stale emergency broadcast(s) from before the last restart.`);
 }
 
-export async function createEmergencyBroadcast({ date, start, end, ambulance, role, rosterYear, rosterMonth, rosterRole, rosterSlot }) {
+// When `staffId` is given, the broadcast targets that one person only —
+// e.g. a Director re-offering a shift to someone specific, or a targeted
+// emergency assignment — instead of fanning out to every eligible staff
+// member of `role`. Still enforces the same "not already scheduled that
+// day" safety check a role-wide broadcast does; it only skips the ROLE
+// filter, not the double-booking one.
+export async function createEmergencyBroadcast({ date, start, end, ambulance, role, staffId, rosterYear, rosterMonth, rosterRole, rosterSlot }) {
   const allStaff = await Staff.find().lean();
-  const eligible = [];
-  for (const s of allStaff) {
-    if (role && s.role.toLowerCase() !== role.toLowerCase()) continue;
-    if (await isAlreadyScheduled(s.id, date))                continue;
-    eligible.push(s);
-  }
-  if (eligible.length === 0) {
-    throw new Error("No eligible staff found — everyone matching that role is already scheduled that day.");
+  let eligible = [];
+
+  if (staffId) {
+    const target = allStaff.find((s) => s.id === staffId);
+    if (!target) throw new Error("Selected staff member not found.");
+    if (await isAlreadyScheduled(target.id, date)) {
+      throw new Error(`${target.name} is already scheduled on ${date} — pick another date or staff member.`);
+    }
+    eligible = [target];
+  } else {
+    for (const s of allStaff) {
+      if (role && s.role.toLowerCase() !== role.toLowerCase()) continue;
+      if (await isAlreadyScheduled(s.id, date))                continue;
+      eligible.push(s);
+    }
+    if (eligible.length === 0) {
+      throw new Error("No eligible staff found — everyone matching that role is already scheduled that day.");
+    }
   }
 
   const now = new Date();
   const broadcastDoc = {
-    id: `EM-${Date.now()}`, date, start, end, ambulance, role: role || "Any",
+    id: `EM-${Date.now()}`, date, start, end, ambulance, role: role || (staffId ? eligible[0].role : "Any"),
     rosterYear: rosterYear ?? null, rosterMonth: rosterMonth ?? null, rosterRole: rosterRole ?? null, rosterSlot: rosterSlot ?? null,
     candidates: eligible.map((s) => s.id),
     responses: eligible.map((s) => ({ staffId: s.id, status: "sent", sentAt: now, respondedAt: null })),
@@ -60,9 +76,12 @@ export async function createEmergencyBroadcast({ date, start, end, ambulance, ro
   await EmergencyBroadcast.create(broadcastDoc);
   emitUpdate("emergency:updated");
 
+  const acceptCopy = staffId
+    ? "Reply *ACCEPT* within 10 minutes to confirm you'll cover this shift, or *DECLINE* if you can't."
+    : "Reply *ACCEPT* within 10 minutes if you can cover this shift, or *DECLINE* if you can't. First to reply ACCEPT gets assigned.";
   for (const person of eligible) {
     await sendText(person.phone,
-      `🚨 *URGENT — Shift Coverage Needed*\n\n📅 ${date}\n⏰ ${start}–${end}\n🚑 ${ambulance}\n\nReply *ACCEPT* within 10 minutes if you can cover this shift, or *DECLINE* if you can't. First to reply ACCEPT gets assigned.`
+      `🚨 *URGENT — Shift Coverage Needed*\n\n📅 ${date}\n⏰ ${start}–${end}\n🚑 ${ambulance}\n\n${acceptCopy}`
     );
   }
 
@@ -70,5 +89,8 @@ export async function createEmergencyBroadcast({ date, start, end, ambulance, ro
     expireBroadcast(broadcastDoc.id).catch((err) => console.error("❌ broadcast expiry error:", err.message));
   }, CLAIM_WINDOW_MS);
 
-  return { message: `Broadcast sent to ${eligible.length} eligible staff.`, broadcast: broadcastDoc };
+  return {
+    message: staffId ? `Broadcast sent to ${eligible[0].name}.` : `Broadcast sent to ${eligible.length} eligible staff.`,
+    broadcast: broadcastDoc,
+  };
 }

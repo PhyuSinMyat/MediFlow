@@ -29,12 +29,23 @@ export default function EmergencyReplacementSection({ broadcasts, staffList, emg
         <div style={{ flex: "1 1 120px" }}><label style={{ fontSize: 11.5, color: C.sub, display: "block", marginBottom: 5 }}>Ambulance</label>
           <input value={emgForm.ambulance} onChange={(e) => setEmgForm((f) => ({ ...f, ambulance: e.target.value }))} placeholder="AMB-02" style={{ ...emgInp, width: "100%" }} required /></div>
         <div style={{ flex: "1 1 140px" }}><label style={{ fontSize: 11.5, color: C.sub, display: "block", marginBottom: 5 }}>Eligible Role</label>
-          <select value={emgForm.role} onChange={(e) => setEmgForm((f) => ({ ...f, role: e.target.value }))} style={{ ...emgInp, width: "100%" }}>
+          <select value={emgForm.role} onChange={(e) => setEmgForm((f) => ({ ...f, role: e.target.value }))} disabled={Boolean(emgForm.staffId)} style={{ ...emgInp, width: "100%", opacity: emgForm.staffId ? 0.5 : 1 }}>
             <option value="">Any role</option><option>Paramedic</option><option>EMT</option><option>Driver</option>
+          </select>
+        </div>
+        <div style={{ flex: "1 1 180px" }}><label style={{ fontSize: 11.5, color: C.sub, display: "block", marginBottom: 5 }}>Target Staff (optional)</label>
+          <select value={emgForm.staffId} onChange={(e) => setEmgForm((f) => ({ ...f, staffId: e.target.value }))} style={{ ...emgInp, width: "100%" }}>
+            <option value="">— Broadcast to all eligible —</option>
+            {staffList.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.role})</option>)}
           </select>
         </div>
         <button type="submit" style={{ padding: "10px 22px", borderRadius: 8, background: C.red, color: "#fff", fontWeight: 700, fontSize: 13, border: "none", cursor: "pointer" }}>🚨 Broadcast</button>
       </form>
+      {emgForm.staffId && (
+        <div style={{ fontSize: 11.5, color: C.muted, marginBottom: 20 }}>
+          Only {staffName(emgForm.staffId)} will be notified — the eligible-role fan-out is skipped for a targeted broadcast.
+        </div>
+      )}
 
       {broadcasts.length === 0 ? (
         <div style={{ textAlign: "center", padding: "16px 0", color: C.muted, fontSize: 13 }}>No emergency broadcasts sent yet.</div>

@@ -28,7 +28,7 @@ export default function LeaveManagement() {
 
   const [staffList, setStaffList] = useState([]);
   const [broadcasts, setBroadcasts] = useState([]);
-  const [emgForm, setEmgForm] = useState({ date: "", start: "", end: "", ambulance: "", role: "" });
+  const [emgForm, setEmgForm] = useState({ date: "", start: "", end: "", ambulance: "", role: "", staffId: "" });
   const [emgNotice, setEmgNotice] = useState(null);
 
   function fetchRequests() {
@@ -80,7 +80,7 @@ export default function LeaveManagement() {
     e.preventDefault();
     const res = await http.post("/api/emergency/broadcast", emgForm);
     if (res?.error) { setEmgNotice({ type: "error", text: res.error }); showToast(res.error, "error"); return; }
-    setEmgForm({ date: "", start: "", end: "", ambulance: "", role: "" });
+    setEmgForm({ date: "", start: "", end: "", ambulance: "", role: "", staffId: "" });
     setEmgNotice({ type: "success", text: res.message });
     showToast(res.message, "success");
     fetchEmergencyData();
