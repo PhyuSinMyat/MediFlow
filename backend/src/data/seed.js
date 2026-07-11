@@ -2,6 +2,8 @@ import bcrypt from "bcryptjs";
 import Staff from "../models/Staff.js";
 import User from "../models/User.js";
 import Conflict from "../models/Conflict.js";
+import LeaveType from "../models/LeaveType.js";
+import { LEAVE_TYPES } from "../../utils/leaveFieldRules.js";
 
 // Default weekly shift template, used only to seed a handful of staff into a
 // brand-new (empty) database. Existing data lives in MongoDB, not here.
@@ -93,5 +95,26 @@ export async function seedIfEmpty() {
       { id: "C-005", type: "Skill Mismatch",     staff: "Reza Malik",  shift1: "AMB-04 driver slot", shift2: "Req. paramedic",     date: "2026-05-27", severity: "Low" },
     ]);
     console.log("🌱 Seeded 5 sample conflicts into an empty database");
+  }
+
+  // The original 4 hardcoded leave types, seeded once as Released+Enabled so
+  // staff-facing behavior is unchanged on rollout — LeaveType is now the
+  // live source of truth (leaveController.js looks it up per submission);
+  // LEAVE_TYPES here is just the one-time seed list, no longer read at
+  // request time.
+  if ((await LeaveType.countDocuments()) === 0) {
+    const MAX_DAYS = { "Medical Leave": 14, "Annual Leave": 14 }; // Emergency/Unpaid Leave: unlimited/not tracked
+    const REQUIRES_DOCUMENT = { "Medical Leave": true };
+    await LeaveType.insertMany(LEAVE_TYPES.map((name, i) => ({
+      id: `LT-00${i + 1}`,
+      name,
+      description: "",
+      maxDays: MAX_DAYS[name] ?? null,
+      requiresDocument: !!REQUIRES_DOCUMENT[name],
+      releaseStatus: "Released",
+      enabledStatus: "Enabled",
+      deletedAt: null,
+    })));
+    console.log(`🌱 Seeded ${LEAVE_TYPES.length} default leave types`);
   }
 }
