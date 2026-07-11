@@ -3,9 +3,9 @@ import { DECISION_TYPE_LABELS } from "./decisionUiUtils.js";
 
 // The 5 filters the prompt asked for: Decision Type, Date (range), Employee,
 // Staff Type, Status. Status options are the real `status` strings each
-// backend hook writes (Approved/Rejected/Resolved/Published/Generated/
-// Assigned) — not a second, invented status vocabulary.
-const STATUS_OPTIONS = ["Approved", "Rejected", "Resolved", "Published", "Generated", "Assigned"];
+// backend hook writes (Approved/Rejected/Covered/Resolved/Published/
+// Generated/Assigned) — not a second, invented status vocabulary.
+const STATUS_OPTIONS = ["Approved", "Rejected", "Covered", "Resolved", "Published", "Generated", "Assigned"];
 
 export default function DecisionFilters({ filters, onChange }) {
   function set(key, value) {
