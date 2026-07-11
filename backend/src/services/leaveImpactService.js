@@ -66,7 +66,7 @@ function initials(name) {
 }
 
 function baseTimeline(record) {
-  return [
+  const steps = [
     { stage: "Submitted", at: record.submittedAt, actor: record.fullName },
     { stage: "Under Review", at: record.status === "pending" ? null : record.submittedAt, actor: "Operations Director" },
     {
@@ -75,6 +75,14 @@ function baseTimeline(record) {
       detail: record.reason || null,
     },
   ];
+  if (record.status === "approved") {
+    steps.push({
+      stage: record.coverageStatus === "arranged" ? "Coverage Arranged" : "Coverage Being Arranged",
+      at: record.coverageArrangedAt || null,
+      actor: "Operations Director",
+    });
+  }
+  return steps;
 }
 
 const POLICY_NOTES = { leaveBalance: "not-tracked", certification: "role-match-proxy" };
@@ -87,6 +95,7 @@ function degraded(record, extra) {
   return {
     requestId: record.id,
     status: record.status,
+    coverageStatus: record.coverageStatus,
     leaveType: record.leaveType,
     leaveDates: record.leaveDates,
     ambulanceClaimed: record.ambulance,
@@ -459,7 +468,7 @@ export async function computeLeaveImpact(record) {
   const confidenceScore = coverageComponent + benchComponent + conflictComponent + overtimeComponent + documentComponent;
 
   return {
-    requestId: record.id, status: record.status,
+    requestId: record.id, status: record.status, coverageStatus: record.coverageStatus,
     staff, staffMatchFound: true, applicability: "roster-tracked",
     leaveType: record.leaveType, leaveDates: record.leaveDates, ambulanceClaimed: record.ambulance,
     mcDocument: record.mcDocument, mcVerification: record.mcVerification,
