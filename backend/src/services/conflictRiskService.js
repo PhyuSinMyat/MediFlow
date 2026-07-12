@@ -68,5 +68,16 @@ export async function findResolutionPrecedents({ staff, type }, excludeConflictI
     resolvedBy: h.resolvedBy,
     resolvedAt: h.resolvedAt,
     resolutionMinutes: Math.round((new Date(h.resolvedAt) - new Date(h.detectedAt)) / 60000),
+    // Real quantifiable outcome of that past resolution (see
+    // conflictResolutionService.computeOutcome) — null wherever it wasn't
+    // computable at the time, never backfilled/guessed.
+    outcome: {
+      readiness: h.readinessBefore !== null && h.readinessAfter !== null
+        ? { before: h.readinessBefore, after: h.readinessAfter, delta: h.readinessAfter - h.readinessBefore }
+        : null,
+      relatedConflicts: h.relatedConflictsBefore !== null && h.relatedConflictsAfter !== null
+        ? { before: h.relatedConflictsBefore, after: h.relatedConflictsAfter, delta: h.relatedConflictsAfter - h.relatedConflictsBefore }
+        : null,
+    },
   }));
 }
