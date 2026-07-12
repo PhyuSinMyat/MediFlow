@@ -3,10 +3,11 @@ import { roleColor } from "./leaveUiUtils.js";
 
 // Employee Summary section. Profile photo doesn't exist as data anywhere in
 // this app, so an initials avatar stands in for it (see leaveUiUtils.js).
-// "Leave balance" and "Certification Status" are likewise not tracked —
-// rather than invent numbers, this renders plain captions saying so
-// (impact.policyNotes), with "Role Qualification" (role === leave request's
-// role) used as the closest real proxy for certification.
+// "Certification Status" isn't tracked — rather than invent a number, this
+// renders a plain caption saying so, with "Role Qualification" (role ===
+// leave request's role) used as the closest real proxy. Leave balance IS
+// tracked (leaveBalanceService.js, computed on demand from real approved
+// LeaveRequest history) and rendered as one chip per policy-bound leave type.
 export default function EmployeeSummaryCard({ impact }) {
   const staff = impact.staff || {};
   const mc = impact.mcVerification;
@@ -54,9 +55,29 @@ export default function EmployeeSummaryCard({ impact }) {
         <Typography variant="caption" color="text.disabled" sx={{ display: "block" }} mt={0.75}>
           Certifications are not tracked — qualification is inferred from matching job role.
         </Typography>
-        <Typography variant="caption" color="text.disabled" sx={{ display: "block" }} mt={0.5}>
-          Leave balance — not tracked in this system.
-        </Typography>
+
+        {impact.leaveBalance?.length > 0 && (
+          <Box mt={1.5}>
+            <Typography variant="caption" color="text.disabled" sx={{ fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, display: "block", mb: 0.75 }}>
+              Leave Balance ({impact.leaveBalance.find((b) => b.entitlementDays !== null) ? new Date().getFullYear() : ""})
+            </Typography>
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
+              {impact.leaveBalance.map((b) => (
+                <Chip
+                  key={b.leaveType}
+                  size="small"
+                  variant="outlined"
+                  color={b.remainingDays !== null && b.remainingDays <= 0 ? "error" : "default"}
+                  label={
+                    b.entitlementDays === null
+                      ? `${b.leaveType}: Uncapped`
+                      : `${b.leaveType}: ${b.usedDays}/${b.entitlementDays}d used`
+                  }
+                />
+              ))}
+            </Stack>
+          </Box>
+        )}
       </CardContent>
     </Card>
   );

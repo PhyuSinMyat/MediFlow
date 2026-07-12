@@ -64,7 +64,7 @@ async function logHistory(conflict, action, { originalAssignment = "", newAssign
 // cross-module DecisionLog row (Enterprise Decision History) for the same
 // event — every resolveConflict exit point below calls this instead of
 // logHistory directly, so the two audit trails can never drift apart.
-async function logResolution(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "" }) {
+async function logResolution(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "", staffTypeOverride = null }) {
   await logHistory(conflict, action, { originalAssignment, newAssignment, resolvedBy });
   try {
     await logDecision({
@@ -72,7 +72,7 @@ async function logResolution(conflict, action, { originalAssignment = "", newAss
       decidedBy: resolvedBy,
       decidedByRole: "Operations Director",
       affectedEmployee: conflict.staff,
-      staffType: await staffTypeByName(conflict.staff),
+      staffType: staffTypeOverride || await staffTypeByName(conflict.staff),
       affectedAmbulance: conflict.ambulance || "",
       reason: `${conflict.type} — ${action.replace(/_/g, " ")}`,
       operationalImpact: conflict.severity,
@@ -111,14 +111,17 @@ async function resolveDoubleBooking(conflict, action, staffId) {
           start: meta.removeStart, end: meta.removeEnd, ambulance: meta.removeAmbulance,
           status: "scheduled", released: true,
         });
+        emitUpdate("schedule:updated");
         return { scheduleFixed: true, originalAssignment: `${conflict.staff} — ${meta.removeAmbulance} ${meta.removeDate}`, newAssignment: `Kept earliest shift; ${top.name} covers the removed one (${top.score}% match)` };
       }
+      emitUpdate("schedule:updated");
       return { scheduleFixed: true, originalAssignment: `${conflict.staff} — ${meta.removeAmbulance} ${meta.removeDate}`, newAssignment: "Duplicate shift cancelled — no qualified replacement was free" };
     }
     if (action === "assign_replacement" || action === "swap_staff") {
       if (!staffId) throw new Error("Pick a staff member for this action.");
       await Shift.findOneAndUpdate({ id: meta.removeShiftId }, { staffId });
       const name = await nameOf(staffId);
+      emitUpdate("schedule:updated");
       return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: name };
     }
     throw new Error(`"${action}" isn't supported for this Double Booking.`);
@@ -246,6 +249,7 @@ async function resolveOvertimeBreach(conflict, action, staffId) {
     const top = candidates[0];
     if (!top) throw new Error("No qualified staff member has capacity to take this shift right now.");
     await Shift.findOneAndUpdate({ id: meta.latestShiftId }, { staffId: top.staffId });
+    emitUpdate("schedule:updated");
     return {
       scheduleFixed: true, originalAssignment: `${conflict.staff} — ${meta.totalHours.toFixed(1)}h/week`,
       newAssignment: `${top.name} takes the ${shift.date} shift (${top.weeklyHours}h that week, ${top.score}% match)`,
@@ -255,6 +259,7 @@ async function resolveOvertimeBreach(conflict, action, staffId) {
     if (!staffId) throw new Error("Pick a staff member for this action.");
     await Shift.findOneAndUpdate({ id: meta.latestShiftId }, { staffId });
     const name = await nameOf(staffId);
+    emitUpdate("schedule:updated");
     return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: name };
   }
   throw new Error(`"${action}" isn't supported for this Overtime Breach.`);
@@ -299,12 +304,14 @@ async function resolveRestPeriodBreach(conflict, action, staffId) {
     const top = candidates[0];
     if (!top) throw new Error("No rested, qualified staff member is free for that shift.");
     await Shift.findOneAndUpdate({ id: meta.secondShiftId }, { staffId: top.staffId });
+    emitUpdate("schedule:updated");
     return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: `${top.name} takes it instead (${top.restHours ?? "fully"}h rested, ${top.score}% match)` };
   }
   if (action === "assign_replacement" || action === "swap_staff") {
     if (!staffId) throw new Error("Pick a staff member for this action.");
     await Shift.findOneAndUpdate({ id: meta.secondShiftId }, { staffId });
     const name = await nameOf(staffId);
+    emitUpdate("schedule:updated");
     return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: name };
   }
   throw new Error(`"${action}" isn't supported for this Rest Period Breach.`);
@@ -416,6 +423,19 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
     default: throw new Error(`Unknown conflict type "${conflict.type}".`);
   }
 
-  await logResolution(conflict, action, { ...result, resolvedBy });
+  // For Understaffed Crew and Skill Mismatch, the role actually being
+  // filled (meta.missingRole / meta.role — the slot's required role) is not
+  // necessarily conflict.staff's own registered role: Understaffed Crew's
+  // conflict.staff is whoever's already present (the OTHER role from the
+  // one being filled), and Skill Mismatch's conflict.staff is the mismatched
+  // person (whose real role differs from the slot they're wrongly in). Every
+  // other type resolves by swapping in someone of the SAME role conflict.staff
+  // already had, so staffTypeByName(conflict.staff) stays correct for those.
+  const staffTypeOverride =
+    conflict.type === "Understaffed Crew" ? conflict.meta?.missingRole :
+    conflict.type === "Skill Mismatch" ? conflict.meta?.role :
+    null;
+
+  await logResolution(conflict, action, { ...result, resolvedBy, staffTypeOverride });
   return result;
 }

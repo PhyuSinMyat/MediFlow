@@ -8,6 +8,8 @@ import { muiTheme } from "../theme.js";
 import { useConflicts } from "./useConflicts.js";
 import { useConflictActions } from "./useConflictActions.js";
 import ConflictKpiRow from "./ConflictKpiRow.jsx";
+import ConflictTrendChart from "./ConflictTrendChart.jsx";
+import RecurringRiskPanel from "./RecurringRiskPanel.jsx";
 import ReadinessPanel from "./ReadinessPanel.jsx";
 import ConflictCommandCenter from "./ConflictCommandCenter.jsx";
 import ConflictTable from "./ConflictTable.jsx";
@@ -61,6 +63,8 @@ export default function ConflictCenter({ initialSelectedId, onDeepLinkConsumed }
         </Stack>
 
         <ConflictKpiRow kpis={kpis} dashboard={dashboard} loading={loading} />
+        <ConflictTrendChart conflicts={conflicts} />
+        <RecurringRiskPanel />
         <ReadinessPanel dashboard={dashboard} loading={loading} />
         <ConflictCommandCenter conflicts={conflicts} kpis={kpis} dashboard={dashboard} loading={loading} onResolved={refetch} />
 

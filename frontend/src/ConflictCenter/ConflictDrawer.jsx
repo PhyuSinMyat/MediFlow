@@ -3,6 +3,7 @@ import { Box, Drawer, IconButton, Stack, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import ConflictSummary from "./ConflictSummary.jsx";
 import RootCauseAnalysis from "./RootCauseAnalysis.jsx";
+import ResolutionPrecedent from "./ResolutionPrecedent.jsx";
 import OperationalImpact from "./OperationalImpact.jsx";
 import SmartRecommendations from "./SmartRecommendations.jsx";
 import ResolutionSimulator from "./ResolutionSimulator.jsx";
@@ -54,6 +55,7 @@ export default function ConflictDrawer({ conflict, allConflicts, onClose, onChan
           <Stack spacing={2}>
             <ConflictSummary conflict={conflict} />
             <RootCauseAnalysis conflict={conflict} />
+            <ResolutionPrecedent conflict={conflict} />
             <OperationalImpact conflict={conflict} />
             <SmartRecommendations
               conflict={conflict} candidates={candidates} allConflicts={allConflicts} loading={candidatesLoading}

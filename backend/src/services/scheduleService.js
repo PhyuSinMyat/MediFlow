@@ -2,11 +2,9 @@ import Staff from "../models/Staff.js";
 import Shift from "../models/Shift.js";
 import Meta from "../models/Meta.js";
 import Conflict from "../models/Conflict.js";
-import ConflictHistory from "../models/ConflictHistory.js";
 import { sendText, notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { detectRosterConflicts } from "./rotaConflictService.js";
-import { rankCandidates } from "./recommendationService.js";
 
 // No manual "assign shift" form and no "release" button — each staff member's
 // recurring weekly pattern (set once in the Employee Database) is projected onto
@@ -170,44 +168,15 @@ async function upsertConflict(record) {
   return true;
 }
 
-// Rest Period Breach is auto-fixed the instant it's detected — no Director
-// click required — by reassigning the second (fatigue-risk) shift to the
-// top-ranked free, same-role candidate (same ranking the manual "Auto
-// Resolve" action uses). If nobody's free, the conflict is simply left open
-// for the Director to handle manually — this never blocks or fails the scan.
-async function autoResolveRestBreach(record) {
-  const meta = record.meta;
-  try {
-    const candidates = await rankCandidates({
-      role: meta.role, date: meta.secondDate, start: meta.secondStart, end: meta.secondEnd,
-      excludeStaffIds: [meta.staffId],
-    });
-    const top = candidates[0];
-    if (!top) return;
-
-    await Shift.findOneAndUpdate({ id: meta.secondShiftId }, { staffId: top.staffId });
-    await Conflict.findOneAndUpdate(
-      { id: record.id },
-      { status: "resolved", resolvedAt: new Date(), resolvedBy: "system (auto)", resolutionAction: "auto_resolve" }
-    );
-    await ConflictHistory.create({
-      conflictId: record.id, type: record.type, staff: record.staff,
-      detectedAt: new Date(), resolvedAt: new Date(), resolvedBy: "system (auto)",
-      originalAssignment: record.staff, newAssignment: `${top.name} takes it instead (auto, ${top.score}% match)`,
-      actionTaken: "auto_resolve",
-    });
-    emitUpdate("schedule:updated");
-    emitUpdate("conflicts:updated");
-  } catch (err) {
-    console.error("❌ auto rest-breach resolve error:", err.message);
-  }
-}
-
 export async function detectConflicts() {
   const shifts = await Shift.find({ status: "scheduled" }).lean();
   const staff  = await Staff.find().lean();
   const nameOf = Object.fromEntries(staff.map((s) => [s.id, s.name]));
   const roleOf = Object.fromEntries(staff.map((s) => [s.id, s.role]));
+
+  // Only conflicts for days that haven't happened yet are actionable — see
+  // the identical rule/reasoning in rotaConflictService.js's own scan.
+  const today = todayLocalStr();
 
   const byStaff = {};
   for (const s of shifts) (byStaff[s.staffId] ??= []).push(s);
@@ -226,6 +195,8 @@ export async function detectConflicts() {
 
       const detail1 = `${a.date} ${a.start}–${a.end} · ${a.ambulance}`;
       const detail2 = `${b.date} ${b.start}–${b.end} · ${b.ambulance}`;
+
+      if (b.date <= today) continue;
 
       if (bStart < aEnd) {
         if (await upsertConflict({
@@ -251,11 +222,12 @@ export async function detectConflicts() {
             secondShiftId: b.id, secondDate: b.date, secondStart: b.start, secondEnd: b.end, secondAmbulance: b.ambulance,
           },
         };
-        const isNew = await upsertConflict(restRecord);
-        if (isNew) {
-          created++;
-          await autoResolveRestBreach(restRecord);
-        }
+        // Left open for the Director to decide — detection only ever
+        // reports what's true, it never mutates the schedule on its own.
+        // "Auto Resolve" is still available as a Director-clicked action
+        // (conflictResolutionService.resolveConflict), just never fired
+        // automatically the instant a scan finds this.
+        if (await upsertConflict(restRecord)) created++;
       }
     }
 
@@ -268,6 +240,7 @@ export async function detectConflicts() {
 
       const over = totalHours - MAX_WEEKLY_HOURS;
       const latest = weekShifts.slice().sort((a, b) => toMs(b.date, b.start) - toMs(a.date, a.start))[0];
+      if ((latest?.date || weekStart) <= today) continue;
       if (await upsertConflict({
         id: `AUTO-OT-${staffId}-${weekStart}`, type: "Overtime Breach", staff: staffName,
         ambulance: latest?.ambulance || "",
@@ -291,7 +264,12 @@ export async function detectConflicts() {
   // (set in Employee Database) can breach MAX_WEEKLY_HOURS well before it's
   // ever projected into real Shift records by Sunday night's release job.
   // Checked against the *current* week so a fixed pattern stops re-flagging
-  // the following week, same as the Shift-based check above.
+  // the following week, same as the Shift-based check above. Exempt from the
+  // "day > today" filter above (unlike every other check in this file): it's
+  // dated to thisWeekMonday as a nominal anchor, not a real incident date —
+  // it describes an ONGOING standing pattern that will keep causing overtime
+  // every week until the pattern itself is edited, not something tied to a
+  // day that already happened.
   const thisWeekMonday = mondayOf(todayLocalStr());
   let patternsScanned = 0;
   for (const s of staff) {

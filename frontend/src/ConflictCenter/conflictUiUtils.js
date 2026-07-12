@@ -1,8 +1,9 @@
 import { C } from "../theme.js";
 // Reused, not duplicated — severity's color mapping already exactly matches
-// this feature's needs (High=red/Medium=orange/Low=yellow), and
-// relativeTime is generic timestamp formatting, not Leave-domain logic.
-export { severityColor, relativeTime } from "../LeaveManagement/leaveUiUtils.js";
+// this feature's needs (High=red/Medium=orange/Low=yellow), relativeTime is
+// generic timestamp formatting, and downloadCsv is a generic export helper —
+// none of these are Leave-domain logic.
+export { severityColor, relativeTime, downloadCsv } from "../LeaveManagement/leaveUiUtils.js";
 
 export const STATUS_COLORS = { open: C.blue, resolved: C.green };
 export function statusColor(status) {

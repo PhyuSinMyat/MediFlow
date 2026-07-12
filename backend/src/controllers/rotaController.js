@@ -12,6 +12,7 @@ import { rosterToCSV } from "../../utils/rotaCsvUtils.js";
 import { queryRosterWithAI } from "../services/rotaAiService.js";
 import { triggerConflictRescan } from "../services/scheduleService.js";
 import { logDecision } from "../services/decisionLogService.js";
+import { validateRosterForPublish } from "../services/rosterValidationService.js";
 
 function parseYearMonth(source) {
   const year = parseInt(source.year, 10);
@@ -140,11 +141,29 @@ export async function clearShift(req, res) {
   }
 }
 
-// POST /api/rota/publish  { year, month }
+// GET /api/rota/validate?year=&month=
+// Constraint Validation Engine — read-only pre-publish check (driver/
+// paramedic assigned, leave respected, no duplicate shifts, weekly hours,
+// certification match, ambulance operational). Also called by publish()
+// below as the actual publish gate, so the two can never drift apart.
+export async function validate(req, res) {
+  const ym = parseYearMonth(req.query);
+  if (!ym) return res.status(400).json({ error: "Valid year and month (1-12) are required" });
+  res.json(await validateRosterForPublish(ym.year, ym.month));
+}
+
+// POST /api/rota/publish  { year, month, force? }
 // Publishes Driver + Paramedic rotas together — only then can staff see them.
+// Blocked by the Constraint Validation Engine unless every check passes, or
+// the Director explicitly overrides with force:true (still logged as such).
 export async function publish(req, res) {
   const ym = parseYearMonth(req.body);
   if (!ym) return res.status(400).json({ error: "Valid year and month (1-12) are required" });
+
+  const validation = await validateRosterForPublish(ym.year, ym.month);
+  if (!validation.readyToPublish && !req.body.force) {
+    return res.status(409).json({ error: "Schedule validation failed — see the failing checks before publishing.", validation });
+  }
 
   try {
     const result = await publishMonth({ ...ym, publishedBy: req.user?.email || req.user?.sub || "" });
@@ -154,7 +173,8 @@ export async function publish(req, res) {
       decisionType: "schedule_published",
       decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
       decidedByRole: "Operations Director",
-      reason: `Published the ${ym.month}/${ym.year} schedule (${result.published} roster document(s))`,
+      reason: `Published the ${ym.month}/${ym.year} schedule (${result.published} roster document(s))`
+        + (validation.readyToPublish ? "" : ` — OVERRIDDEN: published despite ${validation.checks.filter((c) => !c.pass).length} failing validation check(s)`),
       status: "Published",
       before: { status: "draft" },
       after: { status: "published" },

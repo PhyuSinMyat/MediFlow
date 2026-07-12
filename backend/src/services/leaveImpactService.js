@@ -21,6 +21,7 @@ import Roster from "../models/Roster.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { ambulanceForSlot, shiftForDate, findCoverForLeave, buildLeaveIndex, buildOpenConflictBlocklist } from "./rotaService.js";
 import { rankCandidates } from "./recommendationService.js";
+import { computeLeaveBalance } from "./leaveBalanceService.js";
 
 // Every roster "W" day is a fixed 10h shift (see rotaService.js's
 // shiftForDate) — mirrors ROSTER_SHIFT_HOURS in rotaService.js/rotaConflictService.js.
@@ -85,7 +86,7 @@ function baseTimeline(record) {
   return steps;
 }
 
-const POLICY_NOTES = { leaveBalance: "not-tracked", certification: "role-match-proxy" };
+const POLICY_NOTES = { leaveBalance: "tracked", certification: "role-match-proxy" };
 
 // Shared shape for every early-exit case where impact genuinely can't be
 // computed (no staff match, non-roster role, unparseable dates, or no
@@ -153,7 +154,7 @@ export async function computeLeaveImpact(record) {
       staffMatchFound: false,
       applicability: "no-staff-match",
       staff: { staffId: null, name: record.fullName, role: record.role, phone: record.phone, initials: initials(record.fullName) },
-      affectedDates: [], scheduleFound: false, slot: null, ambulance: null,
+      leaveBalance: null, affectedDates: [], scheduleFound: false, slot: null, ambulance: null,
       risk: { level: "Yellow", uncoveredRatio: null },
       recommendation: {
         decision: null,
@@ -165,11 +166,18 @@ export async function computeLeaveImpact(record) {
 
   const staff = { staffId: person.id, name: person.name, role: person.role, phone: person.phone, initials: initials(person.name) };
 
+  const dates = parseLeaveDates(record.leaveDates).sort();
+  // Balance year follows the leave itself when its dates parse (a request
+  // spanning a year boundary is attributed to its first day), falling back
+  // to submission year only when the dates couldn't be parsed at all.
+  const balanceYear = dates[0] ? Number(dates[0].slice(0, 4)) : new Date(record.submittedAt).getFullYear();
+  const leaveBalance = await computeLeaveBalance({ phone: person.phone, year: balanceYear });
+
   if (person.role !== "Driver" && person.role !== "Paramedic") {
     return degraded(record, {
       staffMatchFound: true,
       applicability: "not-roster-tracked",
-      staff, affectedDates: [], scheduleFound: false, slot: null, ambulance: null,
+      staff, leaveBalance, affectedDates: [], scheduleFound: false, slot: null, ambulance: null,
       risk: { level: "Yellow", uncoveredRatio: null },
       recommendation: {
         decision: null,
@@ -179,12 +187,11 @@ export async function computeLeaveImpact(record) {
     });
   }
 
-  const dates = parseLeaveDates(record.leaveDates).sort();
   if (!dates.length) {
     return degraded(record, {
       staffMatchFound: true,
       applicability: "unparseable-dates",
-      staff, affectedDates: [], scheduleFound: false, slot: null, ambulance: null,
+      staff, leaveBalance, affectedDates: [], scheduleFound: false, slot: null, ambulance: null,
       risk: { level: "Yellow", uncoveredRatio: null },
       recommendation: {
         decision: null,
@@ -297,7 +304,7 @@ export async function computeLeaveImpact(record) {
     return degraded(record, {
       staffMatchFound: true,
       applicability: "schedule-not-generated",
-      staff, affectedDates: dates, scheduleFound: false, slot: null, ambulance: null,
+      staff, leaveBalance, affectedDates: dates, scheduleFound: false, slot: null, ambulance: null,
       risk: { level: "Yellow", uncoveredRatio: null },
       recommendation: {
         decision: null,
@@ -469,7 +476,7 @@ export async function computeLeaveImpact(record) {
 
   return {
     requestId: record.id, status: record.status, coverageStatus: record.coverageStatus,
-    staff, staffMatchFound: true, applicability: "roster-tracked",
+    staff, leaveBalance, staffMatchFound: true, applicability: "roster-tracked",
     leaveType: record.leaveType, leaveDates: record.leaveDates, ambulanceClaimed: record.ambulance,
     mcDocument: record.mcDocument, mcVerification: record.mcVerification,
     affectedDates: dates, scheduleFound: true, slot, ambulance,
