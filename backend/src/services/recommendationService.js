@@ -12,6 +12,7 @@ import Roster from "../models/Roster.js";
 import LeaveRequest from "../models/LeaveRequest.js";
 import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
+import { ambulanceForSlot } from "./rotaService.js";
 
 // This app's real rosters routinely run staff 40-50h/week (4-5 shifts of
 // 10h) without that alone being an Overtime Breach (a separate 44h
@@ -162,5 +163,64 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
     });
   }
 
-  return scored.sort((a, b) => b.score - a.score).slice(0, limit);
+  // Unavailable candidates (on approved leave, already overlapping a shift,
+  // or already rostered elsewhere that day) are never suggested as a fill-in
+  // — Smart Recommendations is a pick-one-of-these list, and someone who
+  // can't actually take the shift shouldn't be a pickable option on it, not
+  // just a lower-scored one. availability is still visible in staff
+  // availability lookups (getStaffAvailability below) — this filter is
+  // specific to recommending them for a shift.
+  return scored.filter((c) => c.available).sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+// Every staff member's real availability on a single date, read straight
+// from the Monthly Schedule (Roster) + approved leave — for the "Log a
+// Conflict Manually" dialog's staff picker, so it shows who's actually free
+// instead of a blind free-text field with no connection to the real
+// schedule. Deliberately NOT ranked/scored (that's rankCandidates' job when
+// filling a specific vacant role) — this just answers "where is this person
+// today, if anywhere", for every role, including ones the roster doesn't
+// track at all (EMT etc.), which are reported as such rather than guessed.
+export async function getStaffAvailability(date) {
+  const staffList = await Staff.find().lean();
+  const [year, month] = date.split("-").map(Number);
+
+  const [driverDoc, paramedicDoc] = await Promise.all([
+    Roster.findOne({ year, month, role: "Driver" }).lean(),
+    Roster.findOne({ year, month, role: "Paramedic" }).lean(),
+  ]);
+  const rosterByRole = { Driver: driverDoc, Paramedic: paramedicDoc };
+
+  const approvedLeave = await LeaveRequest.find({ status: "approved" }).lean();
+  const onLeaveToday = new Set();
+  for (const req of approvedLeave) {
+    const person = staffList.find((p) => String(p.phone).replace(/\D/g, "") === String(req.phone).replace(/\D/g, ""));
+    if (person && parseLeaveDates(req.leaveDates).includes(date)) onLeaveToday.add(person.id);
+  }
+
+  function workingAmbulance(staffId, role) {
+    const doc = rosterByRole[role];
+    const row = doc?.roster.find((r) => r.date === date);
+    if (!doc || !row) return null;
+    for (let n = 1; n <= 9; n++) {
+      const key = "D" + n;
+      if (row[key] === "W" && doc.slotMap?.[key]?.staffId === staffId) return ambulanceForSlot(n);
+      if (row.subs?.[key]?.staffId === staffId) return ambulanceForSlot(n);
+    }
+    return null;
+  }
+
+  return staffList.map((s) => {
+    if (s.role !== "Driver" && s.role !== "Paramedic") {
+      return { staffId: s.id, name: s.name, role: s.role, available: null, detail: "Not tracked by the Monthly Schedule" };
+    }
+    if (onLeaveToday.has(s.id)) {
+      return { staffId: s.id, name: s.name, role: s.role, available: false, detail: "On approved leave" };
+    }
+    const ambulance = workingAmbulance(s.id, s.role);
+    if (ambulance) {
+      return { staffId: s.id, name: s.name, role: s.role, available: false, detail: `Rostered on ${ambulance}` };
+    }
+    return { staffId: s.id, name: s.name, role: s.role, available: true, detail: "Free" };
+  });
 }

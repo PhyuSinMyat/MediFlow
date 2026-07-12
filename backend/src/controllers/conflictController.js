@@ -4,10 +4,12 @@ import Staff from "../models/Staff.js";
 import { detectConflicts, triggerConflictRescan } from "../services/scheduleService.js";
 import { detectRosterConflicts } from "../services/rotaConflictService.js";
 import { resolveConflict, ACTIONS_BY_TYPE } from "../services/conflictResolutionService.js";
-import { rankCandidates } from "../services/recommendationService.js";
+import { rankCandidates, getStaffAvailability } from "../services/recommendationService.js";
 import { priorityRank } from "../services/conflictPriorityService.js";
 import { rootCause, operationalImpact } from "../services/conflictInsightService.js";
 import { logDecision, staffTypeByName } from "../services/decisionLogService.js";
+import { computeRecurringRisks, findResolutionPrecedents } from "../services/conflictRiskService.js";
+import { computeSla } from "../services/conflictSlaService.js";
 
 // Which meta field holds this conflict's staff-member ROLE (Driver/
 // Paramedic/EMT) — varies by type since each hazard class's meta shape is
@@ -23,13 +25,14 @@ const STAFF_TYPE_META_FIELD = {
 };
 
 // Adds `staffType` (Driver/Paramedic/EMT), `priorityRank` (Smart
-// Prioritisation, lower = more urgent), and `insight` (root cause +
-// operational impact) to each conflict for the Conflict Intelligence
-// Center's table/drawer — additive fields only, so this stays a
-// backward-compatible enrichment of the existing list response rather than
-// a new endpoint. The drawer needs no separate detail fetch: the row object
-// already loaded by the table carries everything it shows, same convention
-// the existing (App.jsx) Conflict Detection tab's View Details drawer uses.
+// Prioritisation, lower = more urgent), `insight` (root cause + operational
+// impact), and `sla` (aging/breach status, conflictSlaService.js) to each
+// conflict for the Conflict Intelligence Center's table/drawer — additive
+// fields only, so this stays a backward-compatible enrichment of the
+// existing list response rather than a new endpoint. The drawer needs no
+// separate detail fetch: the row object already loaded by the table carries
+// everything it shows, same convention the existing (App.jsx) Conflict
+// Detection tab's View Details drawer uses.
 async function enrichConflicts(conflicts) {
   const staffList = await Staff.find().lean();
   const roleByName = Object.fromEntries(staffList.map((s) => [s.name, s.role]));
@@ -42,6 +45,7 @@ async function enrichConflicts(conflicts) {
       staffType,
       priorityRank: priorityRank(c),
       insight: { rootCause: rootCause(c), operationalImpact: operationalImpact(c) },
+      sla: computeSla(c),
     };
   });
 }
@@ -101,14 +105,28 @@ export async function kpis(req, res) {
       .map((c) => `${c.ambulance || c.staff}-${c.date}`)
   );
 
+  // Open conflicts past their severity-scaled SLA threshold (see
+  // conflictSlaService.js) — an "aging incidents" signal on top of the
+  // existing severity/upcoming-risk tiles.
+  const slaBreaches = openConflicts.filter((c) => computeSla(c).breached).length;
+
   res.json({
     activeConflicts,
     criticalConflicts,
     resolvedToday,
     avgResolutionMinutes,
     upcomingHighRiskShifts: upcomingKeys.size,
+    slaBreaches,
     windowDays: 30, // scope of avgResolutionMinutes, so the UI can label it honestly
   });
+}
+
+// GET /api/conflicts/recurring-risks — staff/conflict-type combinations
+// that have recurred 3+ times in the last 30 days, so the Director sees a
+// chronic pattern (e.g. the same person hitting Rest Period Breach every
+// week) instead of only ever reacting to isolated incidents.
+export async function recurringRisks(req, res) {
+  res.json(await computeRecurringRisks());
 }
 
 // Scans both hazard sources: recurring weekly Shift assignments, and the
@@ -126,12 +144,15 @@ export async function scan(req, res) {
 
   const scanned = shiftResult.scanned + rosterResult.scanned;
   const newConflicts = shiftResult.newConflicts + rosterResult.newConflicts;
+  const cleared = rosterResult.cleared || 0;
+
+  const parts = [];
+  if (newConflicts > 0) parts.push(`${newConflicts} new conflict(s) found (${shiftResult.newConflicts} from shifts, ${rosterResult.newConflicts} from the ${month}/${year} monthly schedule)`);
+  if (cleared > 0) parts.push(`${cleared} stale conflict(s) auto-cleared — the schedule changed since they were detected`);
 
   res.json({
-    message: newConflicts > 0
-      ? `Scan complete — ${newConflicts} new conflict(s) found (${shiftResult.newConflicts} from shifts, ${rosterResult.newConflicts} from the ${month}/${year} monthly schedule).`
-      : `Scan complete — no new conflicts found across ${scanned} record(s).`,
-    scanned, newConflicts,
+    message: parts.length ? `Scan complete — ${parts.join("; ")}.` : `Scan complete — no new conflicts found across ${scanned} record(s).`,
+    scanned, newConflicts, cleared,
   });
 }
 
@@ -140,6 +161,17 @@ export async function create(req, res) {
   const record = { id: `C-${Date.now()}`, type, staff, ambulance: ambulance || "", shift1, shift2, date, severity, status: "open" };
   await Conflict.create(record);
   res.json(record);
+}
+
+// GET /api/conflicts/staff-availability?date= — every staff member's real
+// availability on that date, read from the Monthly Schedule + approved
+// leave (recommendationService.getStaffAvailability). Backs the "Log a
+// Conflict Manually" dialog's staff picker so it reflects the real
+// schedule instead of a free-text field with no connection to it.
+export async function staffAvailability(req, res) {
+  const { date } = req.query || {};
+  if (!date) return res.status(400).json({ error: "date is required" });
+  res.json(await getStaffAvailability(date));
 }
 
 // PUT /api/conflicts/:id — plain field/status editor (manual edits, reopen).
@@ -204,6 +236,14 @@ export async function actions(req, res) {
   const conflict = await Conflict.findOne({ id: req.params.id }).lean();
   if (!conflict) return res.status(404).json({ error: "Conflict not found" });
   res.json({ actions: ACTIONS_BY_TYPE[conflict.type] || [] });
+}
+
+// GET /api/conflicts/:id/precedents — Resolution Precedent: how the same
+// (staff, type) pair was resolved the last few times, from ConflictHistory.
+export async function precedents(req, res) {
+  const conflict = await Conflict.findOne({ id: req.params.id }).lean();
+  if (!conflict) return res.status(404).json({ error: "Conflict not found" });
+  res.json(await findResolutionPrecedents({ staff: conflict.staff, type: conflict.type }, conflict.id));
 }
 
 // GET /api/conflicts/:id/recommendations — Smart Recommendation Engine:

@@ -23,10 +23,13 @@ const conflictFields = {
 router.get("/", conflictController.list);
 router.get("/kpis", conflictController.kpis);
 router.get("/history", conflictController.history);
+router.get("/recurring-risks", conflictController.recurringRisks);
+router.get("/staff-availability", conflictController.staffAvailability);
 router.post("/scan", conflictController.scan);
 router.post("/", validateBody(conflictFields), conflictController.create);
 router.get("/:id/actions", conflictController.actions);
 router.get("/:id/recommendations", conflictController.recommendations);
+router.get("/:id/precedents", conflictController.precedents);
 router.post("/:id/resolve", validateBody({
   action:  { required: true, type: "string" },
   staffId: { required: false, type: "string" },

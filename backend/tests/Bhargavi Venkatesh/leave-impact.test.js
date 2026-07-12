@@ -51,6 +51,13 @@ function leaveRecord(overrides = {}) {
 }
 
 before(async () => {
+  // Belt-and-suspenders: re-delete right before connecting, in case a future
+  // import added above ever transitively pulls in config/env.js (whose
+  // dotenv.config() call would repopulate these from the real .env file —
+  // see conflict-detection.test.js's before() for the exact mechanism that
+  // bit that file).
+  delete process.env.MONGODB_URI
+  delete process.env.MONGO_URI
   await connectDB()
 })
 

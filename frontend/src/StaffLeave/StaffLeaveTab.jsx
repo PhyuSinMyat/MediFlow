@@ -423,6 +423,7 @@ export default function StaffLeaveTab({ staff }) {
     setSubmitting(false);
     if (res?.error) { showToast(res.error, "error"); return; }
     showToast("Leave request submitted successfully. Waiting for approval.", "success");
+    if (res.warning) showToast(res.warning, "error");
     try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     setForm(BLANK_FORM);
     setMcFile(null);

@@ -49,6 +49,7 @@ router.put(
   }),
   rotaController.clearShift
 );
+router.get("/validate", rotaController.validate);
 router.post("/publish", rotaController.publish);
 router.get("/csv", rotaController.downloadCsv);
 router.post("/query-ai", rotaController.queryAi);

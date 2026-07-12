@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Box, Drawer, IconButton, LinearProgress, Stack, Typography } from "@mui/material";
+import { Box, Drawer, IconButton, LinearProgress, Stack, TablePagination, Typography } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import DecisionFilters from "./DecisionFilters.jsx";
 import DecisionTimelineItem from "./DecisionTimelineItem.jsx";
@@ -14,7 +14,7 @@ const DEFAULT_FILTERS = { type: "all", dateFrom: "", dateTo: "", employee: "", s
 // still flows through MUI's Drawer portal), so it doesn't need its own.
 export default function DecisionHistoryDrawer({ open, onClose }) {
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
-  const { decisions, loading } = useDecisionHistory(filters, open);
+  const { decisions, total, loading, page, pageSize, setPage, setPageSize } = useDecisionHistory(filters, open);
 
   return (
     <Drawer
@@ -41,6 +41,14 @@ export default function DecisionHistoryDrawer({ open, onClose }) {
             <DecisionTimelineItem key={d.id} decision={d} isLast={i === decisions.length - 1} />
           ))}
         </Stack>
+
+        {total > 0 && (
+          <TablePagination
+            component="div" count={total} page={page} onPageChange={(e, p) => setPage(p)}
+            rowsPerPage={pageSize} onRowsPerPageChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
+            rowsPerPageOptions={[10, 25, 50, 100]}
+          />
+        )}
       </Box>
     </Drawer>
   );

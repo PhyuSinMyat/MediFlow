@@ -27,6 +27,10 @@ const leaveRequestSchema = new mongoose.Schema({
   rejectedAt:  { type: Date, default: null },
   coverageArrangedAt: { type: Date, default: null },
   reason:      { type: String, default: null },
+  // Soft-delete — "Delete" in the UI archives rather than erasing, since
+  // these are HR/medical records that need to stay in the audit trail.
+  archived:    { type: Boolean, default: false, index: true },
+  archivedAt:  { type: Date, default: null },
 });
 
 export default mongoose.model("LeaveRequest", leaveRequestSchema);
