@@ -2214,6 +2214,123 @@ function getDayCrews(dateStr, myAmbulance) {
   return others.map((amb, i) => ({ ambulance: amb, members: CREW_PAIRS[(seed + i * 2) % CREW_PAIRS.length] }));
 }
 
+/* ── Paramedic Dashboard: hero area helpers ──
+   Pure presentation logic layered on top of the existing SCHEDULE/shiftMeta
+   data — nothing here changes how shifts/leave are fetched or computed. */
+// Same "Good morning/afternoon/evening" bucketing as StaffLeave/
+// StaffLeaveTab.jsx's timeGreeting() — duplicated locally rather than
+// imported (same reasoning as that file's other duplicated primitives,
+// e.g. LeaveTypeTable.jsx's identityColorFor).
+function heroGreeting() {
+  const h = new Date().getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+// Derives today's duty badge from whatever SCHEDULE already has for today +
+// the current time of day — five states the Director-side StatusPill
+// palette already covers (green/blue/purple/grey/red).
+function dutyStatusFor(todayEntry) {
+  if (!todayEntry) return { label: "Available for Duty", color: C.green, icon: "🟢" };
+  if (todayEntry.type === "leave_approved") return { label: "On Leave", color: C.purple, icon: "🟣" };
+  if (todayEntry.type === "leave_pending")  return { label: "Unavailable", color: C.red, icon: "🔴" };
+  if (todayEntry.type === "work") {
+    const [startStr, endStr] = shiftMeta(todayEntry.type).time.split(" – ");
+    const toMins = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+    const nowMins = new Date().getHours() * 60 + new Date().getMinutes();
+    const onDutyNow = nowMins >= toMins(startStr) && nowMins < toMins(endStr);
+    return onDutyNow ? { label: "On Duty", color: C.blue, icon: "🔵" } : { label: "Off Duty", color: C.muted, icon: "⚪" };
+  }
+  return { label: "Off Duty", color: C.muted, icon: "⚪" };
+}
+
+function shiftTypeLabel(timeStr) {
+  const startH = Number(timeStr.split(" – ")[0].split(":")[0]);
+  return (startH >= 18 || startH < 5) ? "Night Shift" : "Day Shift";
+}
+
+function daysUntilLabel(dateStr) {
+  const today0 = new Date(); today0.setHours(0, 0, 0, 0);
+  const target = new Date(dateStr + "T00:00:00");
+  const diffDays = Math.round((target - today0) / 86400000);
+  if (diffDays <= 0) return "Starts today";
+  if (diffDays === 1) return "Starts tomorrow";
+  return `Starts in ${diffDays} days`;
+}
+
+// Premium hero card: personal greeting/location on the left, an
+// operational summary (current duty status + next shift) on the right.
+// Desktop = two columns; mobile/tablet stacks Greeting -> Status -> Next
+// Shift via the grid-template-areas swap in the injected <style> below.
+function StaffDashboardHero({ staff, todayEntry, nextDate, nextShift }) {
+  const duty = dutyStatusFor(todayEntry);
+  const firstName = (staff.name || "there").split(" ")[0];
+  const todayLabel = new Date().toLocaleDateString("en-SG", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  return (
+    <Card g={G.indigo} style={{ padding: "28px 32px", marginBottom: 20 }}>
+      <style>{`
+        .staff-hero-grid {
+          display: grid;
+          grid-template-columns: 1.15fr 1fr;
+          grid-template-areas: "greet status" "greet nextshift";
+          column-gap: 40px;
+          row-gap: 20px;
+        }
+        .staff-hero-status { padding-left: 28px; border-left: 1px solid ${C.border}; }
+        .staff-hero-nextshift { padding-left: 28px; border-left: 1px solid ${C.border}; }
+        @media (max-width: 860px) {
+          .staff-hero-grid { grid-template-columns: 1fr; grid-template-areas: "greet" "status" "nextshift"; row-gap: 22px; }
+          .staff-hero-status, .staff-hero-nextshift { padding-left: 0; border-left: none; border-top: 1px solid ${C.border}; padding-top: 18px; }
+        }
+      `}</style>
+      <div className="staff-hero-grid">
+        <div style={{ gridArea: "greet", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+          <div style={{ fontSize: 26, fontWeight: 800, color: C.text, marginBottom: 10, lineHeight: 1.25 }}>
+            {heroGreeting()}, {firstName} 👋
+          </div>
+          <div style={{ fontSize: 13.5, color: C.sub, marginBottom: 6 }}>{todayLabel}</div>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13.5, color: C.sub, fontWeight: 600 }}>
+            📍 {staff.station}
+          </div>
+        </div>
+
+        <div className="staff-hero-status" style={{ gridArea: "status" }}>
+          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700, marginBottom: 10 }}>Current Status</div>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "8px 16px", borderRadius: 999, background: `${duty.color}14`, border: `1px solid ${duty.color}35`, color: duty.color, fontSize: 14, fontWeight: 700 }}>
+            <span>{duty.icon}</span>{duty.label}
+          </span>
+        </div>
+
+        <div className="staff-hero-nextshift" style={{ gridArea: "nextshift" }}>
+          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700, marginBottom: 10 }}>Next Shift</div>
+          {nextShift ? (
+            <>
+              <div style={{ fontSize: 16, fontWeight: 800, color: C.indigo, marginBottom: 10 }}>{daysUntilLabel(nextDate)}</div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.text, fontWeight: 600 }}>
+                  <span style={{ display: "inline-flex", color: C.indigo }}>{KPI_ICONS.calendar}</span>
+                  {new Date(nextDate + "T00:00:00").toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.sub }}>
+                  <span style={{ display: "inline-flex", color: C.indigo }}>{KPI_ICONS.clock}</span>
+                  {shiftMeta(nextShift.type).time.replace(" – ", " - ")}
+                </div>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <Badge label={shiftTypeLabel(shiftMeta(nextShift.type).time)} color={C.indigo} />
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: 13, color: C.muted }}>No upcoming shifts scheduled.</div>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 /* ── Paramedic: Dashboard tab ── */
 function PaDashboardTab({ staff }) {
   const today = new Date();
@@ -2227,9 +2344,12 @@ function PaDashboardTab({ staff }) {
   const apvLeave   = Object.values(SCHEDULE).filter(v=>v.type==="leave_approved").length;
   const pendLeave  = Object.values(SCHEDULE).filter(v=>v.type==="leave_pending").length;
   const remainAL   = 14 - apvLeave;
+  const todayEntry = SCHEDULE[dateKey(today.getFullYear(), today.getMonth(), today.getDate())];
 
   return (
     <>
+      <StaffDashboardHero staff={staff} todayEntry={todayEntry} nextDate={nextDate} nextShift={nextShift} />
+
       <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:20 }}>
         {/* Next shift */}
         <Card g={G.indigo} style={{ padding:"22px 24px" }}>
