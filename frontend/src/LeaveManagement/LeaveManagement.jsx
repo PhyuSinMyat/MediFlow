@@ -62,6 +62,12 @@ export default function LeaveManagement() {
     showToast(res.message || "Leave request rejected.", "success");
     fetchRequests();
   }
+  async function confirmCoverage(id) {
+    const res = await http.post(`/api/leave/${id}/coverage`);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Coverage marked as arranged.", "success");
+    fetchRequests();
+  }
   async function deleteRequest(id) {
     if (!confirm("Delete this leave request record permanently?")) return;
     const res = await http.del(`/api/leave/${id}`);
@@ -97,7 +103,7 @@ export default function LeaveManagement() {
       <LeaveRequestTable
         requests={requests} loading={loading} search={search} onSearchChange={setSearch}
         onRefresh={fetchRequests} onApprove={approve} onReject={setRejectId} onDelete={deleteRequest}
-        onSelect={setSelectedId}
+        onSelect={setSelectedId} onConfirmCoverage={confirmCoverage}
       />
 
       {rejectId && (

@@ -10,7 +10,7 @@ const decisionLogSchema = new mongoose.Schema({
   decisionType:     {
     type: String, required: true, index: true,
     enum: [
-      "leave_approved", "leave_rejected", "replacement_assigned", "conflict_resolved",
+      "leave_approved", "leave_rejected", "leave_coverage_arranged", "replacement_assigned", "conflict_resolved",
       "schedule_published", "schedule_optimised", "manual_shift_swap", "emergency_assignment",
     ],
   },

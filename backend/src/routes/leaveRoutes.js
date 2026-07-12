@@ -17,6 +17,9 @@ router.get("/:id/impact", requireRole("director"), leaveController.impact);
 router.post("/", leaveController.create);
 router.post("/approve/:id", requireRole("director"), leaveController.approve);
 router.post("/reject/:id",  requireRole("director"), leaveController.reject);
+// Director confirms replacement coverage has been lined up for an already-
+// approved request (see coverageStatus on the LeaveRequest model).
+router.post("/:id/coverage", requireRole("director"), leaveController.confirmCoverage);
 router.delete("/:id",       requireRole("director"), leaveController.remove);
 
 export default router;

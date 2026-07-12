@@ -8,6 +8,7 @@ import { C } from "../theme.js";
 export const DECISION_TYPE_LABELS = {
   leave_approved: "Leave Approved",
   leave_rejected: "Leave Rejected",
+  leave_coverage_arranged: "Coverage Arranged",
   replacement_assigned: "Replacement Assigned",
   conflict_resolved: "Conflict Resolved",
   schedule_published: "Schedule Published",
@@ -22,6 +23,7 @@ export function decisionTypeLabel(type) {
 export const DECISION_TYPE_COLORS = {
   leave_approved: C.green,
   leave_rejected: C.red,
+  leave_coverage_arranged: C.teal,
   replacement_assigned: C.indigo,
   conflict_resolved: C.blue,
   schedule_published: C.purple,

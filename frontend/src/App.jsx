@@ -3,8 +3,10 @@ import { io } from "socket.io-client";
 import http, { BASE } from "./http.js";
 import { showToast } from "./toast.js";
 import LeaveManagement from "./LeaveManagement/LeaveManagement.jsx";
+import LeaveTypeManagement from "./LeaveTypeManagement/LeaveTypeManagement.jsx";
 import ConflictCenter from "./ConflictCenter/ConflictCenter.jsx";
 import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
+import StaffLeaveTab from "./StaffLeave/StaffLeaveTab.jsx";
 
 // Single shared socket instance. In local dev BASE is empty, so this connects
 // to the page's own origin, which the Vite dev-server proxy (see
@@ -15,7 +17,10 @@ import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
 export const socket = io(BASE || undefined, { path: "/socket.io", autoConnect: true });
 
 /* ── Light theme: white background + indigo accents ── */
-const C = {
+// C/G/SCard/Badge/TH/TD are exported so extracted feature modules (e.g.
+// StaffLeave/StaffLeaveTab.jsx) can reuse the same hand-rolled UI kit instead
+// of forking a second copy — same cross-import already used for `socket`.
+export const C = {
   bg:       "#f5f5ff",
   sidebar:  "#1e1b4b",
   sidebarB: "#17144a",
@@ -37,7 +42,7 @@ const C = {
   white:    "#ffffff",
 };
 
-const G = {
+export const G = {
   indigo:     "linear-gradient(135deg,#6366f1,#8b5cf6)",
   indigoSoft: "linear-gradient(135deg,#818cf8,#a78bfa)",
   teal:       "linear-gradient(135deg,#0d9488,#16a34a)",
@@ -61,7 +66,7 @@ function Card({ g=G.indigo, style={}, children }) {
     </div>
   );
 }
-function SCard({ title, sub, g=G.indigo, children }) {
+export function SCard({ title, sub, g=G.indigo, children }) {
   return (
     <Card g={g} style={{ padding:"22px 24px",marginBottom:20 }}>
       {title && <div style={{ fontSize:15,fontWeight:700,color:C.text,marginBottom:sub?4:14 }}>{title}</div>}
@@ -70,11 +75,11 @@ function SCard({ title, sub, g=G.indigo, children }) {
     </Card>
   );
 }
-function Badge({ label, color }) {
+export function Badge({ label, color }) {
   return <span style={{ display:"inline-block",padding:"3px 10px",borderRadius:20,fontSize:11,fontWeight:600,color,background:`${color}18`,border:`1px solid ${color}40` }}>{label}</span>;
 }
-const TH = { color:C.muted,fontWeight:500,fontSize:11,textTransform:"uppercase",letterSpacing:"0.06em",padding:"8px 14px",textAlign:"left",borderBottom:`1px solid ${C.border}` };
-const TD = { padding:"12px 14px",borderBottom:`1px solid ${C.border}`,color:C.sub,fontSize:13 };
+export const TH = { color:C.muted,fontWeight:500,fontSize:11,textTransform:"uppercase",letterSpacing:"0.06em",padding:"8px 14px",textAlign:"left",borderBottom:`1px solid ${C.border}` };
+export const TD = { padding:"12px 14px",borderBottom:`1px solid ${C.border}`,color:C.sub,fontSize:13 };
 
 /* ═══════════════════════════════
    LOGIN PAGE
@@ -198,6 +203,7 @@ const TABS = [
   { id:"scheduler",  label:"Auto Scheduler" },
   { id:"monthly",    label:"Monthly Schedule" },
   { id:"leave",      label:"Leave & Emergency" },
+  { id:"leaveTypes", label:"Leave Types" },
   { id:"conflicts",  label:"Conflict Detection" },
   { id:"employees",  label:"Employee Database" },
 ];
@@ -1964,9 +1970,9 @@ function DashboardShell({ user, onLogout }) {
   const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
   const [conflictDeepLinkId, setConflictDeepLinkId] = useState(null);
-  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
-  const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
-  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
+  const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",leaveTypes:"Leave Types",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
+  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Configure which leave types staff can apply for, and how many days each allows per year",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
 
   return (
     <div style={{ display:"flex",height:"100vh",background:C.bg,fontFamily:"'Inter','Segoe UI',sans-serif",color:C.text,overflow:"hidden" }} onClick={()=>setShowSignOut(false)}>
@@ -2280,219 +2286,6 @@ function PaDashboardTab({ staff }) {
   );
 }
 
-/* ── Paramedic: Apply for Leave tab ── */
-const LEAVE_TYPES = [
-  { icon:"🤒",label:"Medical Leave",  desc:"For illness or injury that requires rest and recovery time.",       req:"MC required",         col:C.red    },
-  { icon:"🏖️",label:"Annual Leave",   desc:"Planned time off for rest, travel, or personal matters.",            req:"14 days / year",      col:C.indigo },
-  { icon:"🚨",label:"Emergency Leave",desc:"Urgent, unplanned situations that need immediate time off.",         req:"Notify ASAP",         col:C.orange },
-  { icon:"📄",label:"Unpaid Leave",   desc:"Additional leave beyond your entitlement, taken without pay.",       req:"Director approval",  col:C.muted  },
-];
-
-const LEAVE_CHECKLIST = [
-  "Know your exact leave date(s) before you start — a single date or a range like \"10–12 Jul 2026\".",
-  "Have your Ambulance ID on hand (e.g. AMB-01).",
-  "For Medical Leave, have a photo or PDF of your MC ready to upload.",
-  "Leave can only be applied for dates within 2026.",
-  "You'll get a WhatsApp notification once the Operations Director reviews your request.",
-];
-
-function readFileAsBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload  = () => resolve(String(reader.result).split(",")[1] || "");
-    reader.onerror = () => reject(new Error("Could not read file"));
-    reader.readAsDataURL(file);
-  });
-}
-
-const BLANK_LEAVE_FORM = { leaveDates:"", ambulance:"", leaveType:"Medical Leave" };
-
-/* ── Paramedic: Apply for Leave tab ── */
-function PaLeaveTab({ staff }) {
-  const [myRequests, setMyRequests] = useState([]);
-  const [loading, setLoading]       = useState(true);
-  const [form, setForm]             = useState(BLANK_LEAVE_FORM);
-  const [mcFile, setMcFile]         = useState(null); // { base64, mimeType, name } or null
-  const [submitting, setSubmitting] = useState(false);
-
-  function fetchMyRequests() {
-    const myPhone = (staff.phone || "").replace(/\D/g, "");
-    if (!myPhone) { setMyRequests([]); setLoading(false); return; } // staff record still loading / no phone on file
-    setLoading(true);
-    http.get("/api/leave")
-      .then(data => setMyRequests(data.filter(r => r.phone === myPhone)))
-      .finally(() => setLoading(false));
-  }
-  useEffect(fetchMyRequests, [staff.phone]);
-
-  async function handleMcFileChange(e) {
-    const file = e.target.files?.[0];
-    if (!file) { setMcFile(null); return; }
-    try {
-      const base64 = await readFileAsBase64(file);
-      setMcFile({ base64, mimeType: file.type, name: file.name });
-    } catch {
-      showToast("Couldn't read that file — please try again.", "error");
-    }
-  }
-
-  async function submitLeave(e) {
-    e.preventDefault();
-    if (!form.leaveDates.trim() || !form.ambulance.trim()) {
-      showToast("Please fill in leave date(s) and Ambulance ID.", "error");
-      return;
-    }
-    if (form.leaveType === "Medical Leave" && !mcFile) {
-      showToast("Please upload your MC for Medical Leave.", "error");
-      return;
-    }
-    setSubmitting(true);
-    const body = { ...form };
-    if (mcFile) { body.mcDocumentBase64 = mcFile.base64; body.mcDocumentMimeType = mcFile.mimeType; }
-    const res = await http.post("/api/leave", body);
-    setSubmitting(false);
-    if (res?.error) { showToast(res.error, "error"); return; }
-    showToast(`Leave request ${res.record?.id || ""} submitted.`, "success");
-    setForm(BLANK_LEAVE_FORM);
-    setMcFile(null);
-    fetchMyRequests();
-  }
-
-  const statusColor = { pending: C.yellow, approved: C.green, rejected: C.red };
-  const verificationLabel = { verified:"Verified", flagged:"Flagged", unverified:"Unverified" };
-  const verificationColor = { verified:C.green, flagged:C.red, unverified:C.yellow };
-  const inp = { background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none",boxSizing:"border-box" };
-
-  return (
-    <>
-      <SCard title="📝 Apply for Leave Online" sub="Submit directly here, or via WhatsApp below — both land in the same queue for the Operations Director" g={G.indigo}>
-        <form onSubmit={submitLeave} style={{ display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end" }}>
-          <div style={{ flex:"1 1 200px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Leave Date(s)</label>
-            <input value={form.leaveDates} onChange={e=>setForm(f=>({...f,leaveDates:e.target.value}))}
-              placeholder="e.g. 10 Jul 2026 or 10–12 Jul 2026" style={{ ...inp,width:"100%" }} required />
-          </div>
-          <div style={{ flex:"1 1 140px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Ambulance ID</label>
-            <input value={form.ambulance} onChange={e=>setForm(f=>({...f,ambulance:e.target.value}))}
-              placeholder="AMB-01" style={{ ...inp,width:"100%" }} required />
-          </div>
-          <div style={{ flex:"1 1 160px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Leave Type</label>
-            <select value={form.leaveType} onChange={e=>setForm(f=>({...f,leaveType:e.target.value}))} style={{ ...inp,width:"100%" }}>
-              {LEAVE_TYPES.map(t=><option key={t.label} value={t.label}>{t.label}</option>)}
-            </select>
-          </div>
-          <div style={{ flex:"1 1 200px" }}>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>
-              MC Upload{form.leaveType==="Medical Leave" ? " (required)" : " (Medical Leave only)"}
-            </label>
-            <input type="file" accept="image/*,.pdf" onChange={handleMcFileChange} disabled={form.leaveType!=="Medical Leave"}
-              style={{ ...inp,width:"100%",padding:"7px 10px",opacity:form.leaveType!=="Medical Leave"?0.5:1 }} />
-          </div>
-          <button type="submit" disabled={submitting} style={{ padding:"10px 22px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer",flexShrink:0 }}>
-            {submitting ? "Submitting..." : "Submit Request"}
-          </button>
-        </form>
-      </SCard>
-
-      <div style={{ background:G.heroBg,borderRadius:14,padding:"26px 32px",marginBottom:20,position:"relative",overflow:"hidden" }}>
-        <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:14,marginBottom:18 }}>
-          <div style={{ display:"flex",alignItems:"center",gap:14 }}>
-            <div style={{ width:48,height:48,borderRadius:12,background:"rgba(255,255,255,0.12)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0 }}>💬</div>
-            <div>
-              <div style={{ fontSize:16,fontWeight:700,color:"#ffffff",marginBottom:4 }}>Prefer WhatsApp?</div>
-              <div style={{ fontSize:12.5,color:"rgba(255,255,255,0.55)",lineHeight:1.6 }}>
-                Message our bot and type <strong style={{ color:"#ffffff" }}>leave</strong> to start your application — it'll walk you through the same steps below.
-              </div>
-            </div>
-          </div>
-          <a href="https://wa.me/15556435278" target="_blank" rel="noreferrer" style={{ display:"inline-flex",alignItems:"center",gap:8,padding:"10px 22px",borderRadius:10,background:"rgba(255,255,255,0.15)",border:"1px solid rgba(255,255,255,0.25)",color:"#fff",fontWeight:700,fontSize:13,textDecoration:"none",flexShrink:0 }}>
-            💬 Open WhatsApp
-          </a>
-        </div>
-        <div style={{ display:"grid",gridTemplateColumns:"repeat(6, 1fr)",gap:10 }}>
-          {[
-            ["1","Full Name"],
-            ["2","Role"],
-            ["3","Leave Date(s)"],
-            ["4","Ambulance ID"],
-            ["5","Leave Type"],
-            ["6","MC (if Medical)"],
-          ].map(([n,label])=>(
-            <div key={n} style={{ background:"rgba(255,255,255,0.08)",borderRadius:10,padding:"12px 10px",textAlign:"center" }}>
-              <div style={{ fontSize:16,fontWeight:800,color:"#a5b4fc",marginBottom:4 }}>{n}</div>
-              <div style={{ fontSize:11,color:"rgba(255,255,255,0.75)",lineHeight:1.4 }}>{label}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ display:"grid",gridTemplateColumns:"2fr 1fr",gap:16,marginBottom:20,alignItems:"start" }}>
-        <SCard title="📋 Leave Types" sub="Know which one to pick when the bot asks" g={G.indigoSoft}>
-          <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:12 }}>
-            {LEAVE_TYPES.map(t=>(
-              <div key={t.label} style={{ background:C.cardDeep,borderRadius:10,padding:"14px",border:`1px solid ${C.border}`,borderLeft:`3px solid ${t.col}` }}>
-                <div style={{ fontSize:20,marginBottom:6 }}>{t.icon}</div>
-                <div style={{ fontSize:12.5,fontWeight:700,color:C.text,marginBottom:4 }}>{t.label}</div>
-                <div style={{ fontSize:11.5,color:C.muted,lineHeight:1.55,marginBottom:8 }}>{t.desc}</div>
-                <Badge label={t.req} color={t.col} />
-              </div>
-            ))}
-          </div>
-        </SCard>
-
-        <SCard title="✅ Before You Apply" sub="Quick checklist" g={G.teal}>
-          <div style={{ display:"flex",flexDirection:"column",gap:10 }}>
-            {LEAVE_CHECKLIST.map((tip,i)=>(
-              <div key={i} style={{ display:"flex",gap:8,alignItems:"flex-start" }}>
-                <span style={{ fontSize:13,color:C.teal,flexShrink:0,marginTop:1 }}>✓</span>
-                <span style={{ fontSize:12,color:C.sub,lineHeight:1.6 }}>{tip}</span>
-              </div>
-            ))}
-          </div>
-        </SCard>
-      </div>
-
-      <SCard title="🗂 My Recent Applications" sub="Your submitted leave requests and their current status" g={G.blue}>
-        {loading ? (
-          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>Loading...</div>
-        ) : myRequests.length===0 ? (
-          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No leave requests yet — apply above and it will show up here.</div>
-        ) : (
-          <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-            <thead><tr>{["Reference","Date(s)","Ambulance","Leave Type","MC","Submitted","Status"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
-            <tbody>
-              {myRequests.slice().reverse().map(r=>(
-                <tr key={r.id}>
-                  <td style={{ ...TD,fontWeight:700,color:C.muted,fontSize:11 }}>{r.id}</td>
-                  <td style={TD}>{r.leaveDates}</td>
-                  <td style={TD}>{r.ambulance}</td>
-                  <td style={TD}>{r.leaveType}</td>
-                  <td style={{ ...TD,fontSize:11 }}>
-                    {r.mcDocument?.startsWith("http") ? (
-                      <div style={{ display:"flex",flexDirection:"column",gap:4,alignItems:"flex-start" }}>
-                        <a href={r.mcDocument} target="_blank" rel="noreferrer" style={{ color:C.teal,fontWeight:600,fontSize:11,textDecoration:"none" }}>View ↗</a>
-                        {r.mcVerification?.status && r.mcVerification.status !== "not-applicable" && (
-                          <span title={r.mcVerification.reason || ""}>
-                            <Badge label={verificationLabel[r.mcVerification.status] || r.mcVerification.status} color={verificationColor[r.mcVerification.status] || C.muted} />
-                          </span>
-                        )}
-                      </div>
-                    ) : <span style={{ color:C.muted }}>{r.mcDocument || "N/A"}</span>}
-                  </td>
-                  <td style={{ ...TD,fontSize:11,color:C.muted }}>{new Date(r.submittedAt).toLocaleString()}</td>
-                  <td style={TD}><Badge label={r.status} color={statusColor[r.status]||C.muted} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </SCard>
-    </>
-  );
-}
-
 /* ── Paramedic: Monthly Schedule tab ── */
 function PaScheduleTab() {
   const now = new Date();
@@ -2759,7 +2552,7 @@ function PaSettingsTab() {
 const PA_TABS = [
   { id:"dashboard", label:"Dashboard"       },
   { id:"schedule",  label:"Monthly Schedule"},
-  { id:"leave",     label:"Apply for Leave" },
+  { id:"leave",     label:"Leave Management" },
   { id:"profile",   label:"Profile"         },
   { id:"settings",  label:"Settings"        },
 ];
@@ -2791,11 +2584,11 @@ function ParamedicShell({ user, onLogout }) {
     if(tab==="schedule")  return <PaScheduleTab />;
     if(tab==="profile")   return <PaProfileTab staff={staff} />;
     if(tab==="settings")  return <PaSettingsTab />;
-    if(tab==="leave")     return <PaLeaveTab staff={staff} />;
+    if(tab==="leave")     return <StaffLeaveTab staff={staff} />;
   }
 
-  const titles = { dashboard:"My Dashboard",schedule:"Monthly Schedule",leave:"Apply for Leave",profile:"My Profile",settings:"Settings" };
-  const subs   = { dashboard:"Your shifts, stats, and upcoming schedule",schedule:"View your monthly roster and shift details",leave:"Submit leave applications online or via WhatsApp",profile:"Your employment details and contact information",settings:"Manage your account and password" };
+  const titles = { dashboard:"My Dashboard",schedule:"Monthly Schedule",leave:"Leave Management",profile:"My Profile",settings:"Settings" };
+  const subs   = { dashboard:"Your shifts, stats, and upcoming schedule",schedule:"View your monthly roster and shift details",leave:"Apply for leave, track approval status, and manage your time off.",profile:"Your employment details and contact information",settings:"Manage your account and password" };
 
   return (
     <div style={{ display:"flex",height:"100vh",background:C.bg,fontFamily:"'Inter','Segoe UI',sans-serif",color:C.text,overflow:"hidden" }} onClick={()=>setShowSignOut(false)}>

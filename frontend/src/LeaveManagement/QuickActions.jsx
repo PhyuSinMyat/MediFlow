@@ -3,6 +3,7 @@ import { Button, Card, CardContent, Stack, Tooltip, Typography } from "@mui/mate
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
 import GroupAddIcon from "@mui/icons-material/GroupAdd";
+import HowToRegIcon from "@mui/icons-material/HowToReg";
 import http from "../http.js";
 import { showToast } from "../toast.js";
 
@@ -13,6 +14,7 @@ import { showToast } from "../toast.js";
 export default function QuickActions({ impact, selectedStaffId, onDecided, onReject }) {
   const [busy, setBusy] = useState(false);
   const pending = impact.status === "pending";
+  const coveragePending = impact.status === "approved" && impact.coverageStatus === "pending";
   // Every affected working day, not just currently-uncovered ones — a
   // Director must always be able to (re)assign a cover, including
   // overriding whoever is already assigned (e.g. a stale pick from before
@@ -27,6 +29,15 @@ export default function QuickActions({ impact, selectedStaffId, onDecided, onRej
     setBusy(false);
     if (res?.error) { showToast(res.error, "error"); return; }
     showToast(res.message || "Leave request approved.", "success");
+    onDecided?.();
+  }
+
+  async function confirmCoverage() {
+    setBusy(true);
+    const res = await http.post(`/api/leave/${impact.requestId}/coverage`);
+    setBusy(false);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Coverage marked as arranged.", "success");
     onDecided?.();
   }
 
@@ -59,8 +70,15 @@ export default function QuickActions({ impact, selectedStaffId, onDecided, onRej
                 Reject Leave
               </Button>
             </>
+          ) : coveragePending ? (
+            <Button variant="contained" color="info" startIcon={<HowToRegIcon />} disabled={busy} onClick={confirmCoverage}>
+              Mark Coverage Arranged
+            </Button>
           ) : (
-            <Typography variant="body2" color="text.secondary">This request has already been {impact.status}.</Typography>
+            <Typography variant="body2" color="text.secondary">
+              This request has already been {impact.status}
+              {impact.status === "approved" && impact.coverageStatus === "arranged" ? " — coverage arranged" : ""}.
+            </Typography>
           )}
 
           <Tooltip
