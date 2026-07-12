@@ -2799,6 +2799,109 @@ function LeaveAvailabilitySummary({ todayEntry, onNavigate }) {
   );
 }
 
+/* ── Paramedic Dashboard: Recent Updates activity feed ──
+   There is no notification/audit-log data source anywhere in this app
+   (backend or frontend) for the staff portal — building one is out of
+   scope for a UI-only redesign. Rather than inventing fake events with
+   fabricated timestamps, this feed surfaces up to three REAL, already-
+   derived facts (the same ones the Next Shift Briefing and Leave &
+   Availability sections above already show) as a compact activity list,
+   each dated to its own real reference date instead of a made-up
+   "X hours ago". No new fetch, no notification backend of any kind. */
+const UPDATE_TONE = {
+  success: { color: C.green,  dot: C.green },
+  warning: { color: C.orange, dot: C.orange },
+  info:    { color: C.blue,   dot: C.blue },
+  critical:{ color: C.red,    dot: C.red },
+};
+const UPDATE_CATEGORY_ICON = { shift: "🚑", leave: "📄", availability: "👤" };
+
+function buildRecentUpdates({ nextDate, nextShift, upcomingLeave, pendingRequest }) {
+  const items = [];
+  if (pendingRequest) {
+    items.push({
+      key: "pending-leave", category: "leave", tone: "warning",
+      title: "Leave Request Pending",
+      description: `${pendingRequest.leaveType} requires approval.`,
+      when: `For ${formatDayMonth(pendingRequest.startDate)}`,
+      navigateTo: "leave",
+    });
+  }
+  if (nextShift) {
+    const dayLabel = new Date(nextDate + "T00:00:00").toLocaleDateString("en-SG", { weekday: "long" });
+    items.push({
+      key: "shift-confirmed", category: "shift", tone: "success",
+      title: "Shift Confirmed",
+      description: `Your ${dayLabel} ${shiftTypeLabel(shiftMeta(nextShift.type).time).toLowerCase()} has been confirmed.`,
+      when: formatDayMonth(nextDate),
+      navigateTo: "schedule",
+    });
+  }
+  if (upcomingLeave) {
+    items.push({
+      key: "leave-approved", category: "leave", tone: "success",
+      title: "Leave Approved",
+      description: `Your ${upcomingLeave.leaveType} request has been approved.`,
+      when: `From ${formatDayMonth(upcomingLeave.startDate)}`,
+      navigateTo: "leave",
+    });
+  }
+  return items;
+}
+
+function RecentUpdateItem({ item, isLast, onClick }) {
+  const tone = UPDATE_TONE[item.tone];
+  return (
+    <div className="recent-update-row" onClick={onClick} style={{ display: "flex", gap: 14, cursor: onClick ? "pointer" : "default", borderRadius: 8, margin: "0 -8px", padding: "0 8px" }}>
+      <div style={{ position: "relative", width: 36, height: 36, flexShrink: 0 }}>
+        <div style={{ width: 36, height: 36, borderRadius: "50%", background: `${tone.color}16`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>
+          {UPDATE_CATEGORY_ICON[item.category]}
+        </div>
+        <span style={{ position: "absolute", bottom: -1, right: -1, width: 13, height: 13, borderRadius: "50%", background: tone.dot, border: "2px solid #fff" }} />
+      </div>
+      <div style={{ flex: 1, minWidth: 0, paddingBottom: isLast ? 2 : 16, marginBottom: isLast ? 0 : 16, borderBottom: isLast ? "none" : `1px solid ${C.border}` }}>
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: C.text, marginBottom: 2 }}>{item.title}</div>
+        <div style={{ fontSize: 12.5, color: C.sub, marginBottom: 4 }}>{item.description}</div>
+        <div style={{ fontSize: 11, color: C.muted }}>{item.when}</div>
+      </div>
+    </div>
+  );
+}
+
+function RecentUpdatesFeed({ nextDate, nextShift, onNavigate }) {
+  const now = new Date();
+  const todayStr = dateKey(now.getFullYear(), now.getMonth(), now.getDate());
+  const upcomingLeave  = nextLeaveRange("leave_approved", todayStr);
+  const pendingRequest = nextLeaveRange("leave_pending", todayStr);
+  const items = buildRecentUpdates({ nextDate, nextShift, upcomingLeave, pendingRequest });
+
+  return (
+    <SCard title="Recent Updates" sub="Latest changes related to your schedule, leave, and availability." g={G.indigo}>
+      {items.length === 0 ? (
+        <div style={{ textAlign: "center", padding: "28px 0" }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: C.sub, marginBottom: 4 }}>No recent updates</div>
+          <div style={{ fontSize: 12, color: C.muted }}>You're all caught up.</div>
+        </div>
+      ) : (
+        <>
+          <style>{`.recent-update-row { transition: background 0.15s ease; } .recent-update-row:hover { background: ${C.cardDeep}; }`}</style>
+          <div>
+            {items.map((item, i) => (
+              <RecentUpdateItem key={item.key} item={item} isLast={i === items.length - 1} onClick={() => onNavigate?.(item.navigateTo)} />
+            ))}
+          </div>
+          <button
+            onClick={() => onNavigate?.("leave")}
+            style={{ marginTop: 16, width: "100%", padding: "9px 16px", borderRadius: 8, background: C.cardDeep, border: `1px solid ${C.border}`, color: C.sub, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
+          >
+            View All Updates
+          </button>
+        </>
+      )}
+    </SCard>
+  );
+}
+
 /* ── Paramedic: Dashboard tab ── */
 function PaDashboardTab({ staff, onReportUnavailable, onNavigateTab }) {
   const today = new Date();
@@ -2825,6 +2928,8 @@ function PaDashboardTab({ staff, onReportUnavailable, onNavigateTab }) {
       <LeaveAvailabilitySummary todayEntry={todayEntry} onNavigate={onNavigateTab} />
 
       <ShiftTimeline upcoming={upcoming} staff={staff} />
+
+      <RecentUpdatesFeed nextDate={nextDate} nextShift={nextShift} onNavigate={onNavigateTab} />
     </>
   );
 }
