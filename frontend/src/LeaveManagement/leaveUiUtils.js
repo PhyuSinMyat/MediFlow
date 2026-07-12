@@ -38,6 +38,26 @@ export function scoreTier(score) {
   return { label: "Weak", color: C.red };
 }
 
+// Minimal client-side CSV export (compliance/reporting — no backend round
+// trip needed since the table already has every row loaded). Values are
+// quoted and internal quotes escaped so names/reasons containing commas or
+// quotes don't corrupt the column layout.
+function csvCell(value) {
+  const s = value === null || value === undefined ? "" : String(value);
+  return `"${s.replace(/"/g, '""')}"`;
+}
+export function downloadCsv(filename, columns, rows) {
+  const header = columns.map((c) => csvCell(c.label)).join(",");
+  const lines = rows.map((row) => columns.map((c) => csvCell(c.value(row))).join(","));
+  const blob = new Blob([[header, ...lines].join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function relativeTime(iso) {
   if (!iso) return null;
   const d = new Date(iso);

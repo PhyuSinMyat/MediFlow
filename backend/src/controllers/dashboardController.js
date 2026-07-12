@@ -15,13 +15,6 @@ const AMBULANCE_FLEET_SIZE = 12;
 // (team decision) rather than derived from headcount.
 const BACKUP_STAFF_TARGET = 5;
 
-// Schedule Coverage and Overtime Risk have no backing calculation yet in
-// either roster or shift data — hardcoded until those features stabilize.
-// Centralized here (rather than in the frontend) so every section of the
-// dashboard that shows these numbers stays in sync.
-const HARDCODED_SCHEDULE_COVERAGE_PCT = 93.3;
-const HARDCODED_OVERTIME_RISK_COUNT = 1;
-
 // Same two roles the Monthly Schedule combines into its per-ambulance
 // crew view (see crewsFor() in DirectorMonthlyTab) — slot n pairs the
 // Driver and Paramedic of AMB-0n.
@@ -261,7 +254,16 @@ export async function summary(req, res) {
   );
   const backupStaff = Math.max(0, totalStaff - workingToday - staffOnLeaveToday);
   const backupReadinessPct = Math.min(100, Math.round((backupStaff / BACKUP_STAFF_TARGET) * 100));
-  const scheduleCoveragePct = HARDCODED_SCHEDULE_COVERAGE_PCT;
+
+  // Real average of this week's daily working-coverage ratio (same per-day
+  // calculation weeklyTrend uses below), rather than a fixed placeholder —
+  // reuses rosterStatsByDate, already fetched above, no new queries.
+  const scheduleCoveragePct = totalStaff
+    ? Math.round((rosterStatsByDate.reduce((sum, r) => sum + r.workingCount, 0) / (rosterStatsByDate.length * totalStaff)) * 1000) / 10
+    : 0;
+  // Real count of open Overtime Breach conflicts — openConflictRecords is
+  // already computed above.
+  const overtimeRiskCount = openConflictRecords.filter((c) => c.type === "Overtime Breach").length;
 
   const healthScoreRaw =
     (attendanceRate + ambulanceUtilisationPct + backupReadinessPct + scheduleCoveragePct) / 4 -
@@ -292,7 +294,7 @@ export async function summary(req, res) {
     backupStaffTarget: BACKUP_STAFF_TARGET,
     backupReadinessPct,
     scheduleCoveragePct,
-    overtimeRiskCount: HARDCODED_OVERTIME_RISK_COUNT,
+    overtimeRiskCount,
     staffOnLeaveToday,
     pendingLeaveRequests,
     openConflicts,

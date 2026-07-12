@@ -14,6 +14,7 @@ import { verifyMedicalCertificate } from "./mcVerificationService.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { AMBULANCE_ID_REGEX } from "../../utils/leaveFieldRules.js";
 import { logDecision } from "./decisionLogService.js";
+import { checkLeaveTypeLimit, checkNoOverlappingRequest } from "./leaveBalanceService.js";
 
 // Same normalization used everywhere else phone numbers get matched
 // (leaveController.js, rotaService.js) — WhatsApp's `from` is digits-only,
@@ -92,7 +93,7 @@ export const STEPS = [
     field: "mcDocument",
     ask: "📎 *Please upload your Medical Certificate (MC).*\n\n⚠️ *MC is required for Medical Leave.*\n\nSend a photo or PDF of your MC.\n_For other leave types, type *skip* to proceed._",
     validate(v, data, media) {
-      if (data.leaveType === "Medical Leave" && !media && v.trim().toLowerCase() !== "skip")
+      if (data.leaveType === "Medical Leave" && !media && v.trim() !== "skip")
         return "MC is required for Medical Leave. Please upload a photo or PDF.";
       return null;
     },
@@ -378,6 +379,29 @@ export async function handleMessage(phone, text, media) {
     return;
   }
 
+  // ── All steps done — check for an overlapping request, then the leave-type entitlement, before submitting ──
+  const parsedDates = parseLeaveDates(data.leaveDates);
+
+  const overlapCheck = await checkNoOverlappingRequest({ phone, parsedDates });
+  if (!overlapCheck.allowed) {
+    await archiveSession(phone, "rejected");
+    await sendText(phone,
+      `❌ *Leave Request Not Submitted*\n\n${overlapCheck.error}\n\n` +
+      `Type *leave* to start a new application for a different date.`
+    );
+    return;
+  }
+
+  const limitCheck = await checkLeaveTypeLimit({ phone, leaveType: data.leaveType, parsedDates });
+  if (!limitCheck.allowed) {
+    await archiveSession(phone, "rejected");
+    await sendText(phone,
+      `❌ *Leave Request Not Submitted*\n\n${limitCheck.error}\n\n` +
+      `Type *leave* to start a new application for a different type or a shorter date range.`
+    );
+    return;
+  }
+
   // ── All steps done — submit ──
   await archiveSession(phone, "completed");
 
@@ -410,6 +434,10 @@ export async function handleMessage(phone, text, media) {
     `Your application has been sent to the *Operations Director* for review.\n` +
     `You will receive a WhatsApp notification once a decision is made. 🙏`
   );
+
+  if (limitCheck.warning) {
+    await sendText(phone, `⚠️ *Leave Balance Warning*\n\n${limitCheck.warning}`);
+  }
 
   // Director is notified last — after the applicant has their own confirmation.
   await notifyDirector(

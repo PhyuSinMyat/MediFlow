@@ -4,10 +4,11 @@ import {
   Divider, IconButton, Stack, Typography,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import CancelIcon from "@mui/icons-material/Cancel";
 import http from "../http.js";
 import { showToast } from "../toast.js";
 import { severityColor } from "./conflictUiUtils.js";
-import { useConflictActions } from "./useConflictActions.js";
 
 // Picks a default action per conflict using the REAL allowed-actions list
 // from GET /:id/actions (never a client-side re-hardcoding of
@@ -51,10 +52,10 @@ export default function ResolveAllDialog({ open, onClose, conflicts, onResolved 
   const [checked, setChecked] = useState({});
   const [planning, setPlanning] = useState(false);
   const [applying, setApplying] = useState(false);
-  const { resolve } = useConflictActions();
+  const [results, setResults] = useState(null); // [{ id, type, staff, ok, message }] once applied
 
   useEffect(() => {
-    if (!open) { setPlans(null); return; }
+    if (!open) { setPlans(null); setResults(null); return; }
     setPlanning(true);
     Promise.all(conflicts.map(async (c) => [c.id, await planFor(c)]))
       .then((entries) => {
@@ -65,28 +66,58 @@ export default function ResolveAllDialog({ open, onClose, conflicts, onResolved 
       .finally(() => setPlanning(false));
   }, [open, conflicts]);
 
+  // Applies every approved conflict ONE AT A TIME (not in parallel) and, for
+  // "assign_candidate" (Understaffed Crew — the one action type that needs a
+  // staff member picked client-side rather than self-picked by the resolver;
+  // see planFor above), re-fetches the top candidate immediately before each
+  // apply rather than reusing the staffId frozen when the dialog first
+  // opened. Without this, two Understaffed Crew conflicts on the same day
+  // whose #1 recommendation was the same free staff member would both apply
+  // that same stale pick — double-booking that person across two ambulances
+  // as a direct side effect of "Resolve All", instead of actually clearing
+  // both gaps. Every other action type is safe to run in whatever order
+  // since its resolver re-ranks/self-picks fresh at resolve time.
   async function applyApproved() {
     setApplying(true);
-    let succeeded = 0, failed = 0;
+    const outcomes = [];
+
     for (const c of conflicts) {
       if (!checked[c.id] || !plans?.[c.id]?.action) continue;
-      const plan = plans[c.id];
-      const res = await resolve(c.id, plan.action, plan.staffId);
-      if (res) succeeded++; else failed++;
+      let plan = plans[c.id];
+
+      if (plan.action === "assign_candidate") {
+        plan = await planFor(c);
+        if (!plan.action) {
+          outcomes.push({ id: c.id, type: c.type, staff: c.staff, ok: false, message: "No candidate free anymore — resolve manually." });
+          continue;
+        }
+      }
+
+      const res = await http.post(`/api/conflicts/${c.id}/resolve`, { action: plan.action, staffId: plan.staffId });
+      if (res?.error) outcomes.push({ id: c.id, type: c.type, staff: c.staff, ok: false, message: res.error });
+      else outcomes.push({ id: c.id, type: c.type, staff: c.staff, ok: true, message: res.message || "Resolved." });
     }
+
     setApplying(false);
+    setResults(outcomes);
+    const succeeded = outcomes.filter((o) => o.ok).length;
+    const failed = outcomes.length - succeeded;
     showToast(`${succeeded} conflict(s) resolved${failed ? `, ${failed} failed` : ""}.`, failed ? "error" : "success");
     onResolved?.();
-    onClose();
   }
 
   const approvedCount = Object.values(checked).filter(Boolean).length;
 
+  function handleClose() {
+    setResults(null);
+    onClose();
+  }
+
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
       <DialogTitle sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        Resolve All — Review Proposed Actions
-        <IconButton size="small" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
+        {results ? "Resolve All — Summary" : "Resolve All — Review Proposed Actions"}
+        <IconButton size="small" onClick={handleClose}><CloseIcon fontSize="small" /></IconButton>
       </DialogTitle>
       <DialogContent dividers>
         {planning && (
@@ -95,10 +126,10 @@ export default function ResolveAllDialog({ open, onClose, conflicts, onResolved 
             <Typography variant="caption" color="text.secondary">Working out the best action for each conflict…</Typography>
           </Stack>
         )}
-        {!planning && conflicts.length === 0 && (
+        {!planning && !results && conflicts.length === 0 && (
           <Alert severity="success">No open conflicts to resolve.</Alert>
         )}
-        {!planning && plans && conflicts.length > 0 && (
+        {!planning && !results && plans && conflicts.length > 0 && (
           <Stack divider={<Divider />} spacing={0}>
             {conflicts.map((c) => {
               const plan = plans[c.id];
@@ -126,15 +157,43 @@ export default function ResolveAllDialog({ open, onClose, conflicts, onResolved 
             })}
           </Stack>
         )}
+        {results && (
+          <Stack spacing={1.5}>
+            <Alert severity={results.every((r) => r.ok) ? "success" : "warning"}>
+              {results.filter((r) => r.ok).length} of {results.length} conflict(s) resolved
+              {results.some((r) => !r.ok) ? `, ${results.filter((r) => !r.ok).length} need manual attention` : ""}.
+              The schedule has been updated automatically for every resolved conflict.
+            </Alert>
+            <Stack divider={<Divider />} spacing={0}>
+              {results.map((r) => (
+                <Stack key={r.id} direction="row" spacing={1.5} sx={{ alignItems: "flex-start", py: 1 }}>
+                  {r.ok
+                    ? <CheckCircleIcon fontSize="small" sx={{ color: "success.main", mt: 0.25 }} />
+                    : <CancelIcon fontSize="small" sx={{ color: "error.main", mt: 0.25 }} />}
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Typography fontWeight={700} fontSize={13}>{r.type} — {r.staff}</Typography>
+                    <Typography variant="body2" fontSize={12.5} color={r.ok ? "text.primary" : "error.main"}>{r.message}</Typography>
+                  </Box>
+                </Stack>
+              ))}
+            </Stack>
+          </Stack>
+        )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={applying}>Cancel</Button>
-        <Button
-          variant="contained" disabled={planning || applying || approvedCount === 0}
-          onClick={applyApproved}
-        >
-          {applying ? "Applying…" : `Apply Approved (${approvedCount})`}
-        </Button>
+        {results ? (
+          <Button variant="contained" onClick={handleClose}>Done</Button>
+        ) : (
+          <>
+            <Button onClick={handleClose} disabled={applying}>Cancel</Button>
+            <Button
+              variant="contained" disabled={planning || applying || approvedCount === 0}
+              onClick={applyApproved}
+            >
+              {applying ? "Applying…" : `Apply Approved (${approvedCount})`}
+            </Button>
+          </>
+        )}
       </DialogActions>
     </Dialog>
   );

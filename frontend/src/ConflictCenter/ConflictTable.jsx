@@ -8,7 +8,22 @@ import SearchIcon from "@mui/icons-material/Search";
 import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import DeleteOutlineIcon from "@mui/icons-material/Delete";
-import { severityColor, statusColor, relativeTime } from "./conflictUiUtils.js";
+import FileDownloadIcon from "@mui/icons-material/FileDownload";
+import { severityColor, statusColor, relativeTime, downloadCsv } from "./conflictUiUtils.js";
+
+const CSV_COLUMNS = [
+  { label: "Conflict ID", value: (c) => c.id },
+  { label: "Severity", value: (c) => c.severity },
+  { label: "Type", value: (c) => c.type },
+  { label: "Staff", value: (c) => c.staff },
+  { label: "Staff Type", value: (c) => c.staffType || "" },
+  { label: "Ambulance", value: (c) => c.ambulance || "" },
+  { label: "Date", value: (c) => c.date },
+  { label: "Detected", value: (c) => new Date(c.detectedAt).toLocaleString() },
+  { label: "Status", value: (c) => c.status },
+  { label: "SLA Breached", value: (c) => (c.sla?.breached ? "Yes" : "No") },
+  { label: "Resolution", value: (c) => c.resolutionAction || "" },
+];
 
 const COLUMNS = [
   { key: "id", label: "Conflict ID", sortable: true },
@@ -106,6 +121,16 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
           <ToggleButton value="Low">Low</ToggleButton>
         </ToggleButtonGroup>
         <Box sx={{ flex: 1 }} />
+        <Tooltip title="Export the current filtered view as CSV">
+          <span>
+            <IconButton
+              size="small" disabled={sorted.length === 0}
+              onClick={() => downloadCsv(`conflicts-${new Date().toISOString().slice(0, 10)}.csv`, CSV_COLUMNS, sorted)}
+            >
+              <FileDownloadIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
         <Tooltip title="Show/hide columns">
           <IconButton size="small" onClick={(e) => setColMenuAnchor(e.currentTarget)}><ViewColumnIcon fontSize="small" /></IconButton>
         </Tooltip>
@@ -140,7 +165,14 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
                 {visible.id && <TableCell><Typography variant="body2" fontFamily="monospace" fontSize={11.5}>{c.id}</Typography></TableCell>}
                 {visible.severity && (
                   <TableCell>
-                    <Chip size="small" label={c.severity} sx={{ bgcolor: `${severityColor(c.severity)}22`, color: severityColor(c.severity), fontWeight: 700 }} />
+                    <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", flexWrap: "wrap" }} useFlexGap>
+                      <Chip size="small" label={c.severity} sx={{ bgcolor: `${severityColor(c.severity)}22`, color: severityColor(c.severity), fontWeight: 700 }} />
+                      {c.sla?.breached && (
+                        <Tooltip title={`Open ${c.sla.ageHours}h — past the ${c.sla.thresholdHours}h SLA for ${c.severity} severity`}>
+                          <Chip size="small" label="SLA Breach" color="error" variant="outlined" sx={{ fontWeight: 700 }} />
+                        </Tooltip>
+                      )}
+                    </Stack>
                   </TableCell>
                 )}
                 {visible.type && <TableCell>{c.type}</TableCell>}

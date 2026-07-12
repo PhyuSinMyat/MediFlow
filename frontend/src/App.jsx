@@ -5,6 +5,7 @@ import { showToast } from "./toast.js";
 import LeaveManagement from "./LeaveManagement/LeaveManagement.jsx";
 import ConflictCenter from "./ConflictCenter/ConflictCenter.jsx";
 import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
+import ScheduleValidationDialog from "./MonthlySchedule/ScheduleValidationDialog.jsx";
 
 // Single shared socket instance. In local dev BASE is empty, so this connects
 // to the page's own origin, which the Vite dev-server proxy (see
@@ -1054,7 +1055,7 @@ const CELL_STYLES = {
 };
 const CELL_CYCLE = ["W","","PH","L"];
 
-function DirectorMonthlyTab() {
+function DirectorMonthlyTab({ goToConflicts }) {
   const now = new Date();
   const [year,setYear]   = useState(now.getFullYear());
   const [month,setMonth] = useState(now.getMonth()+1);
@@ -1064,7 +1065,7 @@ function DirectorMonthlyTab() {
   const [err,setErr]     = useState(null);
   const [selDay,setSelDay] = useState(null);     // "YYYY-MM-DD" selected in the calendar
   const [editMode,setEditMode] = useState(false);
-  const [publishing,setPublishing] = useState(false);
+  const [validationOpen,setValidationOpen] = useState(false);
   const [scanning,setScanning] = useState(false);
   const [staffList,setStaffList] = useState([]);
   const [shiftOverride,setShiftOverride] = useState(null); // { date, slot } | null
@@ -1210,15 +1211,6 @@ function DirectorMonthlyTab() {
     }
   }
 
-  async function publish() {
-    if (!confirm(`Publish the ${ROTA_MONTHS[month-1]} ${year} schedule?\n\nDrivers AND Paramedics will be published together, and all staff will be able to see their shifts.`)) return;
-    setPublishing(true);
-    const res = await http.post("/api/rota/publish", { year, month });
-    setPublishing(false);
-    if (res?.error) { showToast(res.error, "error"); return; }
-    showToast(res.message || "Schedule published.", "success");
-    load();
-  }
 
   async function scanForConflicts() {
     setScanning(true);
@@ -1296,7 +1288,11 @@ function DirectorMonthlyTab() {
         // A cover can fill a slot left empty either by approved leave ("L")
         // or just a normal rest day ("") — e.g. the Understaffed Crew
         // auto-fix assigns a cover even when the gap wasn't a leave day.
-        else if ((v==="L" || v==="") && cover) { entry[r] = `${cover.name} (covering)`; working = true; }
+        // Shown as a plain "-" here (not the cover's name) — the calendar
+        // cell is about whether the ambulance is crewed, not who's filling
+        // in; the actual covering name still surfaces in the day-detail
+        // drawer/Understaffed Crew conflict text where there's room for it.
+        else if ((v==="L" || v==="") && cover) { entry[r] = "-"; working = true; }
         if (v==="L" && name) onLeave.push({ name, role:r, covered: Boolean(cover) });
       }
       if (working) crews.push(entry);
@@ -1376,9 +1372,9 @@ function DirectorMonthlyTab() {
                   </button>
                 </>
               )}
-              <button onClick={publish} disabled={published||publishing}
-                style={{ padding:"7px 20px",borderRadius:7,border:"none",background:published?C.muted:C.green,color:"#fff",fontSize:12.5,fontWeight:700,cursor:published?"default":"pointer",opacity:publishing?0.6:1 }}>
-                {published?"Published ✓":publishing?"Publishing…":"🚀 Publish Schedule"}
+              <button onClick={()=>setValidationOpen(true)} disabled={published}
+                style={{ padding:"7px 20px",borderRadius:7,border:"none",background:published?C.muted:C.green,color:"#fff",fontSize:12.5,fontWeight:700,cursor:published?"default":"pointer" }}>
+                {published?"Published ✓":"🚀 Publish Schedule"}
               </button>
             </div>
 
@@ -1710,6 +1706,11 @@ function DirectorMonthlyTab() {
           </div>
         </div>
       )}
+
+      <ScheduleValidationDialog
+        open={validationOpen} year={year} month={month}
+        onClose={()=>setValidationOpen(false)} onPublished={load} onGoToConflicts={goToConflicts}
+      />
     </>
   );
 }
@@ -1964,7 +1965,7 @@ function DashboardShell({ user, onLogout }) {
   const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
   const [conflictDeepLinkId, setConflictDeepLinkId] = useState(null);
-  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab goToConflicts={()=>setTab("conflicts")}/>,leave:<LeaveTab/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
   const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
 
@@ -2353,6 +2354,7 @@ function PaLeaveTab({ staff }) {
     setSubmitting(false);
     if (res?.error) { showToast(res.error, "error"); return; }
     showToast(`Leave request ${res.record?.id || ""} submitted.`, "success");
+    if (res.warning) showToast(res.warning, "error");
     setForm(BLANK_LEAVE_FORM);
     setMcFile(null);
     fetchMyRequests();
@@ -2509,6 +2511,17 @@ function PaScheduleTab() {
     });
   }
   useEffect(()=>{ load(year,month); }, [year,month]);
+  // Without this, a conflict resolved elsewhere (Conflict Center, the
+  // Director's schedule grid, or a leave approval that auto-syncs into the
+  // roster) never reaches this view — the Director's own Monthly Schedule
+  // tab already refetches on "schedule:updated" (see DirectorMonthlyTab
+  // above), but staff previously only ever saw a stale schedule until they
+  // changed month or reloaded the page.
+  useEffect(() => {
+    const refresh = () => load(year, month);
+    socket.on("schedule:updated", refresh);
+    return () => socket.off("schedule:updated", refresh);
+  }, [year, month]);
 
   function prevMonth(){ if(month===0){setMonth(11);setYear(y=>y-1);}else setMonth(m=>m-1); }
   function nextMonth(){ if(month===11){setMonth(0);setYear(y=>y+1);}else setMonth(m=>m+1); }
