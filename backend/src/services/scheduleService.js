@@ -105,16 +105,14 @@ export async function scanShiftReminders() {
 }
 
 // ── Auto conflict detection ─────────────────────────────────────────────────
-// Scans every staff member's scheduled shifts for three real hazard classes:
-//   • Double Booking     — two shifts overlap on the same window
-//   • Rest Period Breach — under MIN_REST_HOURS between consecutive shifts
-//   • Overtime Breach    — over MAX_WEEKLY_HOURS scheduled in a Mon–Sun week
-// All three are genuine fatigue/safety risks for ambulance crews, not just
+// Scans every staff member's scheduled shifts for two real hazard classes:
+//   • Double Booking  — two shifts overlap on the same window
+//   • Overtime Breach — over MAX_WEEKLY_HOURS scheduled in a Mon–Sun week
+// Both are genuine fatigue/safety risks for ambulance crews, not just
 // scheduling noise. Detected issues are upserted into the existing Conflict
 // collection under a deterministic id built from the shift/staff/week ids, so
 // re-running the scan is idempotent — it never duplicates an open conflict
 // and never re-opens one the Director already resolved.
-const MIN_REST_HOURS    = 8;
 const MAX_WEEKLY_HOURS  = 44; // Singapore Employment Act standard work week
 
 function toMs(date, time) {
@@ -154,11 +152,30 @@ function todayLocalStr() {
   return `${y}-${m}-${dd}`;
 }
 
+// Resolutions that deliberately leave the schedule untouched — "the
+// Director has seen this and chosen not to act" is a permanent decision,
+// not a fix that could "wear off". Excluded from the reopen-on-recurrence
+// check below so Ignore/Override actually sticks, instead of the very next
+// scan finding the same never-changed condition and reopening it instantly.
+const NO_SCHEDULE_CHANGE_ACTIONS = ["ignore", "override"];
+
 async function upsertConflict(record) {
   const exists = await Conflict.findOne({ id: record.id });
-  if (exists) return false;
-
-  await Conflict.create({ ...record, status: "open" });
+  if (exists) {
+    // The exact same fact (same deterministic id) has been detected again
+    // after previously being resolved via an action that actually changed
+    // the schedule — the underlying problem has genuinely recurred, so it
+    // must reopen rather than stay silently "resolved" forever. An
+    // already-open conflict is untouched (still exactly one row, never
+    // duplicated).
+    if (exists.status !== "resolved" || NO_SCHEDULE_CHANGE_ACTIONS.includes(exists.resolutionAction)) return false;
+    await Conflict.findOneAndUpdate(
+      { id: record.id },
+      { ...record, status: "open", resolvedAt: null, resolvedBy: null, resolutionAction: null, detectedAt: new Date() }
+    );
+  } else {
+    await Conflict.create({ ...record, status: "open" });
+  }
   emitUpdate("conflicts:updated");
   if (record.severity === "High") {
     await notifyDirector(
@@ -208,26 +225,6 @@ export async function detectConflicts() {
             removeDate: b.date, removeStart: b.start, removeEnd: b.end, removeAmbulance: b.ambulance,
           },
         })) created++;
-        continue;
-      }
-
-      const restHours = (bStart - aEnd) / (1000 * 60 * 60);
-      if (restHours < MIN_REST_HOURS) {
-        const restRecord = {
-          id: `AUTO-RB-${a.id}-${b.id}`, type: "Rest Period Breach", staff: staffName,
-          ambulance: b.ambulance, shift1: detail1, shift2: detail2, date: b.date,
-          severity: restHours < 4 ? "High" : "Medium",
-          meta: {
-            staffId, role: staffRole,
-            secondShiftId: b.id, secondDate: b.date, secondStart: b.start, secondEnd: b.end, secondAmbulance: b.ambulance,
-          },
-        };
-        // Left open for the Director to decide — detection only ever
-        // reports what's true, it never mutates the schedule on its own.
-        // "Auto Resolve" is still available as a Director-clicked action
-        // (conflictResolutionService.resolveConflict), just never fired
-        // automatically the instant a scan finds this.
-        if (await upsertConflict(restRecord)) created++;
       }
     }
 

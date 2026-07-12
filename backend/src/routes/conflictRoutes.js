@@ -26,6 +26,7 @@ router.get("/history", conflictController.history);
 router.get("/recurring-risks", conflictController.recurringRisks);
 router.get("/staff-availability", conflictController.staffAvailability);
 router.post("/scan", conflictController.scan);
+router.post("/recommendations/summary", conflictController.recommendationsSummary);
 router.post("/", validateBody(conflictFields), conflictController.create);
 router.get("/:id/actions", conflictController.actions);
 router.get("/:id/recommendations", conflictController.recommendations);

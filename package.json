@@ -3,10 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\""
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev --prefix backend\" \"npm run dev --prefix frontend\"",
+    "test:selenium": "node --test \"e2e/Bhargavi Venkatesh/selenium-director-flows.test.mjs\""
   },
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "concurrently": "^9.1.0",
+    "selenium-webdriver": "^4.46.0"
   },
   "dependencies": {
     "ngrok": "^5.0.0-beta.2",

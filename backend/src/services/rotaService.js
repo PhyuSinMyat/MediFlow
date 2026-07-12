@@ -334,9 +334,9 @@ export async function patchRosterCell({ year, month, role, date, slot, value }) 
 // normal "W" day, this excuses them from that day (clears the cell) before
 // assigning the cover; if they were only there via a one-off row.subs
 // override (an additive extra shift), it simply replaces that override.
-// Shared by the Rest Period Breach and Overtime Breach resolution paths
-// when the underlying conflict came from the Roster rather than a Shift
-// document (see conflictResolutionService.js and rotaConflictService.js).
+// Used by Overtime Breach's resolution path when the underlying conflict
+// came from the Roster rather than a Shift document (see
+// conflictResolutionService.js and rotaConflictService.js).
 export async function reassignRosterSlotDay({ year, month, role, date, slot, awayStaffId, toStaffId }) {
   const doc = await Roster.findOne({ year, month, role });
   const row = doc?.roster.find((r) => r.date === date);

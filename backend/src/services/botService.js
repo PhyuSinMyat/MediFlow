@@ -201,10 +201,10 @@ export async function handleEmergencyAccept(phone) {
     }
 
     // Slotting an emergency shift next to the crew member's existing roster
-    // can breach their rest period even though the eligibility filter already
-    // ruled out same-day double-booking — rescan right away (both the Shift
-    // collection and, since accepting can now fill a Roster slot too, the
-    // Monthly Schedule's own conflict scan).
+    // can push them over the weekly hour limit even though the eligibility
+    // filter already ruled out same-day double-booking — rescan right away
+    // (both the Shift collection and, since accepting can now fill a Roster
+    // slot too, the Monthly Schedule's own conflict scan).
     triggerConflictRescan();
 
     await sendText(phone,

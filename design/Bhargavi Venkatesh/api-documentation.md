@@ -252,7 +252,7 @@ Asks OpenRouter a free-text question about the given month's rota (e.g. "who's w
 ## Conflict Detection
 
 Director-only. Every conflict has a `type` (`Double Booking`, `Overtime
-Breach`, `Rest Period Breach`, `Understaffed Crew`, `Skill Mismatch`),
+Breach`, `Understaffed Crew`, `Skill Mismatch`),
 `severity` (`High`/`Medium`/`Low`), and `status` (`open`/`resolved`).
 Auto-detected conflicts carry a structured `meta` pointing back at the real
 Shift/Roster record they came from — manually-logged ones don't.

@@ -1,6 +1,6 @@
 // Auto conflict detection for the Monthly Schedule (Roster), as opposed to
 // scheduleService.js's detectConflicts() which only scans the separate
-// weekly-pattern Shift collection. Five hazard classes are checked here,
+// weekly-pattern Shift collection. Four hazard classes are checked here,
 // all real gaps the rota generator can't catch after the fact:
 //   • Double Booking     — staff rostered to work on a day they also have
 //                           approved leave (only possible after a manual
@@ -14,11 +14,6 @@
 //                           no longer matches the roster document's role
 //                           (e.g. a Driver ends up slotted into the
 //                           Paramedic rota after a manual edit)
-//   • Rest Period Breach — under ROSTER_MIN_REST_HOURS between two of a
-//                           staff member's real worked shifts (any slot,
-//                           any role) — the Roster is this app's primary
-//                           scheduling system, so this needs its own scan
-//                           independent of scheduleService's Shift-based one
 //   • Overtime Breach    — over ROSTER_MAX_WEEKLY_HOURS scheduled in a
 //                           Mon-Sun week, same reasoning
 import Roster from "../models/Roster.js";
@@ -30,16 +25,13 @@ import { emitUpdate } from "./realtimeService.js";
 
 const OFF_LABEL = { "": "resting", PH: "on public holiday", L: "on approved leave" };
 
-// Deliberately separate from scheduleService.js's MIN_REST_HOURS (8) and
-// MAX_WEEKLY_HOURS (44) constants, not imported from there, to avoid a
-// circular import (scheduleService.js already imports detectRosterConflicts
-// from this file). MIN_REST_HOURS matches the Shift-based check for
-// consistency. MAX_WEEKLY_HOURS is deliberately higher here: this app's real
-// rosters routinely run staff 40-50h/week (4-5 shifts of 10h) by design, so
-// the same 44h legal threshold used for the sparser Shift collection would
-// flag nearly every staff member every week. Set to flag once a 6th shift
-// (60h) is scheduled in the same week.
-const ROSTER_MIN_REST_HOURS = 8;
+// Deliberately separate from scheduleService.js's MAX_WEEKLY_HOURS (44)
+// constant, not imported from there, to avoid a circular import
+// (scheduleService.js already imports detectRosterConflicts from this file).
+// Deliberately higher here: this app's real rosters routinely run staff
+// 40-50h/week (4-5 shifts of 10h) by design, so the same 44h legal threshold
+// used for the sparser Shift collection would flag nearly every staff member
+// every week. Set to flag once a 6th shift (60h) is scheduled in the same week.
 const ROSTER_MAX_WEEKLY_HOURS = 50;
 const ROSTER_SHIFT_HOURS = 10;
 
@@ -98,9 +90,33 @@ function buildWorkedShiftsByStaff(driver, paramedic) {
   return byStaff;
 }
 
+// Resolutions that deliberately leave the schedule untouched — "the
+// Director has seen this and chosen not to act" is a permanent decision,
+// not a fix that could "wear off". Excluded from the reopen-on-recurrence
+// check below so Ignore/Override actually sticks, instead of the very next
+// scan finding the same never-changed condition and reopening it instantly.
+const NO_SCHEDULE_CHANGE_ACTIONS = ["ignore", "override"];
+
 async function upsertConflict(record) {
   const exists = await Conflict.findOne({ id: record.id });
-  if (exists) return false;
+  if (exists) {
+    // The exact same fact (same deterministic id) has been detected again
+    // after previously being resolved via an action that actually changed
+    // the schedule — the underlying problem has genuinely recurred (e.g. a
+    // staff member goes back over the weekly hour limit after new shifts
+    // stack onto them), so it must reopen rather than stay silently
+    // "resolved" forever. An already-open conflict is untouched (still
+    // exactly one row, never duplicated).
+    if (exists.status === "resolved" && !NO_SCHEDULE_CHANGE_ACTIONS.includes(exists.resolutionAction)) {
+      await Conflict.findOneAndUpdate(
+        { id: record.id },
+        { ...record, status: "open", resolvedAt: null, resolvedBy: null, resolutionAction: null, detectedAt: new Date() }
+      );
+      emitUpdate("conflicts:updated");
+      return true;
+    }
+    return false;
+  }
 
   await Conflict.create({ ...record, status: "open" });
   emitUpdate("conflicts:updated");
@@ -303,55 +319,15 @@ export async function detectRosterConflicts(year, month) {
     }
   }
 
-  // Rest Period Breach & Overtime Breach against the Roster itself — the
-  // Shift collection scheduleService.js checks is sparsely used; almost all
-  // real work happens here, so it needs its own scan using the same
-  // "who really worked" rule as calculateStaffHours.
+  // Overtime Breach against the Roster itself — the Shift collection
+  // scheduleService.js checks is sparsely used; almost all real work happens
+  // here, so it needs its own scan using the same "who really worked" rule
+  // as calculateStaffHours.
   const workedByStaff = buildWorkedShiftsByStaff(driver, paramedic);
   for (const [staffId, worked] of Object.entries(workedByStaff)) {
     scanned += worked.length;
     const staffName = staffList.find((s) => s.id === staffId)?.name || staffId;
     const staffRole = roleOf[staffId];
-
-    for (let i = 0; i < worked.length - 1; i++) {
-      const a = worked[i], b = worked[i + 1];
-      if (a.endMs === null || b.startMs === null) continue;
-      if (a.date === b.date && a.slot === b.slot) continue; // same entry counted twice, not a real pair
-
-      if (b.date <= today) continue;
-
-      // b starting before a ends means these two slots actually OVERLAP in
-      // time — that's a same-time double-booking (owned by the cross-
-      // ambulance Double Booking check above), not insufficient rest
-      // between two genuinely sequential shifts. Without this, the exact
-      // same fact gets reported under both types — scheduleService.js's
-      // Shift-based check already gets this right by checking overlap
-      // first; this mirrors that here.
-      if (b.startMs < a.endMs) continue;
-
-      const restHours = (b.startMs - a.endMs) / (1000 * 60 * 60);
-      if (restHours < ROSTER_MIN_REST_HOURS) {
-        const restId = `AUTO-RRB-${year}-${month}-${staffId}-${a.date}-${a.slot}-${b.date}-${b.slot}`;
-        stillValidIds.add(restId);
-        const restRecord = {
-          id: restId,
-          type: "Rest Period Breach", staff: staffName, ambulance: b.ambulance,
-          shift1: `${a.date} ${a.start}–${a.end} · ${a.ambulance} (${a.role})`,
-          shift2: `${b.date} ${b.start}–${b.end} · ${b.ambulance} (${b.role})`,
-          date: b.date, severity: restHours < 4 ? "High" : "Medium",
-          meta: {
-            year, month, staffId, role: b.role, rosterBased: true,
-            secondDate: b.date, secondSlot: b.slot, secondStart: b.start, secondEnd: b.end, secondAmbulance: b.ambulance,
-          },
-        };
-        // Left open for the Director to decide — detection only ever
-        // reports what's true, it never mutates the schedule on its own.
-        // "Auto Resolve" is still available as a Director-clicked action
-        // (conflictResolutionService.resolveConflict), just never fired
-        // automatically the instant a scan finds this.
-        if (await upsertConflict(restRecord)) created++;
-      }
-    }
 
     const byWeek = {};
     for (const s of worked) (byWeek[mondayOf(s.date)] ??= []).push(s);

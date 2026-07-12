@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 
-// A logged scheduling conflict — e.g. a double-booking or a rest-period
+// A logged scheduling conflict — e.g. a double-booking or an overtime
 // breach — surfaced on the Director's Conflict Detection tab. Supports full
 // manual CRUD, plus auto-detection from real shift/roster data (see
 // scheduleService.detectConflicts and rotaConflictService.detectRosterConflicts).

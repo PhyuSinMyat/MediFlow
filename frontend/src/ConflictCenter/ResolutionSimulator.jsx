@@ -1,7 +1,7 @@
 import { Box, Card, CardContent, Chip, Stack, Typography } from "@mui/material";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import { C } from "../theme.js";
-import { projected } from "./conflictUiUtils.js";
+import { projected, projectedRelatedConflicts } from "./conflictUiUtils.js";
 
 export default function ResolutionSimulator({ conflict, allConflicts, selectedStaffId }) {
   const resolved = Boolean(selectedStaffId);
@@ -11,6 +11,7 @@ export default function ResolutionSimulator({ conflict, allConflicts, selectedSt
     (c) => c.id !== conflict.id && c.status === "open" &&
       ((c.staff && c.staff === conflict.staff) || (c.ambulance && conflict.ambulance && c.ambulance === conflict.ambulance))
   );
+  const related = projectedRelatedConflicts(remainingRisks.length, resolved);
 
   return (
     <Card variant="outlined">
@@ -24,6 +25,12 @@ export default function ResolutionSimulator({ conflict, allConflicts, selectedSt
           <Metric label={`${p.metric} — Now`} value={p.before} />
           <ArrowForwardIcon sx={{ color: "text.disabled" }} />
           <Metric label={`${p.metric} — After`} value={p.after} color={resolved ? C.green : C.muted} />
+        </Stack>
+
+        <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "center", mb: 2 }}>
+          <Metric label={`${related.metric} — Now`} value={related.before} />
+          <ArrowForwardIcon sx={{ color: "text.disabled" }} />
+          <Metric label={`${related.metric} — After`} value={related.after} color={resolved ? C.green : C.muted} />
         </Stack>
 
         <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 1 }}>

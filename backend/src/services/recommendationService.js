@@ -49,8 +49,10 @@ function mondayOf(dateStr) {
 // Ranks staff of `role` as candidates to fill a shift on `date` (optionally
 // a specific start/end window, used to check overlap and rest precisely).
 // Excludes `excludeStaffIds` (e.g. the person already double-booked).
-// Returns the top `limit` candidates (default 5), highest score first.
-export async function rankCandidates({ role, date, start, end, excludeStaffIds = [], limit = 5 }) {
+// Returns the top `limit` candidates (default 5), highest score first —
+// only ever available ones, unless includeUnavailable opts into the
+// near-miss fallback below (display purposes only; see its comment).
+export async function rankCandidates({ role, date, start, end, excludeStaffIds = [], limit = 5, includeUnavailable = false }) {
   const exclude = new Set(excludeStaffIds);
   const pool = await Staff.find({ role }).lean();
   const candidates = pool.filter((s) => !exclude.has(s.id));
@@ -133,6 +135,15 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
       : personShifts.some((s) => s.date === date);
     const alreadyRostered = isRosteredOn(person.id, date);
     const available = !onLeave && !overlapping && !alreadyRostered;
+    // Real reason a near-miss candidate isn't pickable right now — surfaced
+    // by the recommendations endpoint's includeUnavailable fallback below,
+    // so a Director sees WHY someone can't be assigned instead of just a
+    // "Not available" chip. Checked in the same precedence `available`
+    // itself uses.
+    const unavailableReason = available ? null
+      : onLeave ? "On approved leave"
+      : alreadyRostered ? "Already rostered on another ambulance that day"
+      : "Already scheduled for an overlapping shift";
 
     const weekShifts = personShifts.filter((s) => s.date >= weekStart && s.date <= weekEnd);
     const weeklyHours = weekShifts.reduce((sum, s) => sum + shiftHours(s), 0) + rosterHoursBetween(person.id, weekStart, weekEnd);
@@ -157,20 +168,29 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
     scored.push({
       staffId: person.id, name: person.name, role: person.role,
       score: Math.round(Math.min(100, score)),
-      available, weeklyHours: Math.round(weeklyHours * 10) / 10,
+      available, unavailableReason, weeklyHours: Math.round(weeklyHours * 10) / 10,
       restHours: restHours === Infinity ? null : Math.round(restHours * 10) / 10,
       emergencyHistory,
     });
   }
 
+  const availableSorted = scored.filter((c) => c.available).sort((a, b) => b.score - a.score).slice(0, limit);
+
   // Unavailable candidates (on approved leave, already overlapping a shift,
-  // or already rostered elsewhere that day) are never suggested as a fill-in
-  // — Smart Recommendations is a pick-one-of-these list, and someone who
-  // can't actually take the shift shouldn't be a pickable option on it, not
-  // just a lower-scored one. availability is still visible in staff
-  // availability lookups (getStaffAvailability below) — this filter is
-  // specific to recommending them for a shift.
-  return scored.filter((c) => c.available).sort((a, b) => b.score - a.score).slice(0, limit);
+  // or already rostered elsewhere that day) are never suggested as a
+  // resolve-automatically fill-in — auto_resolve/auto_balance and every
+  // other caller that acts on candidates[0] without a human double-checking
+  // it must only ever receive someone who can actually take the shift.
+  if (availableSorted.length || !includeUnavailable) return availableSorted;
+
+  // Nobody is free right now. Only the recommendations DISPLAY endpoint
+  // opts into this (includeUnavailable: true) — never resolveConflict's
+  // auto-assign paths — so falling back to the best near-miss candidates
+  // here just means a Director sees real ranked people and why each one
+  // isn't currently free, instead of a dead "no candidates" empty state.
+  // Picking one of these is a deliberate manual override, same as any other
+  // manual staff pick this app already allows.
+  return scored.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
 // Every staff member's real availability on a single date, read straight
