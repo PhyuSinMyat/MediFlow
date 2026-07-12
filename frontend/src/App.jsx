@@ -2680,6 +2680,125 @@ function ShiftTimeline({ upcoming, staff }) {
   );
 }
 
+/* ── Paramedic Dashboard: Leave & Availability summary ──
+   A compact personal status glance, not a Leave Management replacement.
+   "Current Status" reuses the same today's-SCHEDULE-entry approach as the
+   hero's dutyStatusFor (just with roster-availability wording); "Upcoming
+   Leave"/"Pending Request" read the leaveType-tagged leave_approved/
+   leave_pending entries already present in the same SCHEDULE mock data
+   every other dashboard section uses — no new fetch, no change to the
+   real leave workflow (that stays entirely in StaffLeaveTab/backend). */
+const AVAILABILITY_DESCRIPTIONS = {
+  "Available for Roster":        "You are currently available for scheduling.",
+  "On Leave":                    "You are on approved leave today.",
+  "Pending Availability Update": "Your leave request for today is awaiting approval.",
+  "Unavailable":                 "You are currently marked unavailable for scheduling.",
+};
+
+function rosterAvailabilityFor(todayEntry) {
+  if (todayEntry?.type === "leave_approved") return { label: "On Leave", color: C.purple };
+  if (todayEntry?.type === "leave_pending")  return { label: "Pending Availability Update", color: C.orange };
+  return { label: "Available for Roster", color: C.green };
+}
+
+// Merges consecutive same-leaveType SCHEDULE days (e.g. two back-to-back
+// "Annual Leave" entries) into one displayed date range, starting from the
+// earliest matching entry on/after today.
+function nextLeaveRange(targetType, todayStr) {
+  const entries = Object.entries(SCHEDULE)
+    .filter(([k, v]) => v.type === targetType && k >= todayStr)
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (!entries.length) return null;
+  const [startDate, startEntry] = entries[0];
+  let endDate = startDate;
+  for (let i = 1; i < entries.length; i++) {
+    const [k, v] = entries[i];
+    const diffDays = Math.round((new Date(k + "T00:00:00") - new Date(endDate + "T00:00:00")) / 86400000);
+    if (diffDays === 1 && v.leaveType === startEntry.leaveType) endDate = k; else break;
+  }
+  return { startDate, endDate, leaveType: startEntry.leaveType };
+}
+
+function formatDayMonth(dateStr) {
+  return new Date(dateStr + "T00:00:00").toLocaleDateString("en-SG", { day: "numeric", month: "short" });
+}
+
+function LeaveAvailabilityCard({ label, children }) {
+  return (
+    <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, boxShadow: shadow, padding: "20px 20px" }}>
+      <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.07em", fontWeight: 700, marginBottom: 12 }}>{label}</div>
+      {children}
+    </div>
+  );
+}
+
+function LeaveAvailabilitySummary({ todayEntry, onNavigate }) {
+  const now = new Date();
+  const todayStr = dateKey(now.getFullYear(), now.getMonth(), now.getDate());
+  const availability   = rosterAvailabilityFor(todayEntry);
+  const upcomingLeave  = nextLeaveRange("leave_approved", todayStr);
+  const pendingRequest = nextLeaveRange("leave_pending", todayStr);
+
+  return (
+    <div style={{ marginBottom: 20 }}>
+      <style>{`
+        .leave-availability-grid { display:grid; grid-template-columns: repeat(3, 1fr); gap:14px; }
+        @media (max-width: 860px) { .leave-availability-grid { grid-template-columns: 1fr; } }
+      `}</style>
+      <div style={{ fontSize: 15, fontWeight: 800, color: C.text, marginBottom: 2 }}>Leave & Availability</div>
+      <div style={{ fontSize: 12, color: C.muted, marginBottom: 14 }}>Your current leave status and roster availability.</div>
+
+      <div className="leave-availability-grid">
+        <LeaveAvailabilityCard label="Current Status">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "7px 14px", borderRadius: 999, background: `${availability.color}14`, border: `1px solid ${availability.color}35`, color: availability.color, fontSize: 14, fontWeight: 700, marginBottom: 10 }}>
+            <span style={{ width: 8, height: 8, borderRadius: "50%", background: availability.color, flexShrink: 0 }} />
+            {availability.label}
+          </span>
+          <div style={{ fontSize: 12, color: C.muted }}>{AVAILABILITY_DESCRIPTIONS[availability.label]}</div>
+        </LeaveAvailabilityCard>
+
+        <LeaveAvailabilityCard label="Upcoming Leave">
+          {upcomingLeave ? (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 16, fontWeight: 800, color: C.text, marginBottom: 4 }}>
+                <span>📅</span>{formatDayMonth(upcomingLeave.startDate)}{upcomingLeave.endDate !== upcomingLeave.startDate ? ` - ${formatDayMonth(upcomingLeave.endDate)}` : ""}
+              </div>
+              <div style={{ fontSize: 12.5, color: C.sub, fontWeight: 600, marginBottom: 10 }}>{upcomingLeave.leaveType}</div>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 11px", borderRadius: 999, background: `${C.green}14`, border: `1px solid ${C.green}35`, color: C.green, fontSize: 12, fontWeight: 700 }}>
+                🟢 Approved
+              </span>
+            </>
+          ) : (
+            <div style={{ fontSize: 13, color: C.muted }}>No upcoming leave scheduled.</div>
+          )}
+        </LeaveAvailabilityCard>
+
+        <LeaveAvailabilityCard label="Pending Request">
+          {pendingRequest ? (
+            <>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 16, fontWeight: 800, color: C.text, marginBottom: 4 }}>
+                <span>⏳</span>{pendingRequest.leaveType}
+              </div>
+              <div style={{ fontSize: 12.5, color: C.orange, fontWeight: 700 }}>Awaiting approval</div>
+            </>
+          ) : (
+            <div style={{ fontSize: 13, color: C.muted }}>No pending requests.</div>
+          )}
+        </LeaveAvailabilityCard>
+      </div>
+
+      <div style={{ display: "flex", gap: 20, marginTop: 14 }}>
+        <button onClick={() => onNavigate?.("leave")} style={{ background: "none", border: "none", padding: 0, color: C.indigo, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>
+          View Leave Requests →
+        </button>
+        <button onClick={() => onNavigate?.("leave")} style={{ background: "none", border: "none", padding: 0, color: C.indigo, fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>
+          Apply Leave →
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* ── Paramedic: Dashboard tab ── */
 function PaDashboardTab({ staff, onReportUnavailable, onNavigateTab }) {
   const today = new Date();
@@ -2702,6 +2821,8 @@ function PaDashboardTab({ staff, onReportUnavailable, onNavigateTab }) {
       <NextShiftBriefing staff={staff} nextDate={nextDate} nextShift={nextShift} onReportUnavailable={onReportUnavailable} />
 
       <MyWorkSummary workDays={workDays} remainAL={remainAL} pendLeave={pendLeave} onNavigate={onNavigateTab} />
+
+      <LeaveAvailabilitySummary todayEntry={todayEntry} onNavigate={onNavigateTab} />
 
       <ShiftTimeline upcoming={upcoming} staff={staff} />
     </>
