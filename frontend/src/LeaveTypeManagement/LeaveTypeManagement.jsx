@@ -5,6 +5,7 @@ import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import { useLeaveTypeActions } from "./useLeaveTypeActions.js";
 import LeaveTypeKpis from "./LeaveTypeKpis.jsx";
 import LeaveTypeFilters from "./LeaveTypeFilters.jsx";
+import LeaveTypeActivityMenu from "./LeaveTypeActivityMenu.jsx";
 import LeaveTypeTable from "./LeaveTypeTable.jsx";
 import LeaveTypePolicyPage from "./LeaveTypePolicyPage.jsx";
 import http from "../http.js";
@@ -62,29 +63,31 @@ const LeaveTypeManagement = forwardRef(function LeaveTypeManagement(_props, ref)
   // Edit page uses. Bidirectional (Release <-> Unrelease, Enable <->
   // Disable) so the table's action menu never requires opening the full
   // Edit form just to flip a status back.
-  function handleRelease(t) {
+  //
+  // Every call also gets an Undo action on its toast: `t` is the record
+  // BEFORE this change, so applyStatus(t, {}) — no overrides — reapplies
+  // its original releaseStatus/enabledStatus verbatim, fully reverting a
+  // one-click change without needing to reopen Edit.
+  function applyStatus(t, overrides, message, undo) {
     update(t.id, {
-      name: t.name, description: t.description, maxDays: t.maxDays,
-      requiresDocument: t.requiresDocument, releaseStatus: "Released", enabledStatus: t.enabledStatus,
-    }, "Leave type released to staff.");
+      name: t.name, description: t.description, maxDays: t.maxDays, requiresDocument: t.requiresDocument,
+      releaseStatus: t.releaseStatus, enabledStatus: t.enabledStatus, ...overrides,
+    }, message, undo);
+  }
+  function revertStatus(t) {
+    applyStatus(t, {}, "Change undone.");
+  }
+  function handleRelease(t) {
+    applyStatus(t, { releaseStatus: "Released" }, "Leave type released to staff.", () => revertStatus(t));
   }
   function handleUnrelease(t) {
-    update(t.id, {
-      name: t.name, description: t.description, maxDays: t.maxDays,
-      requiresDocument: t.requiresDocument, releaseStatus: "Draft", enabledStatus: t.enabledStatus,
-    }, "Leave type reverted to Draft.");
+    applyStatus(t, { releaseStatus: "Draft" }, "Leave type reverted to Draft.", () => revertStatus(t));
   }
   function handleEnable(t) {
-    update(t.id, {
-      name: t.name, description: t.description, maxDays: t.maxDays,
-      requiresDocument: t.requiresDocument, releaseStatus: t.releaseStatus, enabledStatus: "Enabled",
-    }, "Leave type enabled.");
+    applyStatus(t, { enabledStatus: "Enabled" }, "Leave type enabled.", () => revertStatus(t));
   }
   function handleDisable(t) {
-    update(t.id, {
-      name: t.name, description: t.description, maxDays: t.maxDays,
-      requiresDocument: t.requiresDocument, releaseStatus: t.releaseStatus, enabledStatus: "Disabled",
-    }, "Leave type disabled.");
+    applyStatus(t, { enabledStatus: "Disabled" }, "Leave type disabled.", () => revertStatus(t));
   }
 
   function openAdd() { setEditing(null); setView("form"); }
@@ -134,7 +137,10 @@ const LeaveTypeManagement = forwardRef(function LeaveTypeManagement(_props, ref)
           <div style={{ fontSize: 15, fontWeight: 700, color: C.text }}>All Leave Types</div>
           <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{types.length} configured &bull; {visibleToStaffCount} visible to staff</div>
         </div>
-        <LeaveTypeFilters types={types} search={search} onSearchChange={setSearch} filter={filter} onFilterChange={setFilter} />
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <LeaveTypeFilters types={types} search={search} onSearchChange={setSearch} filter={filter} onFilterChange={setFilter} />
+          <LeaveTypeActivityMenu types={types} />
+        </div>
       </div>
 
       <LeaveTypeTable

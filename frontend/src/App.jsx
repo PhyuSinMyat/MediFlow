@@ -2676,11 +2676,17 @@ function ToastHost() {
     function onToast(e) {
       const toast = e.detail;
       setToasts(t => [...t, toast]);
-      setTimeout(() => setToasts(t => t.filter(x => x.id !== toast.id)), 3500);
+      // Toasts with an action (e.g. "Undo") stay up longer — 3.5s isn't
+      // enough time to read the message AND decide to click something.
+      setTimeout(() => setToasts(t => t.filter(x => x.id !== toast.id)), toast.action ? 5500 : 3500);
     }
     window.addEventListener("app:toast", onToast);
     return () => window.removeEventListener("app:toast", onToast);
   }, []);
+
+  function dismiss(id) {
+    setToasts(t => t.filter(x => x.id !== id));
+  }
 
   if (toasts.length === 0) return null;
 
@@ -2690,8 +2696,16 @@ function ToastHost() {
   return (
     <div style={{ position:"fixed",top:20,right:20,zIndex:1000,display:"flex",flexDirection:"column",gap:8 }}>
       {toasts.map(t=>(
-        <div key={t.id} style={{ padding:"12px 18px",borderRadius:10,fontSize:13,fontWeight:600,color:"#fff",background:colors[t.type]||C.green,boxShadow:"0 8px 24px rgba(0,0,0,0.18)",maxWidth:340 }}>
-          {icons[t.type]||"✅"} {t.message}
+        <div key={t.id} style={{ padding:"12px 18px",borderRadius:10,fontSize:13,fontWeight:600,color:"#fff",background:colors[t.type]||C.green,boxShadow:"0 8px 24px rgba(0,0,0,0.18)",maxWidth:340,display:"flex",alignItems:"center",gap:14,justifyContent:"space-between" }}>
+          <span>{icons[t.type]||"✅"} {t.message}</span>
+          {t.action && (
+            <button
+              onClick={() => { dismiss(t.id); t.action.onClick(); }}
+              style={{ background:"rgba(255,255,255,0.2)",border:"1px solid rgba(255,255,255,0.4)",borderRadius:6,color:"#fff",fontSize:12,fontWeight:700,padding:"4px 10px",cursor:"pointer",flexShrink:0,whiteSpace:"nowrap" }}
+            >
+              {t.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>
