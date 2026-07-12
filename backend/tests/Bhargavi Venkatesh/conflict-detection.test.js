@@ -215,44 +215,6 @@ describe('detectRosterConflicts — Skill Mismatch', () => {
   })
 })
 
-describe('detectRosterConflicts — Rest Period Breach', () => {
-  it('does NOT also flag a same-day cross-slot double-booking as a Rest Period Breach', async () => {
-    // shiftForDate is a fixed 08:00-18:00 for every date (rotaService.js), so
-    // two worked entries for the same staff member on the SAME day always
-    // fully overlap (identical hours) — that's a same-time double-booking
-    // (owned by the cross-ambulance Double Booking check above), never a
-    // genuine "insufficient rest between two sequential shifts" case. Under
-    // this app's fixed-hours model there is no way for two different-day
-    // roster shifts to land under the 8h threshold either (the gap between
-    // any two consecutive days is always a safe 14h) — so a real,
-    // standalone Rest Period Breach can only ever come from this exact
-    // same-day fixture, and it must NOT double-report as both types.
-    await Staff.create([
-      { id: 'S-D1', name: 'Driver One', phone: '65000001', role: 'Driver' },
-      { id: 'S-D2', name: 'Driver Two', phone: '65000002', role: 'Driver' },
-    ])
-    await Roster.create(driverRoster({
-      slotMap: {
-        D1: { staffId: 'S-D1', name: 'Driver One', phone: '65000001' },
-        D2: { staffId: 'S-D2', name: 'Driver Two', phone: '65000002' },
-      },
-      roster: [{ date: DATE, day: 'Wed', D1: 'W', D2: 'W', subs: { D2: { staffId: 'S-D1', name: 'Driver One' } } }],
-    }))
-
-    await detectRosterConflicts(YEAR, MONTH)
-
-    const doubleBooking = await Conflict.find({ type: 'Double Booking', staff: 'Driver One' }).lean()
-    assert.equal(doubleBooking.length, 1) // still correctly caught, as its own type
-
-    const restBreach = await Conflict.find({ type: 'Rest Period Breach', staff: 'Driver One' }).lean()
-    assert.equal(restBreach.length, 0) // NOT also reported as a Rest Period Breach
-
-    const doc = await Roster.findOne({ year: YEAR, month: MONTH, role: 'Driver' }).lean()
-    const row = doc.roster.find((r) => r.date === DATE)
-    assert.equal(row.subs.D2.staffId, 'S-D1') // untouched — detection never mutates the schedule on its own
-  })
-})
-
 describe('detectRosterConflicts — Overtime Breach', () => {
   it('flags (but does not auto-resolve) 6 shifts in one Mon-Sun week', async () => {
     const weekStart = mondayOf('2027-05-19') // arbitrary mid-month anchor, safely inside May

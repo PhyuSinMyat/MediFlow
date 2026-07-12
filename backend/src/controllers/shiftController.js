@@ -19,7 +19,7 @@ export async function update(req, res) {
   res.json(shift);
 
   // Editing a shift's date/time can create or resolve a double-booking or
-  // rest-period breach — rescan right away rather than waiting for the
+  // overtime breach — rescan right away rather than waiting for the
   // periodic background scan.
   detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
 }

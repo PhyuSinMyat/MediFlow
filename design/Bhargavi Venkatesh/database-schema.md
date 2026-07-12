@@ -250,7 +250,7 @@ Conflict Detection tab.
 |-------|------|-------------|-------------|
 | `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
 | `id` | `String` | `required, unique` | `C-<timestamp>` (manual) or a deterministic `AUTO-<TYPE>-...` id (auto-detected, makes re-scanning idempotent) |
-| `type` | `String` | `required` | `Double Booking` \| `Overtime Breach` \| `Rest Period Breach` \| `Understaffed Crew` \| `Skill Mismatch` |
+| `type` | `String` | `required` | `Double Booking` \| `Overtime Breach` \| `Understaffed Crew` \| `Skill Mismatch` |
 | `staff` | `String` | `required` | A staff name, or a unit label like `AMB-04 crew` |
 | `ambulance` | `String` | default `""` | Structured `AMB-0N`, where the conflict has a single one |
 | `shift1` / `shift2` | `String` | `required` | Free-text detail — meaning varies by type (see `api-documentation.md`) |

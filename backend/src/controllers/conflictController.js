@@ -21,7 +21,6 @@ const STAFF_TYPE_META_FIELD = {
   "Double Booking": "role",
   "Understaffed Crew": "presentRole",
   "Overtime Breach": "role",
-  "Rest Period Breach": "role",
 };
 
 // Adds `staffType` (Driver/Paramedic/EMT), `priorityRank` (Smart
@@ -123,7 +122,7 @@ export async function kpis(req, res) {
 
 // GET /api/conflicts/recurring-risks — staff/conflict-type combinations
 // that have recurred 3+ times in the last 30 days, so the Director sees a
-// chronic pattern (e.g. the same person hitting Rest Period Breach every
+// chronic pattern (e.g. the same person hitting Overtime Breach every
 // week) instead of only ever reacting to isolated incidents.
 export async function recurringRisks(req, res) {
   res.json(await computeRecurringRisks());
@@ -246,23 +245,89 @@ export async function precedents(req, res) {
   res.json(await findResolutionPrecedents({ staff: conflict.staff, type: conflict.type }, conflict.id));
 }
 
+// Shared with recommendationsSummary below — derives rankCandidates' params
+// from a conflict's meta the same way for both the single-conflict drawer
+// fetch and the batch CSV summary, so they can never disagree on which
+// candidates a given conflict recommends.
+function candidateParamsFor(conflict) {
+  const meta = conflict.meta || {};
+  // latestRole (Overtime Breach's roster-based variant) must win over role:
+  // meta.role there is the staff member's OWN registered role (roleOf[staffId]),
+  // while meta.latestRole is the role of the roster document the shift being
+  // reassigned actually came from — they diverge whenever someone covered a
+  // one-off shift outside their own role (see resolveOvertimeBreach's
+  // rosterBased branch, which uses meta.latestRole for the same reason).
+  const role = meta.latestRole || meta.role || meta.missingRole;
+  if (!role) return null;
+  return {
+    role,
+    date: meta.removeDate || meta.secondDate || meta.latestDate || meta.date || meta.weekStart || conflict.date,
+    start: meta.removeStart || meta.secondStart,
+    end: meta.removeEnd || meta.secondEnd,
+    excludeStaffIds: meta.staffId ? [meta.staffId] : [],
+  };
+}
+
 // GET /api/conflicts/:id/recommendations — Smart Recommendation Engine:
 // top candidates to fill whatever shift/slot this conflict is about.
+// includeUnavailable: true — display only — so that when nobody is
+// currently free, the Director sees the best near-miss candidates (and why
+// each is blocked) instead of an empty list; resolveConflict's own
+// auto-assign paths call rankCandidates directly without this flag, so they
+// still only ever pick a genuinely available person.
 export async function recommendations(req, res) {
   const conflict = await Conflict.findOne({ id: req.params.id }).lean();
   if (!conflict) return res.status(404).json({ error: "Conflict not found" });
 
-  const meta = conflict.meta || {};
-  const role = meta.role || meta.missingRole;
-  if (!role) return res.json([]);
+  const params = candidateParamsFor(conflict);
+  if (!params) return res.json([]);
 
-  const date  = meta.removeDate || meta.secondDate || meta.latestDate || meta.date || meta.weekStart || conflict.date;
-  const start = meta.removeStart || meta.secondStart;
-  const end   = meta.removeEnd || meta.secondEnd;
-  const excludeStaffIds = meta.staffId ? [meta.staffId] : [];
-
-  const candidates = await rankCandidates({ role, date, start, end, excludeStaffIds });
+  const candidates = await rankCandidates({ ...params, includeUnavailable: true });
   res.json(candidates);
+}
+
+// POST /api/conflicts/recommendations/summary  { ids: [...] }
+// Batch top-1 Smart Recommendation per conflict, keyed by conflict id —
+// powers the conflict table's CSV export "Recommendation" column, so
+// exporting doesn't require opening every conflict's drawer individually
+// first. Conflicts with no actionable role in meta (manually logged, or a
+// type the recommendation engine doesn't apply to) map to null, never a
+// guessed candidate.
+export async function recommendationsSummary(req, res) {
+  const { ids } = req.body || {};
+  if (!Array.isArray(ids) || !ids.length) return res.json({});
+
+  const conflicts = await Conflict.find({ id: { $in: ids } }).lean();
+  const entries = await Promise.all(conflicts.map(async (c) => {
+    const params = candidateParamsFor(c);
+    if (!params) return [c.id, null];
+    const [top] = await rankCandidates({ ...params, limit: 1 });
+    return [c.id, top ? { name: top.name, score: top.score } : null];
+  }));
+  res.json(Object.fromEntries(entries));
+}
+
+// Renders resolveConflict's real, computed outcome (readiness/coverage
+// scores, related-conflict count — see conflictResolutionService.
+// computeOutcome) as a short suffix for the resolution toast, so the
+// Director sees the quantifiable business value of the action they just
+// took, not just a description of what changed. Skips any component whose
+// delta is 0 (nothing happened on that dimension) rather than padding the
+// message with a non-event.
+function outcomeSuffix(outcome) {
+  if (!outcome) return "";
+  const parts = [];
+  if (outcome.readiness && outcome.readiness.delta !== 0) {
+    parts.push(`Readiness ${outcome.readiness.before}%→${outcome.readiness.after}%`);
+  }
+  if (outcome.coverage && outcome.coverage.delta !== 0) {
+    parts.push(`Coverage ${outcome.coverage.before}%→${outcome.coverage.after}%`);
+  }
+  if (outcome.relatedConflicts && outcome.relatedConflicts.delta !== 0) {
+    const n = Math.abs(outcome.relatedConflicts.delta);
+    parts.push(`${n} fewer related open conflict${n === 1 ? "" : "s"}`);
+  }
+  return parts.length ? ` — ${parts.join(", ")}.` : "";
 }
 
 // POST /api/conflicts/:id/resolve  { action, staffId? }
@@ -299,7 +364,8 @@ export async function resolve(req, res) {
     // ignore/override/no-meta early-returns in resolveConflict set message
     // directly. Fall back so the toast always shows the real outcome
     // ("Broadcast sent to 3 eligible staff.") instead of a generic default.
-    res.json({ ...updated, scheduleFixed: Boolean(result.scheduleFixed), message: result.message || result.newAssignment });
+    const message = `${result.message || result.newAssignment}${outcomeSuffix(result.outcome)}`;
+    res.json({ ...updated, scheduleFixed: Boolean(result.scheduleFixed), message, outcome: result.outcome || null });
     const now = new Date();
     triggerConflictRescan(now.getFullYear(), now.getMonth() + 1);
   } catch (err) {

@@ -19,8 +19,7 @@ const TYPE_PRIORITY = {
   "Understaffed Crew": 1,  // an ambulance is short a role RIGHT NOW
   "Double Booking": 2,     // a direct scheduling contradiction (leave-clash or duplicate crew)
   "Overtime Breach": 3,    // fatigue/compliance risk, ambulance still runs
-  "Rest Period Breach": 4, // fatigue/compliance risk, ambulance still runs
-  "Skill Mismatch": 5,     // administrative correction, no immediate coverage gap
+  "Skill Mismatch": 4,     // administrative correction, no immediate coverage gap
 };
 
 const SEVERITY_RANK = { High: 0, Medium: 1, Low: 2 };

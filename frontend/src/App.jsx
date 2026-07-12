@@ -1099,7 +1099,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
   // itself. Types that need a staff member use the top-ranked recommendation
   // automatically.
   const DRAWER_DEFAULT_ACTION = {
-    "Double Booking": "auto_resolve", "Rest Period Breach": "auto_resolve", "Overtime Breach": "auto_balance",
+    "Double Booking": "auto_resolve", "Overtime Breach": "auto_balance",
     "Understaffed Crew": "assign_candidate", "Skill Mismatch": "replace",
   };
   async function resolveFromDrawer() {
@@ -1244,9 +1244,9 @@ function DirectorMonthlyTab({ goToConflicts }) {
   const published = existing.length>0 && existing.every(r=>r.status==="published");
 
   // Open, roster-based conflicts (has meta.slot) for this exact role/month —
-  // Shift-based conflicts (Double Booking overlap, Rest Period/Overtime
-  // Breach) have no single roster slot to highlight, so they're left off the
-  // grid; they're still fully visible in the Conflict Detection tab.
+  // Shift-based conflicts (Double Booking overlap, Overtime Breach) have no
+  // single roster slot to highlight, so they're left off the grid; they're
+  // still fully visible in the Conflict Detection tab.
   // Keyed by date -> slot, with a whole-month Skill Mismatch (no meta.date)
   // applying to every date. Highest severity wins if more than one matches.
   const conflictsByDateSlot = {};
@@ -1295,11 +1295,12 @@ function DirectorMonthlyTab({ goToConflicts }) {
         // A cover can fill a slot left empty either by approved leave ("L")
         // or just a normal rest day ("") — e.g. the Understaffed Crew
         // auto-fix assigns a cover even when the gap wasn't a leave day.
-        // Shown as a plain "-" here (not the cover's name) — the calendar
-        // cell is about whether the ambulance is crewed, not who's filling
-        // in; the actual covering name still surfaces in the day-detail
-        // drawer/Understaffed Crew conflict text where there's room for it.
-        else if ((v==="L" || v==="") && cover) { entry[r] = "-"; working = true; }
+        // Shown as the cover's plain name (no "(covering)" suffix) — an
+        // earlier version hid the name behind a bare "-", which made a real
+        // assignment look like nothing had happened; the schedule needs to
+        // show WHO is actually crewing the ambulance, just without the
+        // wordy annotation.
+        else if ((v==="L" || v==="") && cover) { entry[r] = cover.name; working = true; }
         if (v==="L" && name) onLeave.push({ name, role:r, covered: Boolean(cover) });
       }
       if (working) crews.push(entry);
@@ -1729,18 +1730,17 @@ function LeaveTab() {
   return <LeaveManagement />;
 }
 
-const CONFLICT_TYPES = ["Double Booking", "Overtime Breach", "Rest Period Breach", "Understaffed Crew", "Skill Mismatch"];
+const CONFLICT_TYPES = ["Double Booking", "Overtime Breach", "Understaffed Crew", "Skill Mismatch"];
 const SEVERITY_COLOR  = { High: "#dc2626", Medium: "#ea580c", Low: "#d97706" };
 const BLANK_CONFLICT  = { type: CONFLICT_TYPES[0], staff: "", shift1: "", shift2: "", date: "", severity: "High" };
 
 // The two free-text detail fields (stored as shift1/shift2) mean something
-// different per conflict type — only Double Booking and Rest Period Breach
-// are actually comparing two shifts. Labels/placeholders adapt so the form
-// reads naturally regardless of type; the underlying fields stay the same.
+// different per conflict type — only Double Booking is actually comparing
+// two shifts. Labels/placeholders adapt so the form reads naturally
+// regardless of type; the underlying fields stay the same.
 const CONFLICT_FIELD_META = {
   "Double Booking":     { label1: "Shift 1",           ph1: "AMB-01 08:00–20:00", label2: "Shift 2",       ph2: "AMB-03 07:00–19:00" },
   "Overtime Breach":    { label1: "Scheduled Shift",    ph1: "AMB-02 07:00–19:00", label2: "Overtime",      ph2: "Extended +2hrs" },
-  "Rest Period Breach": { label1: "Shift End",          ph1: "AMB-01 20:00 end",   label2: "Next Shift",    ph2: "Next shift 04:00" },
   "Understaffed Crew":  { label1: "Shift",              ph1: "06:00–18:00",        label2: "Missing Role",  ph2: "Missing medic" },
   "Skill Mismatch":     { label1: "Assigned Slot",      ph1: "AMB-04 driver slot", label2: "Requirement",   ph2: "Req. paramedic" },
 };

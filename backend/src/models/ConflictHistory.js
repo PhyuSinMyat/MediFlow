@@ -14,6 +14,17 @@ const conflictHistorySchema = new mongoose.Schema({
   originalAssignment: { type: String, default: "" },
   newAssignment:       { type: String, default: "" },
   actionTaken:        { type: String, required: true },
+  // Quantifiable operational outcome of this resolution — real numbers
+  // (rosterValidationService's readiness score, a scoped open-conflict
+  // count), never invented, so Resolution Precedent can show what past
+  // resolutions of this same (staff, type) pair actually achieved rather
+  // than just what button was clicked. Null wherever not computable
+  // (e.g. a Shift-collection-based mutation the roster readiness score
+  // doesn't cover), same "honest null" convention as leaveImpactService.
+  readinessBefore:         { type: Number, default: null },
+  readinessAfter:          { type: Number, default: null },
+  relatedConflictsBefore:  { type: Number, default: null },
+  relatedConflictsAfter:   { type: Number, default: null },
 });
 
 export default mongoose.model("ConflictHistory", conflictHistorySchema);

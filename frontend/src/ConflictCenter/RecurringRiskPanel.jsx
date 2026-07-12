@@ -8,7 +8,7 @@ import { severityColor, relativeTime } from "./conflictUiUtils.js";
 // Recurring Risk panel — GET /api/conflicts/recurring-risks surfaces
 // staff/conflict-type pairs that have recurred 3+ times in the last 30
 // days (conflictRiskService.js), so a chronic pattern (e.g. the same driver
-// hitting Rest Period Breach every week) is visible as one entry instead of
+// hitting Overtime Breach every week) is visible as one entry instead of
 // blending into the general conflict list as several unrelated-looking rows.
 // Self-contained (own fetch, same "conflicts:updated" refresh signal
 // useConflicts.js listens to) rather than threaded through that hook, to

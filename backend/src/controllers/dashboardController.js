@@ -66,9 +66,15 @@ async function getRosterStatsForDates(dateStrs) {
       for (const role of ROSTER_ROLES) {
         const row = rosterByKey[`${monthKey}-${role}`]?.roster?.find((r) => r.date === dateStr);
         if (!row) continue;
+        // subs is additive/overriding — same "who really worked this slot"
+        // rule recommendationService.js/rotaConflictService.js already use:
+        // a row.subs cover counts regardless of the cell's own value, not
+        // only when it's specifically "L" (a leave-clash cover). Restricting
+        // it to "L" silently dropped real one-off assignments (e.g. an
+        // emergency-broadcast fill on an otherwise-empty day) from every
+        // attendance/utilisation number below.
         const value = row[slot];
-        const coveredByLeaveSub = value === "L" && row.subs?.[slot];
-        if (value === "W" || coveredByLeaveSub) {
+        if (value === "W" || row.subs?.[slot]) {
           workingCount++;
           slotHasCrew = true;
         }
@@ -86,13 +92,16 @@ async function getRosterStatsForDates(dateStrs) {
 // Schedule renders. `name` is only populated when that role is actually
 // working today (leave-covered counts as working, via the substitute's
 // name) — a slot with nobody working shows as unassigned regardless of who
-// nominally holds it, since that's what the director needs to act on.
+// nominally holds it, since that's what the director needs to act on. A
+// row.subs cover always wins when present — additive/overriding regardless
+// of the cell's own value (see getRosterStatsForDates above), so a one-off
+// fill on an otherwise-empty day still shows as real, working coverage.
 function personFor(roster, row, slot) {
   if (!row) return { name: null, working: false };
   const value = row[slot];
   const cover = row.subs?.[slot];
+  if (cover) return { name: cover.name, working: true, covering: true };
   if (value === "W") return { name: roster?.slotMap?.[slot]?.name || null, working: true };
-  if (value === "L" && cover) return { name: cover.name, working: true, covering: true };
   return { name: null, working: false };
 }
 
@@ -163,9 +172,9 @@ async function getWorkforceAvailability(today, staffList) {
       const slot = `D${n}`;
       const value = row[slot];
       const cover = row.subs?.[slot];
-      let person = null;
-      if (value === "W") person = roster?.slotMap?.[slot];
-      else if (value === "L" && cover) person = cover;
+      // cover always wins when present, regardless of the cell's own value
+      // — same rule as personFor/getRosterStatsForDates above.
+      const person = cover || (value === "W" ? roster?.slotMap?.[slot] : null);
       if (!person?.staffId) continue;
 
       const entry = { staffId: person.staffId, name: person.name, role: roleLabel, context: n === 9 ? "Standby" : `AMB-0${n}` };
@@ -265,9 +274,22 @@ export async function summary(req, res) {
   // already computed above.
   const overtimeRiskCount = openConflictRecords.filter((c) => c.type === "Overtime Breach").length;
 
+  // A hard cap (an earlier version of this line) creates its OWN dead zone:
+  // min(openConflicts*2, 40) is identical for every count above 20, so
+  // resolving conflicts 28 -> 21 would move the score by exactly zero. What
+  // actually guarantees visible per-conflict movement is arithmetic, not a
+  // cap: Math.round(x + n) === Math.round(x) + n always holds, so a plain
+  // linear penalty reliably shows every single resolution — UNLESS the raw
+  // score before clamping has already gone deeply negative (or past 100),
+  // since Math.max(0, ...)/Math.min(100, ...) below swallow any movement
+  // that happens entirely within the saturated zone. Weighting each open
+  // conflict at 1 point (not 2) keeps the raw score inside [0, 100] for
+  // realistic conflict counts (e.g. today's real 28 -> raw stays positive
+  // instead of crashing to -15), so every resolution keeps landing inside
+  // the visible range instead of being absorbed by clamping.
   const healthScoreRaw =
     (attendanceRate + ambulanceUtilisationPct + backupReadinessPct + scheduleCoveragePct) / 4 -
-    openConflicts * 2;
+    openConflicts;
   const healthScore = Math.max(0, Math.min(100, Math.round(healthScoreRaw)));
   const healthBand = classifyHealthBand(healthScore);
   const isHealthy = healthBand === "Excellent" || healthBand === "Good";

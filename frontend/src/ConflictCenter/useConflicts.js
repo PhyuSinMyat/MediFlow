@@ -15,9 +15,14 @@ export function useConflicts() {
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  // Returns the in-flight promise (not just fire-and-forget) so callers that
+  // need the refresh to have actually landed before doing anything else —
+  // e.g. ResolveAllDialog awaiting this between each resolution so the
+  // Readiness Score updates in strict order, never racing an earlier
+  // request that happens to resolve later and overwrite fresher state.
   const fetchAll = useCallback(() => {
     setLoading(true);
-    Promise.all([
+    return Promise.all([
       http.get("/api/conflicts"),
       http.get("/api/conflicts/kpis"),
       http.get("/api/dashboard/summary"),

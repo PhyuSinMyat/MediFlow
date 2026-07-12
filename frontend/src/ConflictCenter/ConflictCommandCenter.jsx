@@ -66,7 +66,7 @@ export default function ConflictCommandCenter({ conflicts, kpis, dashboard, load
 
       <ResolveAllDialog
         open={resolveAllOpen} onClose={() => setResolveAllOpen(false)}
-        conflicts={openConflicts} onResolved={onResolved}
+        conflicts={openConflicts} onResolved={onResolved} readinessScore={dashboard.healthScore}
       />
     </Card>
   );

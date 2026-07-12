@@ -6,7 +6,7 @@ import CancelIcon from "@mui/icons-material/Cancel";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import CloseIcon from "@mui/icons-material/Close";
 import { C } from "../theme.js";
-import { severityColor, buildChecks, projected, estimatedResolutionTime } from "./conflictUiUtils.js";
+import { severityColor, buildChecks, projected, projectedRelatedConflicts, estimatedResolutionTime } from "./conflictUiUtils.js";
 
 // Deliberately named "Smart", not "AI" — same convention as
 // LeaveManagement/RecommendationCard.jsx: this ranks real candidates via
@@ -22,9 +22,21 @@ export default function SmartRecommendations({
       ((c.staff && c.staff === conflict.staff) || (c.ambulance && conflict.ambulance && c.ambulance === conflict.ambulance))
   );
   const estTime = estimatedResolutionTime(conflict);
+  // The backend only falls back to unavailable (near-miss) candidates when
+  // NOBODY is free — so if every returned candidate is unavailable, that's
+  // the whole list, not a mix (see recommendationService.rankCandidates'
+  // includeUnavailable fallback).
+  const allUnavailable = candidates.length > 0 && candidates.every((c) => !c.available);
+  const canBroadcast = conflict.type === "Understaffed Crew";
 
   function toggle(staffId, panel) {
     setOpen((prev) => ({ ...prev, [staffId]: prev[staffId] === panel ? null : panel }));
+  }
+
+  function applyCandidate(c) {
+    if (c.available) { onApply(c.staffId); return; }
+    const ok = confirm(`${c.name} is not currently available (${c.unavailableReason}). Assign them anyway as a manual override?`);
+    if (ok) onApply(c.staffId);
   }
 
   return (
@@ -37,13 +49,20 @@ export default function SmartRecommendations({
 
         {loading && <LinearProgress sx={{ my: 2 }} />}
         {!loading && candidates.length === 0 && (
-          <Typography variant="body2" color="text.secondary">No ranked candidates are available for this conflict.</Typography>
+          <Typography variant="body2" color="text.secondary">No staff members are registered for the role this conflict needs.</Typography>
+        )}
+        {!loading && allUnavailable && (
+          <Typography variant="body2" fontSize={12.5} sx={{ color: C.yellow, mb: 1 }}>
+            Nobody qualified is free right now — showing the closest matches below so you can still act as a manual override
+            {canBroadcast ? ", or use Broadcast Shift in Quick Actions to reach every eligible staff member." : "."}
+          </Typography>
         )}
 
         <Stack spacing={1}>
           {candidates.slice(0, 3).map((c, i) => {
             const checks = buildChecks(conflict, c, remainingRisks);
             const preview = projected(conflict, true);
+            const relatedPreview = projectedRelatedConflicts(remainingRisks.length, true);
             const whyOpen = open[c.staffId] === "why";
             const previewOpen = open[c.staffId] === "preview";
 
@@ -68,7 +87,11 @@ export default function SmartRecommendations({
                     size="small" label={`Priority: ${conflict.severity}`}
                     sx={{ bgcolor: `${severityColor(conflict.severity)}22`, color: severityColor(conflict.severity), fontWeight: 700 }}
                   />
-                  <Chip size="small" label={c.available ? "Available" : "Not available"} color={c.available ? "success" : "default"} variant="outlined" />
+                  <Chip
+                    size="small" label={c.available ? "Available" : c.unavailableReason || "Not available"}
+                    sx={c.available ? undefined : { bgcolor: `${C.yellow}22`, color: C.yellow, fontWeight: 700 }}
+                    color={c.available ? "success" : undefined} variant="outlined"
+                  />
                   <Chip size="small" label="Role match" color="success" variant="outlined" />
                   <Chip size="small" label={`${c.weeklyHours}h this week`} variant="outlined" />
                   {c.restHours != null && <Chip size="small" label={`${c.restHours}h rest`} variant="outlined" />}
@@ -80,10 +103,10 @@ export default function SmartRecommendations({
 
                 <Stack direction="row" spacing={1} mt={1}>
                   <Button
-                    size="small" variant="contained" disabled={busy}
-                    onClick={() => onApply(c.staffId)}
+                    size="small" variant={c.available ? "contained" : "outlined"} color={c.available ? "primary" : "warning"} disabled={busy}
+                    onClick={() => applyCandidate(c)}
                   >
-                    Apply Recommendation
+                    {c.available ? "Apply Recommendation" : "Assign Anyway (Override)"}
                   </Button>
                   <Button
                     size="small" variant="outlined" endIcon={<ExpandMoreIcon sx={{ transform: previewOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s" }} />}
@@ -100,10 +123,17 @@ export default function SmartRecommendations({
                 </Stack>
 
                 <Collapse in={previewOpen} timeout="auto" unmountOnExit>
-                  <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "center", mt: 1.5, py: 1.5, bgcolor: "background.default", borderRadius: 2 }}>
-                    <Metric label={`${preview.metric} — Now`} value={preview.before} />
-                    <ArrowForwardIcon sx={{ color: "text.disabled" }} />
-                    <Metric label={`${preview.metric} — After`} value={preview.after} color={C.green} />
+                  <Stack spacing={1} sx={{ mt: 1.5, py: 1.5, bgcolor: "background.default", borderRadius: 2 }}>
+                    <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "center" }}>
+                      <Metric label={`${preview.metric} — Now`} value={preview.before} />
+                      <ArrowForwardIcon sx={{ color: "text.disabled" }} />
+                      <Metric label={`${preview.metric} — After`} value={preview.after} color={C.green} />
+                    </Stack>
+                    <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "center" }}>
+                      <Metric label={`${relatedPreview.metric} — Now`} value={relatedPreview.before} />
+                      <ArrowForwardIcon sx={{ color: "text.disabled" }} />
+                      <Metric label={`${relatedPreview.metric} — After`} value={relatedPreview.after} color={C.green} />
+                    </Stack>
                   </Stack>
                 </Collapse>
 

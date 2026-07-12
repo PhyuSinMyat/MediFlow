@@ -1,4 +1,4 @@
-// Enterprise resolution workflows for the 5 existing Conflict Detection
+// Enterprise resolution workflows for the 4 existing Conflict Detection
 // types. This is the one place that knows how to actually MUTATE the
 // schedule for a given (type, action) pair — conflictController stays a
 // thin HTTP layer, and rotaConflictService/scheduleService stay focused on
@@ -7,9 +7,8 @@
 // Action taxonomy (matches the buttons the UI shows per type):
 //   Double Booking      — auto_resolve, assign_replacement, swap_staff, ignore, view_details
 //   Overtime Breach      — auto_balance, assign_replacement, edit_shift, override, ignore
-//   Rest Period Breach   — auto_resolve, swap_staff, assign_replacement, override
-//   Understaffed Crew    — assign_candidate, broadcast_shift, manual_assignment
-//   Skill Mismatch       — replace, swap_staff, manual_assign
+//   Understaffed Crew    — assign_candidate, broadcast_shift, manual_assignment, ignore
+//   Skill Mismatch       — replace, swap_staff, manual_assign, ignore
 //
 // Several buttons across types collapse to the same underlying mutation
 // (assign_replacement / swap_staff / replace / manual_assign / assign_candidate
@@ -30,6 +29,66 @@ import { rankCandidates } from "./recommendationService.js";
 import { createEmergencyBroadcast } from "./emergencyService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { logDecision, staffTypeByName } from "./decisionLogService.js";
+import { validateRosterForPublish } from "./rosterValidationService.js";
+
+// Quantifiable Operational Outcome — every resolveConflict exit point
+// attaches one of these to its result, so a Director sees a real,
+// comparable number (never invented) for what a resolution actually
+// achieved, not just a text description of what changed.
+//
+// readiness reuses rosterValidationService's real publish-readiness score
+// (0-100, the same number shown on the Publish Schedule dialog) for the
+// affected month, snapshotted immediately before and after the mutation —
+// null when the conflict has no roster month to score against (the sparse
+// Shift-collection variants, which don't touch the Monthly Schedule at all,
+// so a roster readiness score genuinely wouldn't change).
+//
+// relatedConflicts counts OTHER open conflicts sharing this conflict's staff
+// or ambulance — the same scoping ResolutionSimulator.jsx's remainingRisks
+// already uses client-side — so backend and frontend agree on what "related"
+// means. Always includes this conflict itself in the "before" count (it's
+// still open at the point this is computed) and only drops it from "after"
+// when the action actually resolves it (ignore/override do; the
+// informational view_details/edit_shift branch never reaches here).
+function rosterYearMonth(conflict) {
+  return conflict.meta?.year && conflict.meta?.month ? { year: conflict.meta.year, month: conflict.meta.month } : null;
+}
+
+async function countOtherOpenRelated(conflict) {
+  const or = [];
+  if (conflict.staff) or.push({ staff: conflict.staff });
+  if (conflict.ambulance) or.push({ ambulance: conflict.ambulance });
+  if (!or.length) return null;
+  return Conflict.countDocuments({ id: { $ne: conflict.id }, status: "open", $or: or });
+}
+
+async function computeOutcome(conflict, result) {
+  const ym = rosterYearMonth(conflict);
+  let readiness = null;
+  if (ym) {
+    const before = (await validateRosterForPublish(ym.year, ym.month)).score;
+    const after = result.scheduleFixed ? (await validateRosterForPublish(ym.year, ym.month)).score : before;
+    readiness = { before, after, delta: after - before };
+  }
+
+  const otherRelated = await countOtherOpenRelated(conflict);
+  const willClose = !result.skipHistory;
+  const relatedConflicts = otherRelated === null ? null : {
+    before: otherRelated + 1,
+    after: otherRelated + (willClose ? 0 : 1),
+    delta: willClose ? -1 : 0,
+  };
+
+  // Understaffed Crew is the one hazard class where "coverage %" genuinely
+  // means something (one of the two required roles literally missing) —
+  // matches conflictInsightService.operationalImpact's coveragePct, never a
+  // forced percentage on a hazard class it doesn't apply to.
+  const coverage = conflict.type === "Understaffed Crew"
+    ? { before: 50, after: result.scheduleFixed ? 100 : 50, delta: result.scheduleFixed ? 50 : 0 }
+    : null;
+
+  return { readiness, relatedConflicts, coverage };
+}
 
 // Maps a resolution button to the Enterprise Decision History category it
 // represents — swap_staff is a genuine Manual Shift Swap, the direct-pick
@@ -44,19 +103,32 @@ function decisionTypeForAction(action) {
   return "conflict_resolved";
 }
 
+// Understaffed Crew and Skill Mismatch didn't previously offer any
+// acknowledge-and-accept option — the ONLY way to clear one was an actual
+// fix (assign/replace someone), so a conflict with genuinely nobody free to
+// fill it had no path to "resolved" at all. Ignore is now available on both
+// (resolveConflict's ignore branch is already fully type-agnostic — see the
+// entry point below) — it's a Director's explicit, logged acknowledgement
+// that the gap is accepted as-is, never a silent fix. Neither type gets
+// "override": that label specifically means "accept the CURRENT VALUE as
+// correct" (e.g. Overtime Breach's hours, Double Booking's assignment) —
+// there is no analogous "current value" to accept here, only an absence.
 export const ACTIONS_BY_TYPE = {
   "Double Booking":     ["auto_resolve", "assign_replacement", "swap_staff", "ignore", "view_details"],
   "Overtime Breach":    ["auto_balance", "assign_replacement", "edit_shift", "override", "ignore"],
-  "Rest Period Breach": ["auto_resolve", "swap_staff", "assign_replacement", "override"],
-  "Understaffed Crew":  ["assign_candidate", "broadcast_shift", "manual_assignment"],
-  "Skill Mismatch":     ["replace", "swap_staff", "manual_assign"],
+  "Understaffed Crew":  ["assign_candidate", "broadcast_shift", "manual_assignment", "ignore"],
+  "Skill Mismatch":     ["replace", "swap_staff", "manual_assign", "ignore"],
 };
 
-async function logHistory(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "" }) {
+async function logHistory(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "", outcome = null }) {
   await ConflictHistory.create({
     conflictId: conflict.id, type: conflict.type, staff: conflict.staff,
     detectedAt: conflict.detectedAt, resolvedAt: new Date(), resolvedBy,
     originalAssignment, newAssignment, actionTaken: action,
+    readinessBefore: outcome?.readiness?.before ?? null,
+    readinessAfter: outcome?.readiness?.after ?? null,
+    relatedConflictsBefore: outcome?.relatedConflicts?.before ?? null,
+    relatedConflictsAfter: outcome?.relatedConflicts?.after ?? null,
   });
 }
 
@@ -64,8 +136,8 @@ async function logHistory(conflict, action, { originalAssignment = "", newAssign
 // cross-module DecisionLog row (Enterprise Decision History) for the same
 // event — every resolveConflict exit point below calls this instead of
 // logHistory directly, so the two audit trails can never drift apart.
-async function logResolution(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "", staffTypeOverride = null }) {
-  await logHistory(conflict, action, { originalAssignment, newAssignment, resolvedBy });
+async function logResolution(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "", staffTypeOverride = null, outcome = null }) {
+  await logHistory(conflict, action, { originalAssignment, newAssignment, resolvedBy, outcome });
   try {
     await logDecision({
       decisionType: decisionTypeForAction(action),
@@ -265,58 +337,6 @@ async function resolveOvertimeBreach(conflict, action, staffId) {
   throw new Error(`"${action}" isn't supported for this Overtime Breach.`);
 }
 
-// ── Rest Period Breach ──────────────────────────────────────────────────
-async function resolveRestPeriodBreach(conflict, action, staffId) {
-  const meta = conflict.meta;
-
-  // Roster-based — reassign the second (fatigue-risk) shift via the shared
-  // roster-reassignment helper instead of a Shift document.
-  if (meta.rosterBased) {
-    if (action === "auto_resolve") {
-      const candidates = await rankCandidates({
-        role: meta.role, date: meta.secondDate, start: meta.secondStart, end: meta.secondEnd, excludeStaffIds: [meta.staffId],
-      });
-      const top = candidates[0];
-      if (!top) throw new Error("No rested, qualified staff member is free for that shift.");
-      const person = await reassignRosterSlotDay({
-        year: meta.year, month: meta.month, role: meta.role, date: meta.secondDate, slot: meta.secondSlot,
-        awayStaffId: meta.staffId, toStaffId: top.staffId,
-      });
-      return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: `${person.name} takes it instead (${top.score}% match)` };
-    }
-    if (action === "assign_replacement" || action === "swap_staff") {
-      if (!staffId) throw new Error("Pick a staff member for this action.");
-      const person = await reassignRosterSlotDay({
-        year: meta.year, month: meta.month, role: meta.role, date: meta.secondDate, slot: meta.secondSlot,
-        awayStaffId: meta.staffId, toStaffId: staffId,
-      });
-      return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: person.name };
-    }
-    throw new Error(`"${action}" isn't supported for this Rest Period Breach.`);
-  }
-
-  if (!meta.secondShiftId) throw new Error("No shift on record to reassign for this breach.");
-
-  if (action === "auto_resolve") {
-    const candidates = await rankCandidates({
-      role: meta.role, date: meta.secondDate, start: meta.secondStart, end: meta.secondEnd, excludeStaffIds: [meta.staffId],
-    });
-    const top = candidates[0];
-    if (!top) throw new Error("No rested, qualified staff member is free for that shift.");
-    await Shift.findOneAndUpdate({ id: meta.secondShiftId }, { staffId: top.staffId });
-    emitUpdate("schedule:updated");
-    return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: `${top.name} takes it instead (${top.restHours ?? "fully"}h rested, ${top.score}% match)` };
-  }
-  if (action === "assign_replacement" || action === "swap_staff") {
-    if (!staffId) throw new Error("Pick a staff member for this action.");
-    await Shift.findOneAndUpdate({ id: meta.secondShiftId }, { staffId });
-    const name = await nameOf(staffId);
-    emitUpdate("schedule:updated");
-    return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: name };
-  }
-  throw new Error(`"${action}" isn't supported for this Rest Period Breach.`);
-}
-
 // ── Understaffed Crew ─────────────────────────────────────────────────────
 async function resolveUnderstaffedCrew(conflict, action, staffId) {
   const meta = conflict.meta;
@@ -400,24 +420,28 @@ async function resolveSkillMismatch(conflict, action, staffId) {
 
 // ── Entry point ───────────────────────────────────────────────────────────
 export async function resolveConflict(conflict, action, { staffId, resolvedBy } = {}) {
-  if (action === "ignore" || action === "override") {
-    await logResolution(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(no schedule change)", resolvedBy });
-    return { scheduleFixed: false, message: action === "override" ? "Overridden — accepted as-is." : "Ignored." };
-  }
   if (action === "view_details" || action === "edit_shift") {
     return { scheduleFixed: false, message: "Informational only — no schedule change.", skipHistory: true };
   }
 
+  if (action === "ignore" || action === "override") {
+    const result = { scheduleFixed: false, message: action === "override" ? "Overridden — accepted as-is." : "Ignored." };
+    const outcome = await computeOutcome(conflict, result);
+    await logResolution(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(no schedule change)", resolvedBy, outcome });
+    return { ...result, outcome };
+  }
+
   if (!conflict.meta) {
-    await logResolution(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(manually logged — status only)", resolvedBy });
-    return { scheduleFixed: false, message: "No underlying schedule record to act on (manually logged) — marked resolved." };
+    const result = { scheduleFixed: false, message: "No underlying schedule record to act on (manually logged) — marked resolved." };
+    const outcome = await computeOutcome(conflict, result);
+    await logResolution(conflict, action, { originalAssignment: conflict.staff, newAssignment: "(manually logged — status only)", resolvedBy, outcome });
+    return { ...result, outcome };
   }
 
   let result;
   switch (conflict.type) {
     case "Double Booking":     result = await resolveDoubleBooking(conflict, action, staffId); break;
     case "Overtime Breach":    result = await resolveOvertimeBreach(conflict, action, staffId); break;
-    case "Rest Period Breach": result = await resolveRestPeriodBreach(conflict, action, staffId); break;
     case "Understaffed Crew":  result = await resolveUnderstaffedCrew(conflict, action, staffId); break;
     case "Skill Mismatch":     result = await resolveSkillMismatch(conflict, action, staffId); break;
     default: throw new Error(`Unknown conflict type "${conflict.type}".`);
@@ -436,6 +460,7 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
     conflict.type === "Skill Mismatch" ? conflict.meta?.role :
     null;
 
-  await logResolution(conflict, action, { ...result, resolvedBy, staffTypeOverride });
-  return result;
+  const outcome = await computeOutcome(conflict, result);
+  await logResolution(conflict, action, { ...result, resolvedBy, staffTypeOverride, outcome });
+  return { ...result, outcome };
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   Box, Chip, IconButton, InputAdornment, Menu, MenuItem, Checkbox, ListItemText, Paper, Stack,
-  Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TableSortLabel,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel,
   TextField, Tooltip, Typography, ToggleButton, ToggleButtonGroup,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
@@ -9,6 +9,8 @@ import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import DeleteOutlineIcon from "@mui/icons-material/Delete";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
+import http from "../http.js";
+import { showToast } from "../toast.js";
 import { severityColor, statusColor, relativeTime, downloadCsv } from "./conflictUiUtils.js";
 
 const CSV_COLUMNS = [
@@ -23,6 +25,12 @@ const CSV_COLUMNS = [
   { label: "Status", value: (c) => c.status },
   { label: "SLA Breached", value: (c) => (c.sla?.breached ? "Yes" : "No") },
   { label: "Resolution", value: (c) => c.resolutionAction || "" },
+  // Populated just before export (see exportCsv below) from POST
+  // /api/conflicts/recommendations/summary — the same Smart Recommendation
+  // Engine top pick the drawer shows, so the CSV reflects real ranked
+  // candidates rather than leaving Directors to open every conflict
+  // individually to see who'd be recommended.
+  { label: "Top Recommendation", value: (c) => (c.topRecommendation ? `${c.topRecommendation.name} (${c.topRecommendation.score}% match)` : "") },
 ];
 
 const COLUMNS = [
@@ -54,23 +62,22 @@ function cellValue(c, key) {
   }
 }
 
-// Professional, filterable/sortable/paginated conflict grid, built on plain
-// MUI Table primitives rather than @mui/x-data-grid — this project
-// deliberately keeps its MUI footprint to material+icons+emotion (see
-// LeaveManagement's dependency choices), and a Table/TableSortLabel/
-// TablePagination combination covers every capability asked for (search,
-// filter, sort, paginate, sticky header, column visibility, responsive)
-// without a new package.
+// Professional, filterable/sortable conflict grid, built on plain MUI Table
+// primitives rather than @mui/x-data-grid — this project deliberately keeps
+// its MUI footprint to material+icons+emotion (see LeaveManagement's
+// dependency choices). Every row matching the current filters renders in one
+// scrollable, sticky-header table (no pagination) — a Director scanning for
+// a specific staff member or ambulance shouldn't have to click through pages
+// to find it, whether there are 10 conflicts open or 100.
 export default function ConflictTable({ conflicts, onView, onDelete }) {
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("open");
   const [sortBy, setSortBy] = useState("priorityRank");
   const [sortDir, setSortDir] = useState("asc");
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
   const [visible, setVisible] = useState(DEFAULT_VISIBLE);
   const [colMenuAnchor, setColMenuAnchor] = useState(null);
+  const [exporting, setExporting] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -93,11 +100,25 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
     return rows;
   }, [filtered, sortBy, sortDir]);
 
-  const paged = sorted.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-
   function toggleSort(key) {
     if (sortBy === key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else { setSortBy(key); setSortDir("asc"); }
+  }
+
+  // Fetches each exported conflict's top Smart Recommendation in one batch
+  // request (see conflictController.recommendationsSummary) before building
+  // the CSV, so the export carries real ranked-candidate data instead of
+  // requiring the Director to open every row's drawer first.
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      const summary = await http.post("/api/conflicts/recommendations/summary", { ids: sorted.map((c) => c.id) });
+      if (summary?.error) { showToast(summary.error, "error"); return; }
+      const rows = sorted.map((c) => ({ ...c, topRecommendation: summary?.[c.id] || null }));
+      downloadCsv(`conflicts-${new Date().toISOString().slice(0, 10)}.csv`, CSV_COLUMNS, rows);
+    } finally {
+      setExporting(false);
+    }
   }
 
   return (
@@ -105,28 +126,26 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
       <Stack direction="row" spacing={1.5} sx={{ p: 2, alignItems: "center", flexWrap: "wrap" }} useFlexGap>
         <TextField
           size="small" placeholder="Search conflicts…" value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(0); }}
+          onChange={(e) => setSearch(e.target.value)}
           sx={{ minWidth: 220 }}
           slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> } }}
         />
-        <ToggleButtonGroup size="small" exclusive value={statusFilter} onChange={(e, v) => v && (setStatusFilter(v), setPage(0))}>
+        <ToggleButtonGroup size="small" exclusive value={statusFilter} onChange={(e, v) => v && setStatusFilter(v)}>
           <ToggleButton value="open">Open</ToggleButton>
           <ToggleButton value="resolved">Resolved</ToggleButton>
           <ToggleButton value="all">All</ToggleButton>
         </ToggleButtonGroup>
-        <ToggleButtonGroup size="small" exclusive value={severityFilter} onChange={(e, v) => v && (setSeverityFilter(v), setPage(0))}>
+        <ToggleButtonGroup size="small" exclusive value={severityFilter} onChange={(e, v) => v && setSeverityFilter(v)}>
           <ToggleButton value="all">Any severity</ToggleButton>
           <ToggleButton value="High">High</ToggleButton>
           <ToggleButton value="Medium">Medium</ToggleButton>
           <ToggleButton value="Low">Low</ToggleButton>
         </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary">{sorted.length} conflict{sorted.length === 1 ? "" : "s"}</Typography>
         <Box sx={{ flex: 1 }} />
-        <Tooltip title="Export the current filtered view as CSV">
+        <Tooltip title="Export the current filtered view as CSV, including each conflict's top Smart Recommendation">
           <span>
-            <IconButton
-              size="small" disabled={sorted.length === 0}
-              onClick={() => downloadCsv(`conflicts-${new Date().toISOString().slice(0, 10)}.csv`, CSV_COLUMNS, sorted)}
-            >
+            <IconButton size="small" disabled={sorted.length === 0 || exporting} onClick={exportCsv}>
               <FileDownloadIcon fontSize="small" />
             </IconButton>
           </span>
@@ -144,7 +163,7 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
         </Menu>
       </Stack>
 
-      <TableContainer sx={{ maxHeight: 560, overflowX: "auto" }}>
+      <TableContainer sx={{ maxHeight: "75vh", overflowX: "auto" }}>
         <Table stickyHeader size="small">
           <TableHead>
             <TableRow>
@@ -160,7 +179,7 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
             </TableRow>
           </TableHead>
           <TableBody>
-            {paged.map((c) => (
+            {sorted.map((c) => (
               <TableRow key={c.id} hover sx={{ cursor: "pointer" }} onClick={() => onView(c)}>
                 {visible.id && <TableCell><Typography variant="body2" fontFamily="monospace" fontSize={11.5}>{c.id}</Typography></TableCell>}
                 {visible.severity && (
@@ -221,7 +240,7 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
                 )}
               </TableRow>
             ))}
-            {paged.length === 0 && (
+            {sorted.length === 0 && (
               <TableRow>
                 <TableCell colSpan={COLUMNS.filter((c) => visible[c.key]).length}>
                   <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>No conflicts match the current filters.</Typography>
@@ -231,12 +250,6 @@ export default function ConflictTable({ conflicts, onView, onDelete }) {
           </TableBody>
         </Table>
       </TableContainer>
-
-      <TablePagination
-        component="div" count={sorted.length} page={page} onPageChange={(e, p) => setPage(p)}
-        rowsPerPage={rowsPerPage} onRowsPerPageChange={(e) => { setRowsPerPage(Number(e.target.value)); setPage(0); }}
-        rowsPerPageOptions={[10, 25, 50]}
-      />
     </Paper>
   );
 }
