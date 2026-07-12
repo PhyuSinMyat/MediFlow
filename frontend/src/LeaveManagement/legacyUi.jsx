@@ -48,3 +48,17 @@ export function Badge({ label, color }) {
 
 export const TH = { color: C.muted, fontWeight: 500, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", padding: "8px 14px", textAlign: "left", borderBottom: `1px solid ${C.border}` };
 export const TD = { padding: "12px 14px", borderBottom: `1px solid ${C.border}`, color: C.sub, fontSize: 13 };
+
+// Local copy of App.jsx's KpiCard — same icon-bubble/value/label/sub layout,
+// used by feature screens (e.g. LeaveTypeManagement) that want dashboard-
+// grade summary cards without importing across the App.jsx boundary.
+export function KpiCard({ icon, bg, fg, value, label, sub }) {
+  return (
+    <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, boxShadow: shadow, padding: "14px 16px" }}>
+      <div style={{ width: 30, height: 30, borderRadius: 8, background: bg, color: fg, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 10 }}>{icon}</div>
+      <div style={{ fontSize: 20, fontWeight: 800, color: C.text, marginBottom: 2 }}>{value}</div>
+      <div style={{ fontSize: 12, fontWeight: 600, color: C.text, marginBottom: 2 }}>{label}</div>
+      <div style={{ fontSize: 10.5, color: C.muted }}>{sub}</div>
+    </div>
+  );
+}

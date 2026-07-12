@@ -1,25 +1,64 @@
+import { useState } from "react";
+import { IconButton, Menu, MenuItem, ListItemIcon, ListItemText } from "@mui/material";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import EditIcon from "@mui/icons-material/Edit";
+import PublishIcon from "@mui/icons-material/Publish";
+import BlockIcon from "@mui/icons-material/Block";
 import { SCard, Badge, TH, TD, G } from "../LeaveManagement/legacyUi.jsx";
 import { C } from "../theme.js";
 
-// Admin table for the leave-type catalog — columns match the requested
-// layout: Leave Type | Days | Document | Release | Availability | Actions.
-// Release/Availability are plain read-only badges here; the only way to
-// change them is the full Edit form (matches Release Status/Availability
-// being edit-form fields, not inline table toggles) or the one-click
-// "Disable" shortcut for the common case. There is deliberately no Delete
-// action here — Disable is the only retirement path exposed to the
-// Director; the soft-delete endpoint still exists in the API but isn't
-// wired to any UI control.
-export default function LeaveTypeTable({ types, loading, busyId, onEdit, onDisable }) {
+// Kebab menu replacing the old row of Edit/Disable buttons. Release only
+// shows for a Draft type (mirrors the Edit form's releaseStatus toggle,
+// same PUT request under the hood); Disable only shows while Enabled —
+// same rules the previous button row used, just relocated into a menu.
+// No Delete item — Disable is the only retirement action exposed here (see
+// LeaveTypeManagement.jsx's header comment for why).
+function RowActions({ type, busy, onEdit, onRelease, onDisable }) {
+  const [anchorEl, setAnchorEl] = useState(null);
+  const open = Boolean(anchorEl);
+  const close = () => setAnchorEl(null);
+
   return (
-    <SCard title="🏷 Leave Types" sub="Configure which leave types staff can apply for, and how many days each allows per year" g={G.indigo}>
+    <>
+      <IconButton size="small" disabled={busy} onClick={(e) => setAnchorEl(e.currentTarget)}>
+        <MoreVertIcon fontSize="small" />
+      </IconButton>
+      <Menu anchorEl={anchorEl} open={open} onClose={close} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}>
+        <MenuItem onClick={() => { close(); onEdit(type); }}>
+          <ListItemIcon><EditIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>Edit</ListItemText>
+        </MenuItem>
+        {type.releaseStatus === "Draft" && (
+          <MenuItem onClick={() => { close(); onRelease(type); }}>
+            <ListItemIcon><PublishIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Release</ListItemText>
+          </MenuItem>
+        )}
+        {type.enabledStatus === "Enabled" && (
+          <MenuItem onClick={() => { close(); onDisable(type); }}>
+            <ListItemIcon><BlockIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Disable</ListItemText>
+          </MenuItem>
+        )}
+      </Menu>
+    </>
+  );
+}
+
+// Admin table for the leave-type catalog. Visibility (releaseStatus) and
+// Status (enabledStatus) are shown as clearly-labelled colour-coded pills
+// rather than raw enum values — Released/Draft, Active/Disabled — so the
+// Director reads policy state at a glance instead of parsing field names.
+export default function LeaveTypeTable({ types, loading, busyId, onEdit, onRelease, onDisable }) {
+  return (
+    <SCard title="Leave Policies" sub="Every non-deleted leave type, including drafts and disabled policies" g={G.indigo}>
       {loading ? (
         <div style={{ textAlign: "center", padding: "32px 0", color: C.muted, fontSize: 13 }}>Loading...</div>
       ) : types.length === 0 ? (
-        <div style={{ textAlign: "center", padding: "32px 0", color: C.muted, fontSize: 13 }}>No leave types yet — click "Add Leave Type" to create one.</div>
+        <div style={{ textAlign: "center", padding: "32px 0", color: C.muted, fontSize: 13 }}>No leave types match your search — try a different term or filter.</div>
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-          <thead><tr>{["Leave Type", "Days", "Document", "Release", "Availability", "Actions"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr></thead>
+          <thead><tr>{["Leave Type", "Allowance", "Requirements", "Visibility", "Status", "Actions"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr></thead>
           <tbody>
             {types.map((t) => (
               <tr key={t.id} style={t.enabledStatus === "Disabled" ? { opacity: 0.6 } : undefined}>
@@ -27,17 +66,12 @@ export default function LeaveTypeTable({ types, loading, busyId, onEdit, onDisab
                   {t.name}
                   {t.description && <div style={{ fontSize: 11, color: C.muted, fontWeight: 400, marginTop: 2 }}>{t.description}</div>}
                 </td>
-                <td style={TD}>{t.maxDays == null ? "Unlimited" : `${t.maxDays} days`}</td>
-                <td style={TD}>{t.requiresDocument ? "Required" : "Not required"}</td>
-                <td style={TD}><Badge label={t.releaseStatus} color={t.releaseStatus === "Released" ? C.green : C.orange} /></td>
-                <td style={TD}><Badge label={t.enabledStatus} color={t.enabledStatus === "Enabled" ? C.green : C.muted} /></td>
+                <td style={TD}>{t.maxDays == null ? "Unlimited" : `${t.maxDays} days/year`}</td>
+                <td style={TD}>{t.requiresDocument ? "Document required" : "No document"}</td>
+                <td style={TD}><Badge label={t.releaseStatus === "Released" ? "Released" : "Draft"} color={t.releaseStatus === "Released" ? C.green : C.orange} /></td>
+                <td style={TD}><Badge label={t.enabledStatus === "Enabled" ? "Active" : "Disabled"} color={t.enabledStatus === "Enabled" ? C.green : C.muted} /></td>
                 <td style={TD}>
-                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                    <button onClick={() => onEdit(t)} disabled={busyId === t.id} style={{ padding: "5px 12px", borderRadius: 6, background: C.cardDeep, border: `1px solid ${C.border}`, color: C.text, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Edit</button>
-                    {t.enabledStatus === "Enabled" && (
-                      <button onClick={() => onDisable(t)} disabled={busyId === t.id} style={{ padding: "5px 12px", borderRadius: 6, background: C.orange + "18", border: `1px solid ${C.orange}`, color: C.orange, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Disable</button>
-                    )}
-                  </div>
+                  <RowActions type={t} busy={busyId === t.id} onEdit={onEdit} onRelease={onRelease} onDisable={onDisable} />
                 </td>
               </tr>
             ))}
