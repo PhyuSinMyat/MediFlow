@@ -1971,6 +1971,10 @@ function DashboardShell({ user, onLogout }) {
   const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
   const [conflictDeepLinkId, setConflictDeepLinkId] = useState(null);
+  const leaveTypeMgmtRef = useRef(null);
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement ref={leaveTypeMgmtRef}/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
+  const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",leaveTypes:"Leave Type Management",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
+  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Manage leave categories and configure rules for staff applications.",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
   const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab goToConflicts={()=>setTab("conflicts")}/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",leaveTypes:"Leave Types",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
   const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Configure which leave types staff can apply for, and how many days each allows per year",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
@@ -2041,7 +2045,20 @@ function DashboardShell({ user, onLogout }) {
 
         {/* CONTENT */}
         <div style={{ flex:1,overflowY:"auto",padding:"28px 32px",background:C.bg }}>
-          <div style={{ fontSize:24,fontWeight:800,color:C.text,marginBottom:4 }}>{titles[tab]}</div>
+          <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:16,marginBottom:4 }}>
+            <div style={{ fontSize:24,fontWeight:800,color:C.text }}>{titles[tab]}</div>
+            {tab==="leaveTypes" && (
+              <button
+                onClick={()=>leaveTypeMgmtRef.current?.openAdd()}
+                onMouseEnter={e=>{ e.currentTarget.style.background=C.indigoDk; }}
+                onMouseLeave={e=>{ e.currentTarget.style.background=C.indigo; }}
+                style={{ display:"flex",alignItems:"center",gap:6,padding:"10px 18px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer",flexShrink:0,transition:"background 0.15s ease" }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="2" x2="8" y2="14"/><line x1="2" y1="8" x2="14" y2="8"/></svg>
+                Add Leave Type
+              </button>
+            )}
+          </div>
           <div style={{ fontSize:12.5,color:C.muted,marginBottom:24 }}>{subs[tab]}</div>
           {content[tab]}
         </div>
@@ -2674,11 +2691,17 @@ function ToastHost() {
     function onToast(e) {
       const toast = e.detail;
       setToasts(t => [...t, toast]);
-      setTimeout(() => setToasts(t => t.filter(x => x.id !== toast.id)), 3500);
+      // Toasts with an action (e.g. "Undo") stay up longer — 3.5s isn't
+      // enough time to read the message AND decide to click something.
+      setTimeout(() => setToasts(t => t.filter(x => x.id !== toast.id)), toast.action ? 5500 : 3500);
     }
     window.addEventListener("app:toast", onToast);
     return () => window.removeEventListener("app:toast", onToast);
   }, []);
+
+  function dismiss(id) {
+    setToasts(t => t.filter(x => x.id !== id));
+  }
 
   if (toasts.length === 0) return null;
 
@@ -2688,8 +2711,16 @@ function ToastHost() {
   return (
     <div style={{ position:"fixed",top:20,right:20,zIndex:1000,display:"flex",flexDirection:"column",gap:8 }}>
       {toasts.map(t=>(
-        <div key={t.id} style={{ padding:"12px 18px",borderRadius:10,fontSize:13,fontWeight:600,color:"#fff",background:colors[t.type]||C.green,boxShadow:"0 8px 24px rgba(0,0,0,0.18)",maxWidth:340 }}>
-          {icons[t.type]||"✅"} {t.message}
+        <div key={t.id} style={{ padding:"12px 18px",borderRadius:10,fontSize:13,fontWeight:600,color:"#fff",background:colors[t.type]||C.green,boxShadow:"0 8px 24px rgba(0,0,0,0.18)",maxWidth:340,display:"flex",alignItems:"center",gap:14,justifyContent:"space-between" }}>
+          <span>{icons[t.type]||"✅"} {t.message}</span>
+          {t.action && (
+            <button
+              onClick={() => { dismiss(t.id); t.action.onClick(); }}
+              style={{ background:"rgba(255,255,255,0.2)",border:"1px solid rgba(255,255,255,0.4)",borderRadius:6,color:"#fff",fontSize:12,fontWeight:700,padding:"4px 10px",cursor:"pointer",flexShrink:0,whiteSpace:"nowrap" }}
+            >
+              {t.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>

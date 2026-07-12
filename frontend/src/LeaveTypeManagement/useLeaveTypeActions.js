@@ -29,9 +29,13 @@ export function useLeaveTypeActions(onDone) {
       if (!res?.error) showToast("Leave type created.", "success");
       return res;
     }),
-    update: (id, form, message) => run(id, async () => {
+    // `undo` (optional) is a callback that re-applies the pre-change form —
+    // used by the quick status-toggle actions (Release/Unrelease/Enable/
+    // Disable) so a one-click change can be reverted straight from the
+    // toast, without needing to reopen the record and edit it back manually.
+    update: (id, form, message, undo) => run(id, async () => {
       const res = await http.put(`/api/leave-types/${id}`, form);
-      if (!res?.error) showToast(message || "Leave type updated.", "success");
+      if (!res?.error) showToast(message || "Leave type updated.", "success", undo ? { label: "Undo", onClick: undo } : undefined);
       return res;
     }),
     // Soft delete — sets deletedAt on the backend (and enabledStatus ->

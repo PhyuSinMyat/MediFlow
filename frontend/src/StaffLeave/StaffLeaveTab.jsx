@@ -591,10 +591,10 @@ export default function StaffLeaveTab({ staff }) {
         )}
       </SCard>
 
-      {/* 5. Leave policy — compact accordion, replacing the old large info/checklist sections */}
+      {/* 5. Leave type rules — compact accordion, replacing the old large info/checklist sections */}
       <div style={{ background:C.card,border:`1px solid ${C.border}`,borderRadius:12,overflow:"hidden",boxShadow:"0 1px 2px rgba(0,0,0,0.03)" }}>
         <button onClick={() => setPolicyOpen(v => !v)} style={{ width:"100%",display:"flex",alignItems:"center",justifyContent:"space-between",padding:"14px 18px",background:"transparent",border:"none",cursor:"pointer",fontSize:13,fontWeight:700,color:C.text }}>
-          <span style={{ display:"inline-flex", alignItems:"center", gap:8 }}><IconDocument /> Leave Policy</span>
+          <span style={{ display:"inline-flex", alignItems:"center", gap:8 }}><IconDocument /> Leave Type Rules</span>
           <span style={{ color:C.muted, display:"flex", transform:policyOpen ? "rotate(180deg)" : "none", transition:"transform 0.15s" }}><IconChevronDown /></span>
         </button>
         {policyOpen && (
