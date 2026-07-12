@@ -14,7 +14,44 @@ import { verifyMedicalCertificate } from "./mcVerificationService.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { AMBULANCE_ID_REGEX } from "../../utils/leaveFieldRules.js";
 import { logDecision } from "./decisionLogService.js";
-import { checkLeaveTypeLimit, checkNoOverlappingRequest } from "./leaveBalanceService.js";
+import { checkLeaveTypeLimit, checkNoOverlappingRequest, getActiveLeaveTypes } from "./leaveBalanceService.js";
+
+// Well-known short aliases for the leave types staff type most often — kept
+// as a convenience on top of (not instead of) the live LeaveType catalog
+// below, so "MC"/"AL" still work but a brand-new admin-created type (with no
+// alias of its own) is still selectable by typing its exact name.
+const LEAVE_TYPE_ALIASES = {
+  mc: "Medical Leave", al: "Annual Leave",
+  emergency: "Emergency Leave", unpaid: "Unpaid Leave",
+};
+
+// Resolves whatever the staff member typed against the LIVE, admin-
+// configurable leave type catalog (same released+enabled+not-deleted set
+// the web portal uses) instead of a hardcoded whitelist — a type renamed,
+// added, or disabled in the Leave Type Management screen is reflected here
+// immediately, with no separate bot-side list to keep in sync.
+async function resolveLeaveType(input) {
+  const raw = input.trim().toLowerCase();
+  const aliased = LEAVE_TYPE_ALIASES[raw];
+  const activeTypes = await getActiveLeaveTypes();
+  const match = activeTypes.find((t) => t.name.toLowerCase() === (aliased || raw).toLowerCase());
+  return match ? match.name : null;
+}
+
+// Most steps' `ask` is a plain string; the leaveType step's is a function
+// (its prompt lists the live leave-type catalog) — this resolves either.
+async function stepAsk(stepConf) {
+  return typeof stepConf.ask === "function" ? await stepConf.ask() : stepConf.ask;
+}
+
+async function leaveTypePrompt() {
+  const activeTypes = await getActiveLeaveTypes();
+  const lines = activeTypes.map((t) => {
+    const alias = Object.entries(LEAVE_TYPE_ALIASES).find(([, name]) => name === t.name)?.[0];
+    return `• *${t.name}*${alias ? ` (or ${alias.toUpperCase()})` : ""}`;
+  });
+  return `📋 *What type of leave are you applying for?*\n\nPlease reply with:\n\n${lines.join("\n")}`;
+}
 
 // Same normalization used everywhere else phone numbers get matched
 // (leaveController.js, rotaService.js) — WhatsApp's `from` is digits-only,
@@ -72,22 +109,16 @@ export const STEPS = [
   },
   {
     field: "leaveType",
-    ask: "📋 *What type of leave are you applying for?*\n\nPlease reply with:\n\n• *Medical Leave* (or MC)\n• *Annual Leave* (or AL)\n• *Emergency Leave*\n• *Unpaid Leave*",
-    validate(v) {
-      const valid = ["medical leave", "mc", "annual leave", "al", "emergency leave", "emergency", "unpaid leave", "unpaid"];
-      if (!valid.includes(v.trim().toLowerCase()))
-        return "Please choose: *Medical Leave*, *Annual Leave*, *Emergency Leave*, or *Unpaid Leave*.";
+    ask: leaveTypePrompt,
+    async validate(v) {
+      const resolved = await resolveLeaveType(v);
+      if (!resolved) {
+        const activeTypes = await getActiveLeaveTypes();
+        return `Please choose one of: ${activeTypes.map((t) => `*${t.name}*`).join(", ")}.`;
+      }
       return null;
     },
-    clean(v) {
-      const map = {
-        "medical leave": "Medical Leave", "mc": "Medical Leave",
-        "annual leave":  "Annual Leave",  "al": "Annual Leave",
-        "emergency leave": "Emergency Leave", "emergency": "Emergency Leave",
-        "unpaid leave":  "Unpaid Leave",  "unpaid": "Unpaid Leave",
-      };
-      return map[v.trim().toLowerCase()];
-    },
+    clean: (v) => resolveLeaveType(v),
   },
   {
     field: "mcDocument",
@@ -293,7 +324,7 @@ export async function handleMessage(phone, text, media) {
       await sendText(phone,
         "📌 You already have an active leave application in progress. " +
         "Please answer the current question below, or type *cancel* to start over.\n\n" +
-        (currentStep ? currentStep.ask : "Type *cancel* to restart.")
+        (currentStep ? await stepAsk(currentStep) : "Type *cancel* to restart.")
       );
       return;
     }
@@ -325,7 +356,7 @@ export async function handleMessage(phone, text, media) {
         "I will guide you through the rest of your application step by step. Let's begin! 😊\n\n" +
         "━━━━━━━━━━━━━━━━━━━━━"
       );
-      await sendText(phone, STEPS[0].ask);
+      await sendText(phone, await stepAsk(STEPS[0]));
     } else {
       await sendText(phone,
         "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" +
@@ -347,7 +378,7 @@ export async function handleMessage(phone, text, media) {
   // ── Validate reply ── (may be async — e.g. fullName checks the Staff schedule)
   const error = stepConf.validate ? await stepConf.validate(text, data, media) : null;
   if (error) {
-    await sendText(phone, `❌ ${error}\n\n${stepConf.ask}`);
+    await sendText(phone, `❌ ${error}\n\n${await stepAsk(stepConf)}`);
     return;
   }
 
@@ -375,7 +406,7 @@ export async function handleMessage(phone, text, media) {
   await session.save();
 
   if (session.step < STEPS.length) {
-    await sendText(phone, STEPS[session.step].ask);
+    await sendText(phone, await stepAsk(STEPS[session.step]));
     return;
   }
 
