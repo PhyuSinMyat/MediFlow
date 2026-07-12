@@ -1970,9 +1970,10 @@ function DashboardShell({ user, onLogout }) {
   const directorName = user?.name || "Operations Director";
   const [showSignOut,setShowSignOut]=useState(false);
   const [conflictDeepLinkId, setConflictDeepLinkId] = useState(null);
-  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
+  const leaveTypeMgmtRef = useRef(null);
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement ref={leaveTypeMgmtRef}/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",leaveTypes:"Leave Type Management",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
-  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Configure workforce leave policies, visibility, and staff availability rules.",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
+  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Manage leave categories and configure rules for staff applications.",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
 
   return (
     <div style={{ display:"flex",height:"100vh",background:C.bg,fontFamily:"'Inter','Segoe UI',sans-serif",color:C.text,overflow:"hidden" }} onClick={()=>setShowSignOut(false)}>
@@ -2040,7 +2041,20 @@ function DashboardShell({ user, onLogout }) {
 
         {/* CONTENT */}
         <div style={{ flex:1,overflowY:"auto",padding:"28px 32px",background:C.bg }}>
-          <div style={{ fontSize:24,fontWeight:800,color:C.text,marginBottom:4 }}>{titles[tab]}</div>
+          <div style={{ display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:16,marginBottom:4 }}>
+            <div style={{ fontSize:24,fontWeight:800,color:C.text }}>{titles[tab]}</div>
+            {tab==="leaveTypes" && (
+              <button
+                onClick={()=>leaveTypeMgmtRef.current?.openAdd()}
+                onMouseEnter={e=>{ e.currentTarget.style.background=C.indigoDk; }}
+                onMouseLeave={e=>{ e.currentTarget.style.background=C.indigo; }}
+                style={{ display:"flex",alignItems:"center",gap:6,padding:"10px 18px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer",flexShrink:0,transition:"background 0.15s ease" }}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="8" y1="2" x2="8" y2="14"/><line x1="2" y1="8" x2="14" y2="8"/></svg>
+                Add Leave Type
+              </button>
+            )}
+          </div>
           <div style={{ fontSize:12.5,color:C.muted,marginBottom:24 }}>{subs[tab]}</div>
           {content[tab]}
         </div>

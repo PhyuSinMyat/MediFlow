@@ -49,14 +49,19 @@ export function Badge({ label, color }) {
 export const TH = { color: C.muted, fontWeight: 500, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", padding: "8px 14px", textAlign: "left", borderBottom: `1px solid ${C.border}` };
 export const TD = { padding: "12px 14px", borderBottom: `1px solid ${C.border}`, color: C.sub, fontSize: 13 };
 
-// Local copy of App.jsx's KpiCard — same icon-bubble/value/label/sub layout,
-// used by feature screens (e.g. LeaveTypeManagement) that want dashboard-
-// grade summary cards without importing across the App.jsx boundary.
-export function KpiCard({ icon, bg, fg, value, label, sub }) {
+// Local copy of App.jsx's KpiCard, extended with the same GTop gradient
+// accent Card/SCard use and a hover-lift (see the `.lt-kpi-card` class —
+// scoped hover styles injected via a plain <style> tag is this codebase's
+// established pattern for hand-rolled components, e.g. App.jsx's
+// `.wf-card:hover`). Used by feature screens (e.g. LeaveTypeManagement)
+// that want dashboard-grade summary cards without importing across the
+// App.jsx boundary.
+export function KpiCard({ icon, bg, fg, value, label, sub, g = G.indigo }) {
   return (
-    <div style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, boxShadow: shadow, padding: "14px 16px" }}>
-      <div style={{ width: 30, height: 30, borderRadius: 8, background: bg, color: fg, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 10 }}>{icon}</div>
-      <div style={{ fontSize: 20, fontWeight: 800, color: C.text, marginBottom: 2 }}>{value}</div>
+    <div className="lt-kpi-card" style={{ background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, boxShadow: shadow, padding: "16px 18px", position: "relative", overflow: "hidden" }}>
+      <GTop g={g} />
+      <div style={{ width: 32, height: 32, borderRadius: 9, background: bg, color: fg, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 12 }}>{icon}</div>
+      <div style={{ fontSize: 22, fontWeight: 800, color: C.text, marginBottom: 2, letterSpacing: "-0.02em" }}>{value}</div>
       <div style={{ fontSize: 12, fontWeight: 600, color: C.text, marginBottom: 2 }}>{label}</div>
       <div style={{ fontSize: 10.5, color: C.muted }}>{sub}</div>
     </div>

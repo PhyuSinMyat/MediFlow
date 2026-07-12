@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
 import { ThemeProvider } from "@mui/material/styles";
+import { Alert } from "@mui/material";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import { useLeaveTypeActions } from "./useLeaveTypeActions.js";
 import LeaveTypeKpis from "./LeaveTypeKpis.jsx";
-import LeaveTypePolicyActions from "./LeaveTypePolicyActions.jsx";
 import LeaveTypeFilters from "./LeaveTypeFilters.jsx";
 import LeaveTypeTable from "./LeaveTypeTable.jsx";
-import LeaveTypeFormDialog from "./LeaveTypeFormDialog.jsx";
+import LeaveTypePolicyPage from "./LeaveTypePolicyPage.jsx";
 import http from "../http.js";
-import { muiTheme } from "../theme.js";
+import { muiTheme, C } from "../theme.js";
 
 // Director-only screen for managing the leave-type catalog staff can apply
 // for — see backend/src/models/LeaveType.js for the two independent
@@ -17,15 +18,27 @@ import { muiTheme } from "../theme.js";
 // only ever fully soft-deletable via the API directly (DELETE
 // /api/leave-types/:id still exists server-side, just unused by this screen).
 //
-// This is a pure UI/UX pass — KPI counts, search, and filtering are all
-// derived client-side from the same GET /api/leave-types response the old
-// table already used; Release/Disable still call the exact same PUT
-// endpoint as before, just from a redesigned entry point. No new endpoint,
-// no schema change.
-export default function LeaveTypeManagement() {
+// Create/Edit is a dedicated page (LeaveTypePolicyPage), not a modal —
+// swapped in via local `view` state exactly the way App.jsx's
+// DashboardShell already switches its top-level tabs (`tab` state ->
+// `content[tab]`). This app has no React Router anywhere, so introducing
+// one just for this would be a bigger structural change than the feature
+// warrants; this view-state switch is the same pattern one level down.
+//
+// forwardRef + useImperativeHandle exposes openAdd() so App.jsx's shared
+// DashboardShell header (title + subtitle, common to every tab) can put
+// the "+ Add Leave Type" button in its own top-right corner without this
+// screen needing its own duplicate heading below it.
+//
+// This whole screen is a pure UI/UX pass — KPI counts, search, and
+// filtering are all derived client-side from the same GET /api/leave-types
+// response the original table used; Create/Release/Disable/Save still call
+// the exact same POST/PUT /api/leave-types endpoints as before, just from
+// a redesigned entry point. No new endpoint, no schema change.
+const LeaveTypeManagement = forwardRef(function LeaveTypeManagement(_props, ref) {
   const [types, setTypes] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [formOpen, setFormOpen] = useState(false);
+  const [view, setView] = useState("list"); // "list" | "form"
   const [editing, setEditing] = useState(null); // record being edited, or null for "add new"
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -40,17 +53,32 @@ export default function LeaveTypeManagement() {
 
   async function handleSave(form) {
     const res = editing ? await update(editing.id, form) : await create(form);
+    if (res) backToList();
     return !!res;
   }
 
-  // One-click shortcuts for the two common lifecycle moves — both send
+  // One-click shortcuts for the four common lifecycle moves — each sends
   // every other field unchanged, same PUT /api/leave-types/:id the full
-  // Edit form uses.
+  // Edit page uses. Bidirectional (Release <-> Unrelease, Enable <->
+  // Disable) so the table's action menu never requires opening the full
+  // Edit form just to flip a status back.
   function handleRelease(t) {
     update(t.id, {
       name: t.name, description: t.description, maxDays: t.maxDays,
       requiresDocument: t.requiresDocument, releaseStatus: "Released", enabledStatus: t.enabledStatus,
     }, "Leave type released to staff.");
+  }
+  function handleUnrelease(t) {
+    update(t.id, {
+      name: t.name, description: t.description, maxDays: t.maxDays,
+      requiresDocument: t.requiresDocument, releaseStatus: "Draft", enabledStatus: t.enabledStatus,
+    }, "Leave type reverted to Draft.");
+  }
+  function handleEnable(t) {
+    update(t.id, {
+      name: t.name, description: t.description, maxDays: t.maxDays,
+      requiresDocument: t.requiresDocument, releaseStatus: t.releaseStatus, enabledStatus: "Enabled",
+    }, "Leave type enabled.");
   }
   function handleDisable(t) {
     update(t.id, {
@@ -59,7 +87,11 @@ export default function LeaveTypeManagement() {
     }, "Leave type disabled.");
   }
 
-  function openAdd() { setEditing(null); setFormOpen(true); }
+  function openAdd() { setEditing(null); setView("form"); }
+  function openEdit(t) { setEditing(t); setView("form"); }
+  function backToList() { setView("list"); setEditing(null); }
+
+  useImperativeHandle(ref, () => ({ openAdd }));
 
   const filteredTypes = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -72,26 +104,47 @@ export default function LeaveTypeManagement() {
     });
   }, [types, search, filter]);
 
+  const visibleToStaffCount = types.filter((t) => t.releaseStatus === "Released" && t.enabledStatus === "Enabled").length;
+
+  if (view === "form") {
+    return (
+      <ThemeProvider theme={muiTheme}>
+        <LeaveTypePolicyPage initial={editing} onCancel={backToList} onSave={handleSave} />
+      </ThemeProvider>
+    );
+  }
+
   return (
     <ThemeProvider theme={muiTheme}>
       <LeaveTypeKpis types={types} />
 
-      <LeaveTypePolicyActions types={types} onAdd={openAdd} />
+      <Alert
+        severity="info" icon={<InfoOutlinedIcon sx={{ fontSize: 18 }} />}
+        sx={{
+          mb: 2.5, borderRadius: "10px", fontSize: 12.5, alignItems: "center",
+          background: `${C.blue}0c`, border: `1px solid ${C.blue}30`, color: C.sub,
+          "& .MuiAlert-icon": { color: C.blue },
+        }}
+      >
+        <strong style={{ color: C.text }}>Staff Visibility Rule —</strong> only leave types that are both <strong>Released</strong> and <strong>Enabled</strong> will appear in staff leave applications.
+      </Alert>
 
-      <LeaveTypeFilters search={search} onSearchChange={setSearch} filter={filter} onFilterChange={setFilter} />
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16, marginBottom: 16 }}>
+        <div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: C.text }}>All Leave Types</div>
+          <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{types.length} configured &bull; {visibleToStaffCount} visible to staff</div>
+        </div>
+        <LeaveTypeFilters types={types} search={search} onSearchChange={setSearch} filter={filter} onFilterChange={setFilter} />
+      </div>
 
       <LeaveTypeTable
-        types={filteredTypes} loading={loading} busyId={busyId}
-        onEdit={(t) => { setEditing(t); setFormOpen(true); }}
-        onRelease={handleRelease}
-        onDisable={handleDisable}
-      />
-
-      <LeaveTypeFormDialog
-        open={formOpen} initial={editing}
-        onClose={() => { setFormOpen(false); setEditing(null); }}
-        onSave={handleSave}
+        types={filteredTypes} loading={loading} busyId={busyId} hasAnyTypes={types.length > 0}
+        onEdit={openEdit} onAdd={openAdd}
+        onRelease={handleRelease} onUnrelease={handleUnrelease}
+        onEnable={handleEnable} onDisable={handleDisable}
       />
     </ThemeProvider>
   );
-}
+});
+
+export default LeaveTypeManagement;
