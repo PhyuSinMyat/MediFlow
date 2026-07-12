@@ -2331,8 +2331,178 @@ function StaffDashboardHero({ staff, todayEntry, nextDate, nextShift }) {
   );
 }
 
+/* ── Paramedic Dashboard: Next Shift Briefing helpers ──
+   Pure presentation logic derived from the same SCHEDULE/shiftMeta data
+   PaDashboardTab already reads — no schedule/assignment data or API calls
+   are added or changed. */
+const SHIFT_STATUS_META = {
+  confirmed: { label: "Confirmed", color: C.green,  icon: "🟢" },
+  changed:   { label: "Changed",   color: C.orange, icon: "🟠" },
+  pending:   { label: "Pending",   color: C.blue,    icon: "🔵" },
+  cancelled: { label: "Cancelled", color: C.red,     icon: "🔴" },
+};
+
+function minusMinutes(timeStr, mins) {
+  const [h, m] = timeStr.split(":").map(Number);
+  let total = h * 60 + m - mins;
+  if (total < 0) total += 24 * 60;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function shiftDurationHours(timeStr) {
+  const [startStr, endStr] = timeStr.split(" – ");
+  const toMins = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+  let diff = toMins(endStr) - toMins(startStr);
+  if (diff <= 0) diff += 24 * 60; // overnight shift
+  return Math.round(diff / 60);
+}
+
+function AssignmentBlock({ icon, tint, value, label }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+      <div style={{ width: 38, height: 38, borderRadius: 10, background: `${tint}16`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17, flexShrink: 0 }}>
+        {icon}
+      </div>
+      <div>
+        <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{value}</div>
+        <div style={{ fontSize: 11, color: C.muted }}>{label}</div>
+      </div>
+    </div>
+  );
+}
+
+// The large featured "shift briefing" panel that replaces the two small
+// Next-Shift/Assigned-Station cards — the most important section after the
+// hero area. Desktop: 3 columns (Shift Timing | Assignment | Status +
+// Actions); mobile: same DOM order stacked vertically via the media query
+// in the injected <style> below, matching the requested Timing -> Assignment
+// -> Status -> Actions order. All fields come from the existing SCHEDULE
+// entry already computed by PaDashboardTab (nextShift/nextDate) plus the
+// existing staff prop — no new data source.
+function NextShiftBriefing({ staff, nextDate, nextShift, onReportUnavailable }) {
+  const [showDetails, setShowDetails] = useState(false);
+
+  if (!nextShift) {
+    return (
+      <Card g={G.indigo} style={{ padding: "26px 28px", marginBottom: 20 }}>
+        <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700, marginBottom: 6 }}>Next Shift</div>
+        <div style={{ fontSize: 13, color: C.muted }}>No upcoming shifts scheduled.</div>
+      </Card>
+    );
+  }
+
+  const meta        = shiftMeta(nextShift.type);
+  const [startStr]  = meta.time.split(" – ");
+  const typeLabel   = shiftTypeLabel(meta.time);
+  const durationHrs = shiftDurationHours(meta.time);
+  const reportBefore = minusMinutes(startStr, 15);
+  const status = SHIFT_STATUS_META.confirmed; // SCHEDULE only ever represents an already-published roster entry
+  const dateLabel = new Date(nextDate + "T00:00:00").toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+
+  return (
+    <Card g={G.indigo} style={{ padding: 0, marginBottom: 20 }}>
+      <style>{`
+        .briefing-grid { display:grid; grid-template-columns: 1.05fr 1fr 0.95fr; }
+        .briefing-col { padding: 24px 28px; }
+        .briefing-col + .briefing-col { border-left: 1px solid ${C.border}; }
+        @media (max-width: 980px) {
+          .briefing-grid { grid-template-columns: 1fr; }
+          .briefing-col + .briefing-col { border-left: none; border-top: 1px solid ${C.border}; }
+        }
+      `}</style>
+
+      <div style={{ padding: "20px 28px 16px", borderBottom: `1px solid ${C.border}` }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 800, color: C.text }}>
+          <span style={{ display: "inline-flex", color: C.indigo }}>{KPI_ICONS.calendar}</span>NEXT SHIFT
+        </div>
+        <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>Your upcoming assignment</div>
+      </div>
+
+      <div className="briefing-grid">
+        {/* 1. Shift timing */}
+        <div className="briefing-col">
+          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.07em", fontWeight: 700, marginBottom: 14 }}>Shift Timing</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 15, fontWeight: 700, color: C.text, marginBottom: 10 }}>
+            <span>📅</span>{dateLabel}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 25, fontWeight: 800, color: C.indigo, marginBottom: 10, lineHeight: 1.15 }}>
+            <span style={{ fontSize: 19 }}>🕒</span>{meta.time.replace(" – ", " - ")}
+          </div>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: C.sub, fontWeight: 600 }}>
+            <span>{typeLabel === "Night Shift" ? "🌙" : "☀️"}</span>{typeLabel} · {durationHrs}-hour shift
+          </div>
+        </div>
+
+        {/* 2. Assignment */}
+        <div className="briefing-col">
+          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.07em", fontWeight: 700, marginBottom: 14 }}>Assignment</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <AssignmentBlock icon="🚑" tint={C.teal}   value={nextShift.ambulance} label="Ambulance" />
+            <AssignmentBlock icon="📍" tint={C.indigo} value={staff.station}       label="Station" />
+            <AssignmentBlock icon="👤" tint={C.purple} value={nextShift.partner}   label={nextShift.partnerRole || "Partner"} />
+          </div>
+        </div>
+
+        {/* 3. Status  4. Actions */}
+        <div className="briefing-col">
+          <div style={{ fontSize: 11, color: C.muted, textTransform: "uppercase", letterSpacing: "0.07em", fontWeight: 700, marginBottom: 14 }}>Shift Status</div>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "7px 14px", borderRadius: 999, background: `${status.color}14`, border: `1px solid ${status.color}35`, color: status.color, fontSize: 13, fontWeight: 700, marginBottom: 18 }}>
+            <span>{status.icon}</span>{status.label}
+          </span>
+
+          <div style={{ background: `${C.indigo}0a`, border: `1px solid ${C.indigo}25`, borderRadius: 10, padding: "12px 14px", marginBottom: 18 }}>
+            <div style={{ fontSize: 11, color: C.indigoDk, fontWeight: 700, marginBottom: 3 }}>Report Before: {reportBefore}</div>
+            <div style={{ fontSize: 11.5, color: C.sub }}>Arrive at station before shift starts.</div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <button onClick={() => setShowDetails(true)} style={{ padding: "10px 16px", borderRadius: 9, border: "none", background: C.indigo, color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+              View Shift Details
+            </button>
+            <button onClick={onReportUnavailable} style={{ padding: "10px 16px", borderRadius: 9, border: `1px solid ${C.red}45`, background: "#fff", color: C.red, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>
+              Report Unable To Attend
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {showDetails && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 20 }} onClick={() => setShowDetails(false)}>
+          <div style={{ background: "#ffffff", border: `1px solid ${C.border}`, borderRadius: 14, padding: "26px 28px", width: 440, maxWidth: "90vw", boxShadow: "0 8px 24px rgba(0,0,0,0.16)" }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 700, color: C.text }}>{typeLabel}</div>
+                <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{dateLabel}</div>
+              </div>
+              <Badge label={status.label} color={status.color} />
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 20 }}>
+              {[
+                ["Time", meta.time.replace(" – ", " - ")],
+                ["Duration", `${durationHrs} hours`],
+                ["Ambulance", nextShift.ambulance],
+                ["Station", staff.station],
+                ["Partner", `${nextShift.partner}${nextShift.partnerRole ? " · " + nextShift.partnerRole : ""}`],
+                ["Report Before", reportBefore],
+              ].map(([label, val]) => (
+                <div key={label}>
+                  <div style={{ fontSize: 10.5, color: C.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>{label}</div>
+                  <div style={{ fontSize: 13, color: C.text }}>{val}</div>
+                </div>
+              ))}
+            </div>
+            <button onClick={() => setShowDetails(false)} style={{ width: "100%", padding: "9px 20px", borderRadius: 8, background: C.cardDeep, border: `1px solid ${C.border}`, color: C.sub, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 /* ── Paramedic: Dashboard tab ── */
-function PaDashboardTab({ staff }) {
+function PaDashboardTab({ staff, onReportUnavailable }) {
   const today = new Date();
   const upcoming = Object.entries(SCHEDULE)
     .filter(([k,v])=> new Date(k) >= today && v.type==="work")
@@ -2350,33 +2520,7 @@ function PaDashboardTab({ staff }) {
     <>
       <StaffDashboardHero staff={staff} todayEntry={todayEntry} nextDate={nextDate} nextShift={nextShift} />
 
-      <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:20 }}>
-        {/* Next shift */}
-        <Card g={G.indigo} style={{ padding:"22px 24px" }}>
-          <div style={{ fontSize:11,color:C.muted,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:8 }}>Next Upcoming Shift</div>
-          {nextShift ? (
-            <>
-              <div style={{ fontSize:22,fontWeight:800,color:C.indigo,marginBottom:4 }}>
-                {new Date(nextDate+"T00:00:00").toLocaleDateString("en-SG",{weekday:"short",day:"numeric",month:"short"})}
-              </div>
-              <div style={{ fontSize:13,color:C.sub,marginBottom:6 }}>{shiftMeta(nextShift.type).time}</div>
-              <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
-                <Badge label={nextShift.ambulance} color={C.teal} />
-                <Badge label={`With ${nextShift.partner}`} color={C.purple} />
-              </div>
-            </>
-          ) : (
-            <div style={{ fontSize:13,color:C.muted }}>No upcoming shifts scheduled.</div>
-          )}
-        </Card>
-        {/* Station */}
-        <Card g={G.teal} style={{ padding:"22px 24px" }}>
-          <div style={{ fontSize:11,color:C.muted,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:8 }}>Assigned Station</div>
-          <div style={{ fontSize:22,fontWeight:800,color:C.teal,marginBottom:4 }}>{staff.station}</div>
-          <div style={{ fontSize:13,color:C.sub,marginBottom:6 }}>Employee ID: {staff.employeeId}</div>
-          <Badge label={staff.role} color={C.indigo} />
-        </Card>
-      </div>
+      <NextShiftBriefing staff={staff} nextDate={nextDate} nextShift={nextShift} onReportUnavailable={onReportUnavailable} />
 
       {/* Stats */}
       <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:14,marginBottom:20 }}>
@@ -2707,11 +2851,29 @@ function ParamedicShell({ user, onLogout }) {
   const [tab,setTab] = useState("dashboard");
   const [showSignOut,setShowSignOut] = useState(false);
   const [staffRec,setStaffRec] = useState(null); // Staff record from the DB (phone, etc.)
+  const staffLeaveRef = useRef(null);
+  // Set right before switching to the "leave" tab from the Next Shift
+  // Briefing's "Report Unable To Attend" action; StaffLeaveTab only mounts
+  // once tab==="leave", so its ref isn't available until after that switch —
+  // this flag lets the effect below open its Apply Leave form the moment it does.
+  const [pendingUnavailableIntent, setPendingUnavailableIntent] = useState(false);
 
   useEffect(() => {
     if (!user?.staffId) return;
     http.get(`/api/staff/${user.staffId}`).then(res => { if (res && !res.error) setStaffRec(res); });
   }, [user?.staffId]);
+
+  useEffect(() => {
+    if (tab === "leave" && pendingUnavailableIntent && staffLeaveRef.current) {
+      staffLeaveRef.current.openApplyForm("Emergency Leave");
+      setPendingUnavailableIntent(false);
+    }
+  }, [tab, pendingUnavailableIntent]);
+
+  function reportUnableToAttend() {
+    setPendingUnavailableIntent(true);
+    setTab("leave");
+  }
 
   // Real identity comes from the logged-in account + their Staff record;
   // station/emergency contact aren't stored in the DB yet, so keep defaults.
@@ -2726,11 +2888,11 @@ function ParamedicShell({ user, onLogout }) {
   };
 
   function renderContent() {
-    if(tab==="dashboard") return <PaDashboardTab staff={staff} />;
+    if(tab==="dashboard") return <PaDashboardTab staff={staff} onReportUnavailable={reportUnableToAttend} />;
     if(tab==="schedule")  return <PaScheduleTab />;
     if(tab==="profile")   return <PaProfileTab staff={staff} />;
     if(tab==="settings")  return <PaSettingsTab />;
-    if(tab==="leave")     return <StaffLeaveTab staff={staff} />;
+    if(tab==="leave")     return <StaffLeaveTab staff={staff} ref={staffLeaveRef} />;
   }
 
   const titles = { dashboard:"My Dashboard",schedule:"Monthly Schedule",leave:"Leave Management",profile:"My Profile",settings:"Settings" };

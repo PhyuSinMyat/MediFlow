@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, forwardRef, useImperativeHandle } from "react";
 import http from "../http.js";
 import { showToast } from "../toast.js";
 import { C, G, SCard, Badge } from "../App.jsx";
@@ -263,7 +263,13 @@ function ChecklistItem({ done, label }) {
   );
 }
 
-export default function StaffLeaveTab({ staff }) {
+// forwardRef + useImperativeHandle exposes openApplyForm() so the Dashboard
+// tab's "Report Unable To Attend" action (Next Shift Briefing) can jump
+// straight into the same Apply Leave flow already used here — same
+// forwardRef/openAdd() pattern App.jsx's DashboardShell already uses for
+// LeaveTypeManagement. No new endpoint: this still submits through the
+// exact submitLeave()/POST /api/leave path below.
+const StaffLeaveTab = forwardRef(function StaffLeaveTab({ staff }, ref) {
   // Admin-configurable leave-type catalog (GET /api/leave-types — the
   // backend filters this to released+enabled+not-disabled rows for the
   // staff portal automatically). Replaces what used to be 4 hardcoded
@@ -282,6 +288,13 @@ export default function StaffLeaveTab({ staff }) {
   const [detailsId, setDetailsId]   = useState(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [showApplyForm, setShowApplyForm] = useState(false); // the form only appears once the user clicks "Apply Leave"
+
+  useImperativeHandle(ref, () => ({
+    openApplyForm(presetLeaveType) {
+      setShowApplyForm(true);
+      if (presetLeaveType) setForm(f => ({ ...f, leaveType: presetLeaveType }));
+    },
+  }));
 
   // Ambulance is required by the backend but is no longer a form field the
   // staff member types — it's resolved automatically from their currently
@@ -864,4 +877,6 @@ export default function StaffLeaveTab({ staff }) {
       )}
     </>
   );
-}
+});
+
+export default StaffLeaveTab;
