@@ -10,6 +10,7 @@ import BlockIcon from "@mui/icons-material/Block";
 import InboxIcon from "@mui/icons-material/Inbox";
 import DescriptionIcon from "@mui/icons-material/Description";
 import { SCard, TH, TD, G } from "../LeaveManagement/legacyUi.jsx";
+import LeaveTypeConfirmDialog from "./LeaveTypeConfirmDialog.jsx";
 import { C } from "../theme.js";
 
 // Deterministic name -> color/initials, same hash-into-a-fixed-palette
@@ -48,8 +49,11 @@ export function StatusPill({ label, color }) {
 // under the hood as the full Edit form), so reverting a status never
 // requires opening Edit just to flip one field back. No Delete item —
 // Disable is the only retirement action exposed here (see
-// LeaveTypeManagement.jsx's header comment for why).
-function RowActions({ type, busy, onEdit, onRelease, onUnrelease, onEnable, onDisable }) {
+// LeaveTypeManagement.jsx's header comment for why). Each status action
+// goes through onRequestConfirm rather than firing immediately — the
+// shared LeaveTypeConfirmDialog (rendered once by the parent table) shows
+// a tailored consequence message before the actual handler runs.
+function RowActions({ type, busy, onEdit, onRequestConfirm }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const open = Boolean(anchorEl);
   const close = () => setAnchorEl(null);
@@ -67,23 +71,23 @@ function RowActions({ type, busy, onEdit, onRelease, onUnrelease, onEnable, onDi
           <ListItemText>Edit Leave Type</ListItemText>
         </MenuItem>
         {isDraft ? (
-          <MenuItem onClick={() => { close(); onRelease(type); }}>
+          <MenuItem onClick={() => { close(); onRequestConfirm("release", type); }}>
             <ListItemIcon><PublishIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Release</ListItemText>
           </MenuItem>
         ) : (
-          <MenuItem onClick={() => { close(); onUnrelease(type); }}>
+          <MenuItem onClick={() => { close(); onRequestConfirm("unrelease", type); }}>
             <ListItemIcon><UnpublishedIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Unrelease</ListItemText>
           </MenuItem>
         )}
         {isEnabled ? (
-          <MenuItem onClick={() => { close(); onDisable(type); }}>
+          <MenuItem onClick={() => { close(); onRequestConfirm("disable", type); }}>
             <ListItemIcon><BlockIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Disable</ListItemText>
           </MenuItem>
         ) : (
-          <MenuItem onClick={() => { close(); onEnable(type); }}>
+          <MenuItem onClick={() => { close(); onRequestConfirm("enable", type); }}>
             <ListItemIcon><CheckCircleIcon fontSize="small" /></ListItemIcon>
             <ListItemText>Enable</ListItemText>
           </MenuItem>
@@ -115,6 +119,19 @@ function EmptyState({ icon, title, text, onAdd }) {
 // Status shows enabledStatus on its own, since a Director managing the
 // catalog still needs to see that field independently of visibility.
 export default function LeaveTypeTable({ types, loading, busyId, hasAnyTypes, onEdit, onAdd, onRelease, onUnrelease, onEnable, onDisable }) {
+  const [confirmRequest, setConfirmRequest] = useState(null); // { kind, type } | null
+
+  const HANDLERS = { release: onRelease, unrelease: onUnrelease, enable: onEnable, disable: onDisable };
+
+  function requestConfirm(kind, type) {
+    setConfirmRequest({ kind, type });
+  }
+  function handleConfirm() {
+    const { kind, type } = confirmRequest;
+    setConfirmRequest(null);
+    HANDLERS[kind](type);
+  }
+
   return (
     <SCard title="Leave Types" sub="Every non-deleted leave type, including drafts and disabled types" g={G.indigo}>
       <style>{`
@@ -166,7 +183,7 @@ export default function LeaveTypeTable({ types, loading, busyId, hasAnyTypes, on
                   <td style={TD}><StatusPill label={visible ? "Visible" : "Hidden"} color={visible ? C.green : C.orange} /></td>
                   <td style={TD}><StatusPill label={t.enabledStatus === "Enabled" ? "Active" : "Disabled"} color={t.enabledStatus === "Enabled" ? C.green : C.muted} /></td>
                   <td style={TD}>
-                    <RowActions type={t} busy={busyId === t.id} onEdit={onEdit} onRelease={onRelease} onUnrelease={onUnrelease} onEnable={onEnable} onDisable={onDisable} />
+                    <RowActions type={t} busy={busyId === t.id} onEdit={onEdit} onRequestConfirm={requestConfirm} />
                   </td>
                 </tr>
               );
@@ -174,6 +191,12 @@ export default function LeaveTypeTable({ types, loading, busyId, hasAnyTypes, on
           </tbody>
         </table>
       )}
+
+      <LeaveTypeConfirmDialog
+        request={confirmRequest}
+        onCancel={() => setConfirmRequest(null)}
+        onConfirm={handleConfirm}
+      />
     </SCard>
   );
 }
