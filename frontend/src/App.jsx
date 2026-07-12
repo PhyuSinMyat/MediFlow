@@ -2336,10 +2336,10 @@ function StaffDashboardHero({ staff, todayEntry, nextDate, nextShift }) {
    PaDashboardTab already reads — no schedule/assignment data or API calls
    are added or changed. */
 const SHIFT_STATUS_META = {
-  confirmed: { label: "Confirmed", color: C.green,  icon: "🟢" },
-  changed:   { label: "Changed",   color: C.orange, icon: "🟠" },
-  pending:   { label: "Pending",   color: C.blue,    icon: "🔵" },
-  cancelled: { label: "Cancelled", color: C.red,     icon: "🔴" },
+  confirmed:            { label: "Confirmed",             color: C.green,  icon: "🟢" },
+  updated:              { label: "Updated",                color: C.orange, icon: "🟡" },
+  pending:              { label: "Pending",                color: C.blue,   icon: "🔵" },
+  replacementRequired:  { label: "Replacement Required",   color: C.red,    icon: "🔴" },
 };
 
 function minusMinutes(timeStr, mins) {
@@ -2552,6 +2552,134 @@ function MyWorkSummary({ workDays, remainAL, pendLeave, onNavigate }) {
   );
 }
 
+/* ── Paramedic Dashboard: Upcoming Shifts timeline ──
+   Replaces the plain Date/Time/Ambulance/Partner/Role table with a vertical
+   timeline. Every field still comes from the same `upcoming` entries
+   (SCHEDULE-derived) PaDashboardTab already computes/sorts — no new data
+   source, no change to how shifts are assigned or fetched. Status defaults
+   to "Confirmed" for the same reason NextShiftBriefing's does: SCHEDULE only
+   ever represents an already-published roster entry, and there's no
+   change-tracking field to honestly report anything else from.
+   ShiftTimelineDetailModal reuses AssignmentBlock/SHIFT_STATUS_META. */
+function ShiftTimelineDetailModal({ dateKey, entry, staff, onClose }) {
+  const meta = shiftMeta(entry.type);
+  const typeLabel = shiftTypeLabel(meta.time);
+  const durationHrs = shiftDurationHours(meta.time);
+  const [startStr] = meta.time.split(" – ");
+  const reportBefore = minusMinutes(startStr, 15);
+  const status = SHIFT_STATUS_META.confirmed;
+  const dateLabel = new Date(dateKey + "T00:00:00").toLocaleDateString("en-SG", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 20 }} onClick={onClose}>
+      <div style={{ background: "#ffffff", border: `1px solid ${C.border}`, borderRadius: 14, padding: "26px 28px", width: 440, maxWidth: "90vw", boxShadow: "0 8px 24px rgba(0,0,0,0.16)" }} onClick={e => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
+          <div>
+            <div style={{ fontSize: 16, fontWeight: 700, color: C.text }}>{typeLabel}</div>
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{dateLabel}</div>
+          </div>
+          <Badge label={status.label} color={status.color} />
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 20 }}>
+          {[
+            ["Time", meta.time.replace(" – ", " - ")],
+            ["Duration", `${durationHrs} hours`],
+            ["Ambulance", entry.ambulance],
+            ["Location", staff.station],
+            ["Partner", `${entry.partner}${entry.partnerRole ? " · " + entry.partnerRole : ""}`],
+            ["Report Before", reportBefore],
+          ].map(([label, val]) => (
+            <div key={label}>
+              <div style={{ fontSize: 10.5, color: C.muted, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>{label}</div>
+              <div style={{ fontSize: 13, color: C.text }}>{val}</div>
+            </div>
+          ))}
+        </div>
+        <button onClick={onClose} style={{ width: "100%", padding: "9px 20px", borderRadius: 8, background: C.cardDeep, border: `1px solid ${C.border}`, color: C.sub, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ShiftTimelineItem({ dateKey, entry, staff, isLast, onOpen }) {
+  const meta = shiftMeta(entry.type);
+  const typeLabel = shiftTypeLabel(meta.time);
+  const durationHrs = shiftDurationHours(meta.time);
+  const [startStr] = meta.time.split(" – ");
+  const reportBefore = minusMinutes(startStr, 15);
+  const status = SHIFT_STATUS_META.confirmed;
+  const dateObj = new Date(dateKey + "T00:00:00");
+  const dateLabel = dateObj.toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+
+  return (
+    <div style={{ display: "flex", gap: 16, marginBottom: isLast ? 0 : 20 }}>
+      <div style={{ width: 32, flexShrink: 0, display: "flex", justifyContent: "center", paddingTop: 22 }}>
+        <div style={{ width: 14, height: 14, borderRadius: "50%", background: C.indigo, border: "3px solid #fff", boxShadow: `0 0 0 2px ${C.indigo}35`, position: "relative", zIndex: 1 }} />
+      </div>
+      <div className="shift-timeline-card" onClick={onOpen} style={{ flex: 1, minWidth: 0, background: C.card, border: `1px solid ${C.border}`, borderRadius: 12, boxShadow: shadow, padding: "18px 20px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+          <div>
+            <div style={{ fontSize: 11, color: C.muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 4 }}>{dateLabel}</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 19, fontWeight: 800, color: C.indigo }}>
+              <span style={{ fontSize: 15 }}>🕒</span>{meta.time.replace(" – ", " - ")}
+            </div>
+          </div>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 12px", borderRadius: 999, background: `${status.color}14`, border: `1px solid ${status.color}35`, color: status.color, fontSize: 12, fontWeight: 700 }}>
+            <span>{status.icon}</span>{status.label}
+          </span>
+        </div>
+
+        <div style={{ fontSize: 12.5, color: C.sub, fontWeight: 600, marginBottom: 14 }}>
+          {typeLabel === "Night Shift" ? "🌙" : "☀️"} {typeLabel} · {durationHrs}-hour shift
+        </div>
+
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 20, marginBottom: 14 }}>
+          <AssignmentBlock icon="🚑" tint={C.teal}   value={entry.ambulance} label="Ambulance" />
+          <AssignmentBlock icon="📍" tint={C.indigo} value={staff.station}  label="Location" />
+          <AssignmentBlock icon="👤" tint={C.purple} value={entry.partner}  label={entry.partnerRole || "Partner"} />
+        </div>
+
+        <div style={{ display: "flex", gap: 20, borderTop: `1px solid ${C.border}`, paddingTop: 10, fontSize: 11.5, color: C.muted }}>
+          <div>Report: <strong style={{ color: C.text }}>{reportBefore}</strong></div>
+          <div>Duration: <strong style={{ color: C.text }}>{durationHrs}h</strong></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ShiftTimeline({ upcoming, staff }) {
+  const [detailEntry, setDetailEntry] = useState(null); // { dateKey, entry } | null
+
+  return (
+    <SCard title="Upcoming Shifts" sub="Your upcoming assignments and schedule updates." g={G.indigo}>
+      {upcoming.length === 0 ? (
+        <div style={{ textAlign: "center", padding: "32px 0" }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: C.sub, marginBottom: 4 }}>No upcoming shifts scheduled.</div>
+          <div style={{ fontSize: 12, color: C.muted }}>Your roster will appear here once assigned.</div>
+        </div>
+      ) : (
+        <>
+          <style>{`
+            .shift-timeline-card { transition: transform 0.15s ease, box-shadow 0.15s ease; cursor: pointer; }
+            .shift-timeline-card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(17,24,39,0.1); }
+            .shift-timeline-list { position: relative; }
+            .shift-timeline-list::before { content: ""; position: absolute; left: 15px; top: 26px; bottom: 26px; width: 2px; background: ${C.border}; z-index: 0; }
+          `}</style>
+          <div className="shift-timeline-list">
+            {upcoming.slice(0, 8).map(([k, v], i) => (
+              <ShiftTimelineItem key={k} dateKey={k} entry={v} staff={staff} isLast={i === Math.min(upcoming.length, 8) - 1} onOpen={() => setDetailEntry({ dateKey: k, entry: v })} />
+            ))}
+          </div>
+        </>
+      )}
+      {detailEntry && <ShiftTimelineDetailModal dateKey={detailEntry.dateKey} entry={detailEntry.entry} staff={staff} onClose={() => setDetailEntry(null)} />}
+    </SCard>
+  );
+}
+
 /* ── Paramedic: Dashboard tab ── */
 function PaDashboardTab({ staff, onReportUnavailable, onNavigateTab }) {
   const today = new Date();
@@ -2575,30 +2703,7 @@ function PaDashboardTab({ staff, onReportUnavailable, onNavigateTab }) {
 
       <MyWorkSummary workDays={workDays} remainAL={remainAL} pendLeave={pendLeave} onNavigate={onNavigateTab} />
 
-      {/* Upcoming shifts list */}
-      <SCard title="📅 Upcoming Working Shifts" sub="Next scheduled shifts in chronological order" g={G.indigo}>
-        {upcoming.length===0 ? (
-          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No upcoming shifts.</div>
-        ) : (
-          <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-            <thead><tr>{["Date","Time","Ambulance","Partner","Role"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
-            <tbody>
-              {upcoming.slice(0,8).map(([k,v])=>{
-                const m=shiftMeta(v.type);
-                return (
-                  <tr key={k}>
-                    <td style={{ ...TD,fontWeight:600,color:C.text }}>{new Date(k+"T00:00:00").toLocaleDateString("en-SG",{weekday:"short",day:"numeric",month:"short",year:"numeric"})}</td>
-                    <td style={{ ...TD,color:C.muted,fontSize:12 }}>{m.time}</td>
-                    <td style={TD}><Badge label={v.ambulance} color={C.teal} /></td>
-                    <td style={{ ...TD,fontWeight:500 }}>{v.partner}</td>
-                    <td style={{ ...TD,color:C.muted }}>{v.partnerRole}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </SCard>
+      <ShiftTimeline upcoming={upcoming} staff={staff} />
     </>
   );
 }
