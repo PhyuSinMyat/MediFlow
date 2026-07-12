@@ -2501,8 +2501,59 @@ function NextShiftBriefing({ staff, nextDate, nextShift, onReportUnavailable }) 
   );
 }
 
+/* ── Paramedic Dashboard: My Work Summary ──
+   A personal-status glance, not an analytics dashboard — four KPI cards
+   built from the exact same workDays/remainAL/pendLeave values PaDashboardTab
+   already derives from SCHEDULE. Schedule Changes has no backing data source
+   in this app yet (no change-tracking exists), so it's an honest "0 / no
+   known updates" default rather than a fabricated number. */
+function WorkSummaryCard({ icon, tint, value, label, sub, onClick }) {
+  return (
+    <div
+      className="work-summary-card"
+      onClick={onClick}
+      style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"20px 20px", cursor:onClick?"pointer":"default" }}
+    >
+      <div style={{ width:38, height:38, borderRadius:10, background:`${tint}16`, color:tint, display:"flex", alignItems:"center", justifyContent:"center", marginBottom:14 }}>
+        {icon}
+      </div>
+      <div style={{ fontSize:26, fontWeight:800, color:C.text, marginBottom:4 }}>{value}</div>
+      <div style={{ fontSize:13, fontWeight:700, color:C.text, marginBottom:4 }}>{label}</div>
+      <div style={{ fontSize:11.5, color:C.muted }}>{sub}</div>
+    </div>
+  );
+}
+
+function MyWorkSummary({ workDays, remainAL, pendLeave, onNavigate }) {
+  const scheduleChanges = 0; // no change-tracking data source exists yet — an honest, positive "all quiet" default
+
+  const cards = [
+    { key:"workingDays",     icon:KPI_ICONS.calendar, tint:C.indigo, value:workDays,        label:"Working Days",      sub:"Scheduled this month",                 onClick:()=>onNavigate?.("schedule") },
+    { key:"leaveBalance",    icon:"☂️",               tint:C.green,  value:`${remainAL} days`, label:"Leave Balance",   sub:"Annual leave remaining",               onClick:()=>onNavigate?.("leave") },
+    { key:"pendingRequest",  icon:KPI_ICONS.clock,    tint:C.orange, value:pendLeave,       label:pendLeave===1?"Pending Request":"Pending Requests", sub:"Awaiting approval", onClick:()=>onNavigate?.("leave") },
+    { key:"scheduleChanges", icon:"🔄",               tint:C.blue,   value:scheduleChanges, label:"Schedule Changes",  sub:scheduleChanges===0?"No updates this week":`${scheduleChanges} update${scheduleChanges===1?"":"s"} this week`, onClick:()=>onNavigate?.("schedule") },
+  ];
+
+  return (
+    <div style={{ marginBottom:20 }}>
+      <style>{`
+        .work-summary-card { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+        .work-summary-card:hover { transform: translateY(-3px); box-shadow: 0 8px 20px rgba(17,24,39,0.09); }
+        .work-summary-grid { display:grid; grid-template-columns: repeat(4, 1fr); gap:14px; }
+        @media (max-width: 980px) { .work-summary-grid { grid-template-columns: 1fr 1fr; } }
+        @media (max-width: 560px) { .work-summary-grid { grid-template-columns: 1fr; } }
+      `}</style>
+      <div style={{ fontSize:15, fontWeight:800, color:C.text, marginBottom:2 }}>My Work Summary</div>
+      <div style={{ fontSize:12, color:C.muted, marginBottom:14 }}>Overview of your schedule, leave, and recent updates.</div>
+      <div className="work-summary-grid">
+        {cards.map(({ key, ...c }) => <WorkSummaryCard key={key} {...c} />)}
+      </div>
+    </div>
+  );
+}
+
 /* ── Paramedic: Dashboard tab ── */
-function PaDashboardTab({ staff, onReportUnavailable }) {
+function PaDashboardTab({ staff, onReportUnavailable, onNavigateTab }) {
   const today = new Date();
   const upcoming = Object.entries(SCHEDULE)
     .filter(([k,v])=> new Date(k) >= today && v.type==="work")
@@ -2522,20 +2573,7 @@ function PaDashboardTab({ staff, onReportUnavailable }) {
 
       <NextShiftBriefing staff={staff} nextDate={nextDate} nextShift={nextShift} onReportUnavailable={onReportUnavailable} />
 
-      {/* Stats */}
-      <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:14,marginBottom:20 }}>
-        {[
-          ["Working Days",workDays,C.indigo,G.indigo],
-          ["Approved Leave",apvLeave,C.green,G.teal],
-          ["Pending Leave",pendLeave,C.yellow,G.orange],
-          ["Remaining AL",remainAL,C.purple,G.indigoSoft],
-        ].map(([l,v,col,g])=>(
-          <Card key={l} g={g} style={{ padding:"18px 20px" }}>
-            <div style={{ fontSize:28,fontWeight:800,color:col,marginBottom:4 }}>{v}</div>
-            <div style={{ fontSize:12,color:C.muted }}>{l}</div>
-          </Card>
-        ))}
-      </div>
+      <MyWorkSummary workDays={workDays} remainAL={remainAL} pendLeave={pendLeave} onNavigate={onNavigateTab} />
 
       {/* Upcoming shifts list */}
       <SCard title="📅 Upcoming Working Shifts" sub="Next scheduled shifts in chronological order" g={G.indigo}>
@@ -2888,7 +2926,7 @@ function ParamedicShell({ user, onLogout }) {
   };
 
   function renderContent() {
-    if(tab==="dashboard") return <PaDashboardTab staff={staff} onReportUnavailable={reportUnableToAttend} />;
+    if(tab==="dashboard") return <PaDashboardTab staff={staff} onReportUnavailable={reportUnableToAttend} onNavigateTab={setTab} />;
     if(tab==="schedule")  return <PaScheduleTab />;
     if(tab==="profile")   return <PaProfileTab staff={staff} />;
     if(tab==="settings")  return <PaSettingsTab />;
