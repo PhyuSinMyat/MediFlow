@@ -6,8 +6,11 @@ import { C } from "../theme.js";
 // Release/Availability are plain read-only badges here; the only way to
 // change them is the full Edit form (matches Release Status/Availability
 // being edit-form fields, not inline table toggles) or the one-click
-// "Disable" shortcut for the common case.
-export default function LeaveTypeTable({ types, loading, busyId, onEdit, onDisable, onDelete }) {
+// "Disable" shortcut for the common case. There is deliberately no Delete
+// action here — Disable is the only retirement path exposed to the
+// Director; the soft-delete endpoint still exists in the API but isn't
+// wired to any UI control.
+export default function LeaveTypeTable({ types, loading, busyId, onEdit, onDisable }) {
   return (
     <SCard title="🏷 Leave Types" sub="Configure which leave types staff can apply for, and how many days each allows per year" g={G.indigo}>
       {loading ? (
@@ -34,7 +37,6 @@ export default function LeaveTypeTable({ types, loading, busyId, onEdit, onDisab
                     {t.enabledStatus === "Enabled" && (
                       <button onClick={() => onDisable(t)} disabled={busyId === t.id} style={{ padding: "5px 12px", borderRadius: 6, background: C.orange + "18", border: `1px solid ${C.orange}`, color: C.orange, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Disable</button>
                     )}
-                    <button onClick={() => onDelete(t.id)} disabled={busyId === t.id} style={{ padding: "5px 12px", borderRadius: 6, background: C.red + "18", border: `1px solid ${C.red}`, color: C.red, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Delete</button>
                   </div>
                 </td>
               </tr>

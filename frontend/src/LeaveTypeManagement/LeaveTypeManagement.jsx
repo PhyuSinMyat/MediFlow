@@ -10,8 +10,11 @@ import LeaveTypeFormDialog from "./LeaveTypeFormDialog.jsx";
 
 // Director-only screen for managing the leave-type catalog staff can apply
 // for — see backend/src/models/LeaveType.js for the two independent
-// statuses (releaseStatus, enabledStatus) this screen edits, and the
-// separate deletedAt soft-delete flag the Delete action sets.
+// statuses (releaseStatus, enabledStatus) this screen edits. Deletion is
+// deliberately not exposed here — Disable is the only retirement action
+// available to the Director; a leave type is never removable from this UI,
+// only ever fully soft-deletable via the API directly (DELETE
+// /api/leave-types/:id still exists server-side, just unused by this screen).
 export default function LeaveTypeManagement() {
   const [types, setTypes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -24,7 +27,7 @@ export default function LeaveTypeManagement() {
   }
   useEffect(fetchTypes, []);
 
-  const { busyId, create, update, remove } = useLeaveTypeActions(fetchTypes);
+  const { busyId, create, update } = useLeaveTypeActions(fetchTypes);
 
   async function handleSave(form) {
     const res = editing ? await update(editing.id, form) : await create(form);
@@ -40,11 +43,6 @@ export default function LeaveTypeManagement() {
     }, "Leave type disabled.");
   }
 
-  function handleDelete(id) {
-    if (!confirm("Delete this leave type? The record is kept (soft delete) — existing leave requests using it are unaffected — but staff will no longer be able to select it.")) return;
-    remove(id);
-  }
-
   return (
     <ThemeProvider theme={muiTheme}>
       <Stack direction="row" sx={{ justifyContent: "flex-end", mb: 1.5 }}>
@@ -57,7 +55,6 @@ export default function LeaveTypeManagement() {
         types={types} loading={loading} busyId={busyId}
         onEdit={(t) => { setEditing(t); setFormOpen(true); }}
         onDisable={handleDisable}
-        onDelete={handleDelete}
       />
 
       <LeaveTypeFormDialog
