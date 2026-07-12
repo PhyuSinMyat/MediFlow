@@ -105,6 +105,12 @@ export default function LeaveManagement() {
     setBulkSelection(new Set());
     fetchRequests();
   }
+  async function confirmCoverage(id) {
+    const res = await http.post(`/api/leave/${id}/coverage`);
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Coverage marked as arranged.", "success");
+    fetchRequests();
+  }
   async function deleteRequest(id) {
     if (!confirm("Archive this leave request record? It will be removed from the default list but kept for audit history.")) return;
     const res = await http.del(`/api/leave/${id}`);
@@ -174,7 +180,7 @@ export default function LeaveManagement() {
           requests={requests} loading={loading} search={search} onSearchChange={setSearch}
           showArchived={showArchived} onToggleArchived={setShowArchived}
           onRefresh={fetchRequests} onApprove={approve} onReject={(id) => setRejectIds([id])} onDelete={deleteRequest}
-          onSelect={setSelectedId}
+          onSelect={setSelectedId} onConfirmCoverage={confirmCoverage}
           selectedIds={bulkSelection} onToggleOne={toggleOne} onToggleAllPending={toggleAllPending}
         />
       )}

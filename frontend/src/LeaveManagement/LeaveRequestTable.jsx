@@ -28,11 +28,13 @@ const CSV_COLUMNS = [
 // approve/reject/delete handlers the app already had).
 export default function LeaveRequestTable({
   requests, loading, search, onSearchChange, showArchived, onToggleArchived, onRefresh, onApprove, onReject, onDelete, onSelect,
-  selectedIds, onToggleOne, onToggleAllPending,
+  selectedIds, onToggleOne, onToggleAllPending, onConfirmCoverage,
 }) {
   const statusColor = { pending: C.yellow, approved: C.green, rejected: C.red };
   const verificationLabel = { verified: "Verified", flagged: "Flagged", unverified: "Unverified" };
   const verificationColor = { verified: C.green, flagged: C.red, unverified: C.yellow };
+  const coverageLabel = { not_applicable: "—", pending: "Being arranged", arranged: "Covered" };
+  const coverageColor = { not_applicable: C.muted, pending: C.orange, arranged: C.green };
 
   const filtered = requests.filter((r) =>
     [r.id, r.fullName, r.role, r.ambulance, r.leaveType, r.leaveDates, r.status].some((v) => (v || "").toLowerCase().includes(search.toLowerCase()))
@@ -82,7 +84,7 @@ export default function LeaveRequestTable({
                   title="Select all pending requests"
                 />
               </th>
-              {["Ref ID", "Name", "Role", "Ambulance", "Leave Type", "Date(s)", "Document", "Submitted", "Status", "Actions"].map((h) => <th key={h} style={TH}>{h}</th>)}
+              {["Ref ID", "Name", "Role", "Ambulance", "Leave Type", "Date(s)", "Document", "Submitted", "Status", "Coverage", "Actions"].map((h) => <th key={h} style={TH}>{h}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -121,6 +123,7 @@ export default function LeaveRequestTable({
                     </span>
                   )}
                 </td>
+                <td style={TD}>{r.status === "approved" && <Badge label={coverageLabel[r.coverageStatus] || "—"} color={coverageColor[r.coverageStatus] || C.muted} />}</td>
                 <td style={TD}>
                   {r.archived ? (
                     <span style={{ fontSize: 11, color: C.muted }}>Read-only (archived)</span>
@@ -131,6 +134,9 @@ export default function LeaveRequestTable({
                           <button onClick={() => onApprove(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.green + "18", border: `1px solid ${C.green}`, color: C.green, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Approve</button>
                           <button onClick={() => onReject(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.red + "18", border: `1px solid ${C.red}`, color: C.red, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Reject</button>
                         </>
+                      )}
+                      {r.status === "approved" && r.coverageStatus === "pending" && (
+                        <button onClick={() => onConfirmCoverage(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.teal + "18", border: `1px solid ${C.teal}`, color: C.teal, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Mark Coverage Arranged</button>
                       )}
                       <button onClick={() => onDelete(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.cardDeep, border: `1px solid ${C.border}`, color: C.muted, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Delete</button>
                     </div>

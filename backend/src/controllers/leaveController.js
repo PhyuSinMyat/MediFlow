@@ -1,10 +1,11 @@
 import LeaveRequest from "../models/LeaveRequest.js";
+import LeaveType from "../models/LeaveType.js";
 import Staff from "../models/Staff.js";
 import Conflict from "../models/Conflict.js";
 import { sendText, sendTemplate, notifyDirector } from "../services/whatsappService.js";
 import { archiveSession } from "../services/botService.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
-import { AMBULANCE_ID_REGEX, LEAVE_TYPES } from "../../utils/leaveFieldRules.js";
+import { AMBULANCE_ID_REGEX } from "../../utils/leaveFieldRules.js";
 import { syncApprovedLeaveIntoRoster } from "../services/rotaService.js";
 import { detectRosterConflicts } from "../services/rotaConflictService.js";
 import { emitUpdate } from "../services/realtimeService.js";
@@ -112,8 +113,14 @@ export async function create(req, res) {
 
   if (!leaveDates?.trim() || !ambulance?.trim() || !leaveType)
     return res.status(400).json({ error: "Leave dates, ambulance ID and leave type are required." });
-  if (!LEAVE_TYPES.includes(leaveType))
-    return res.status(400).json({ error: "Invalid leave type." });
+  // Only a currently "live" leave type (Released + Enabled, not soft-
+  // deleted) can be used for a NEW submission — this doesn't affect any
+  // request already submitted under a type that's since been disabled/
+  // un-released/deleted, since existing LeaveRequest records just store the
+  // plain leaveType string, not a live reference back to LeaveType.
+  const leaveTypeRecord = await LeaveType.findOne({ name: leaveType, releaseStatus: "Released", enabledStatus: "Enabled", deletedAt: null }).lean();
+  if (!leaveTypeRecord)
+    return res.status(400).json({ error: "Invalid or currently unavailable leave type." });
   if (!AMBULANCE_ID_REGEX.test(ambulance.trim()))
     return res.status(400).json({ error: "Please enter the Ambulance ID in the format AMB-01 (AMB- followed by 2 digits)." });
   const parsedDates = parseLeaveDates(leaveDates);
@@ -123,8 +130,8 @@ export async function create(req, res) {
   const overlapCheck = await checkNoOverlappingRequest({ phone: person.phone, parsedDates });
   if (!overlapCheck.allowed) return res.status(400).json({ error: overlapCheck.error });
 
-  if (leaveType === "Medical Leave" && !mcDocumentBase64)
-    return res.status(400).json({ error: "A medical certificate upload is required for Medical Leave." });
+  if (leaveTypeRecord.requiresDocument && !mcDocumentBase64)
+    return res.status(400).json({ error: `A supporting document upload is required for ${leaveType}.` });
 
   // Annual Leave is planned time off, so it carries a minimum-notice policy
   // like any real HR system — Medical (illness), Emergency, and Unpaid
@@ -191,8 +198,9 @@ export async function create(req, res) {
 // decision log) happens exactly once per record regardless of which caller
 // triggered it.
 async function approveRecord(record, decidedBy) {
-  record.status     = "approved";
-  record.approvedAt = new Date();
+  record.status         = "approved";
+  record.approvedAt     = new Date();
+  record.coverageStatus = "pending"; // coverage is now "being arranged" until a director confirms it
   await record.save();
 
   try {
@@ -234,6 +242,42 @@ async function approveRecord(record, decidedBy) {
   } catch (err) {
     console.error("❌ decision log error (leave approve):", err.message);
   }
+}
+
+// POST /api/leave/:id/coverage — director confirms a replacement has
+// actually been lined up for an approved request. Deliberately a manual,
+// explicit action (not auto-derived from the roster sync in
+// syncScheduleForApprovedLeave) — the team hasn't settled on an automatic
+// trigger yet, so this stays a director-driven confirmation for now.
+export async function confirmCoverage(req, res) {
+  const record = await LeaveRequest.findOne({ id: req.params.id });
+  if (!record) return res.status(404).json({ error: "Not found" });
+  if (record.status !== "approved") return res.status(400).json({ error: "Only approved requests can have coverage confirmed." });
+  if (record.coverageStatus === "arranged") return res.status(400).json({ error: "Coverage is already marked as arranged." });
+
+  record.coverageStatus     = "arranged";
+  record.coverageArrangedAt = new Date();
+  await record.save();
+  emitUpdate("leave:updated");
+
+  try {
+    await logDecision({
+      decisionType: "leave_coverage_arranged",
+      decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
+      decidedByRole: "Operations Director",
+      affectedEmployee: record.fullName,
+      staffType: record.role,
+      affectedAmbulance: record.ambulance,
+      reason: `${record.leaveType} for ${record.leaveDates}`,
+      status: "Covered",
+      sourceType: "LeaveRequest",
+      sourceId: record.id,
+    });
+  } catch (err) {
+    console.error("❌ decision log error (leave coverage arranged):", err.message);
+  }
+
+  res.json({ message: "Coverage marked as arranged.", record });
 }
 
 // Core reject mutation, shared by the single-request endpoint and
