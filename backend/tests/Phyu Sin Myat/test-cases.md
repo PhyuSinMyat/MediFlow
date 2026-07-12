@@ -4,19 +4,24 @@
 
 - `leave-type-api.test.js` — Leave Type Management (admin-configurable leave-type catalog)
 - `leave-coverage-status.test.js` — Leave Coverage Status (post-approval replacement tracking)
+- `leave-catalog-integration.test.js` — live LeaveType catalog as the single source of truth for
+  leave-balance entitlement (`leaveBalanceService.js`) and the WhatsApp bot's dynamic leave-type
+  step (`botService.js`)
 
 ## How to Run
 
 ```bash
 cd backend
-npm run dev          # in a separate terminal — these are live integration tests
-node --test "tests/Phyu Sin Myat/leave-type-api.test.js" "tests/Phyu Sin Myat/leave-coverage-status.test.js"
+npm run dev          # in a separate terminal — leave-type-api.test.js / leave-coverage-status.test.js are live integration tests
+node --test "tests/Phyu Sin Myat/leave-type-api.test.js" "tests/Phyu Sin Myat/leave-coverage-status.test.js" "tests/Phyu Sin Myat/leave-catalog-integration.test.js"
 ```
 
 Uses Node's built-in test runner (`node:test`) — no extra dependencies required.
-Both files are fully self-contained (their own login setup, and `leave-type-api.test.js`
-opens its own direct MongoDB connection for one assertion), so either file can also be
-run completely on its own.
+All three files are fully self-contained (their own login setup, and `leave-type-api.test.js`
+opens its own direct MongoDB connection for one assertion), so any file can also be run
+completely on its own. `leave-catalog-integration.test.js` does NOT need `npm run dev` running —
+it connects straight to its own throwaway in-memory MongoDB (same convention as
+`Bhargavi Venkatesh/leave-impact.test.js`), never the real backend or database.
 
 ---
 
@@ -55,9 +60,37 @@ comment for why the success path isn't automated).
 | 5 | 404s confirming coverage on a non-existent leave request | `POST /api/leave/:id/coverage` on an unknown id | `404`, `{ error: "Not found" }` |
 | 6 | Staff cannot confirm coverage | Role gate (`requireRole("director")`) | `403` |
 
+## `leave-catalog-integration.test.js`
+
+Regression coverage for tonight's fix: leave-balance entitlement and the WhatsApp bot's
+leave-type question both now read the live, admin-configurable `LeaveType` catalog
+(`maxDays`, `releaseStatus`, `enabledStatus`) instead of a hardcoded policy object /
+hardcoded whitelist that could silently drift from what the Leave Type Management screen
+actually shows. Runs against a throwaway in-memory MongoDB — no live server needed.
+
+| # | Test Case | What is Being Tested | Expected Outcome |
+|---|-----------|----------------------|-------------------|
+| 1 | `getActiveLeaveTypes` excludes Draft, Disabled, and soft-deleted types | The "visible/usable to staff" filter (`releaseStatus:"Released"`, `enabledStatus:"Enabled"`, `deletedAt:null`) | Only the fully-live type is returned |
+| 2 | `computeLeaveBalance` reflects the real admin-configured `maxDays`, not a hardcoded policy number | Regression guard — old code gave Medical Leave a hardcoded 60-day cap regardless of admin config | `entitlementDays` equals the live `maxDays` (13), never 60 |
+| 3 | `computeLeaveBalance` sums `usedDays` only from approved requests within the queried year | Year-boundary filtering on parsed leave dates | A 2026 request is excluded when querying 2027; only the 3 in-year days count |
+| 4 | `computeLeaveBalance` never counts a still-pending request as used | Only `status:"approved"` requests count toward usage | `usedDays: 0` for a pending request |
+| 5 | `computeLeaveBalance` returns `remainingDays: null` for an uncapped type, even with real usage | `maxDays: null` means "unlimited", never computed against | `entitlementDays`/`remainingDays` both `null`; `usedDays` still accurate |
+| 6 | `computeLeaveBalance` still includes a leave type the staff member has never taken | One row per active `LeaveType`, not just types with existing requests | `usedDays: 0`, `remainingDays` equals the full entitlement |
+| 7 | `checkLeaveTypeLimit` rejects a request exceeding the real admin-configured cap | Enforcement uses the live `maxDays`, not the old hardcoded policy | `{ allowed: false }`, error mentions the real "13-day 2027 entitlement" |
+| 8 | `checkLeaveTypeLimit` allows a request exactly matching remaining capacity | Boundary case — requested days equal remaining days | `{ allowed: true }` |
+| 9 | `checkLeaveTypeLimit` warns (but still allows) near the low-balance threshold | Non-blocking warning when very little balance would remain | `{ allowed: true }`, warning mentions "only 3 day(s) will be left" |
+| 10 | `checkLeaveTypeLimit` never limits an uncapped type | `maxDays: null` skips enforcement entirely, regardless of days requested | `{ allowed: true, warning: null }` even for a 30-day request |
+| 11 | `checkLeaveTypeLimit` does not enforce a limit for a type that isn't currently active | Draft/Disabled/unknown types have no live `maxDays` to check against | `{ allowed: true }` |
+| 12 | Bot's `ask()` lists every currently active leave type by name | `leaveTypePrompt()` builds its prompt from the live catalog, not a hardcoded list | Prompt text includes both seeded type names |
+| 13 | Bot's `ask()` adds a known alias hint only for types that have one | Alias hints (`(or AL)`) are a display convenience, not required | Shows `(or AL)` for Annual Leave, no `(or ...)` for a custom type with no alias |
+| 14 | Bot's `validate()`/`clean()` resolve a known alias case-insensitively | `resolveLeaveType()` alias lookup (`mc`, `MC`, `Mc` all work) | Both resolve to the canonical `"Medical Leave"` |
+| 15 | Bot's `validate()`/`clean()` resolve the full type name in a different case | Case-insensitive exact-name matching against the live catalog | `"annual leave"` resolves to `"Annual Leave"` |
+| 16 | Bot rejects an unknown leave type, listing active choices in the error | Regression guard — the old hardcoded whitelist never reflected the real catalog | Error message includes the currently active type names |
+| 17 | Bot rejects a Draft (not-yet-released) type even when typed exactly | The bot must never expose a type before it's released, even by exact name | Validation fails — the type simply isn't in `getActiveLeaveTypes()` |
+
 ---
 
 ## Result
 
-All 18 tests pass — verified against the live backend (`node --test`), most recently:
-`tests 18, pass 18, fail 0`.
+All 35 tests pass — verified against the live backend + a throwaway in-memory MongoDB
+(`node --test`), most recently: `tests 35, pass 35, fail 0`.
