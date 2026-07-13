@@ -402,6 +402,24 @@ export async function handleMessage(phone, text, media) {
     await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${cleaned}`);
   }
 
+  // ── Immediate rejection: same-day conflict is knowable from the date
+  // alone (checkNoOverlappingRequest is cross-leave-type — see
+  // leaveBalanceService.js), so don't make the applicant answer the
+  // remaining steps (ambulance/leaveType/mcDocument) for a request that's
+  // already dead — check it the moment the date is given instead of
+  // waiting until all steps are done. ──
+  if (stepConf.field === "leaveDates") {
+    const overlapCheck = await checkNoOverlappingRequest({ phone, parsedDates: parseLeaveDates(cleaned) });
+    if (!overlapCheck.allowed) {
+      await archiveSession(phone, "rejected");
+      await sendText(phone,
+        `❌ *Leave Request Not Submitted*\n\n${overlapCheck.error}\n\n` +
+        `Type *leave* to start a new application for a different date.`
+      );
+      return;
+    }
+  }
+
   session.step += 1;
   await session.save();
 
@@ -410,18 +428,10 @@ export async function handleMessage(phone, text, media) {
     return;
   }
 
-  // ── All steps done — check for an overlapping request, then the leave-type entitlement, before submitting ──
+  // ── All steps done — check the leave-type entitlement before submitting
+  // (the overlap check already ran immediately after the leaveDates step,
+  // above) ──
   const parsedDates = parseLeaveDates(data.leaveDates);
-
-  const overlapCheck = await checkNoOverlappingRequest({ phone, parsedDates });
-  if (!overlapCheck.allowed) {
-    await archiveSession(phone, "rejected");
-    await sendText(phone,
-      `❌ *Leave Request Not Submitted*\n\n${overlapCheck.error}\n\n` +
-      `Type *leave* to start a new application for a different date.`
-    );
-    return;
-  }
 
   const limitCheck = await checkLeaveTypeLimit({ phone, leaveType: data.leaveType, parsedDates });
   if (!limitCheck.allowed) {
