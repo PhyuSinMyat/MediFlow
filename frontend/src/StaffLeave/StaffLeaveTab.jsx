@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, forwardRef, useImperativeHandle } from "react";
 import http from "../http.js";
 import { showToast } from "../toast.js";
 import { C, G, SCard, Badge } from "../App.jsx";
@@ -108,12 +108,6 @@ function readFileAsBase64(file) {
 
 const BLANK_FORM = { leaveType: null, startDate: "", endDate: "", reason: "" };
 
-// Draft is saved to localStorage only — the backend has no "draft" concept
-// (LeaveRequest status is pending/approved/rejected only), so "Save Draft"
-// is a purely client-side convenience. File attachments aren't draftable
-// (can't serialize a File to localStorage), only the text fields are.
-const DRAFT_KEY = "efar_leave_draft";
-
 // Plain currentColor line icons (no C/G dependency, so safe at module scope)
 // replacing the emoji used on the first-page landing view — reads more like
 // a professional HR/workforce product than a casual chat-style UI.
@@ -127,21 +121,24 @@ function IconChat()     { return <svg {...ICON_PROPS}><path d="M2 8a6 6 0 1 1 2.
 function IconFolder()   { return <svg {...ICON_PROPS}><path d="M1.5 4a1 1 0 011-1h3l1.2 1.5H13.5a1 1 0 011 1V12a1 1 0 01-1 1h-11a1 1 0 01-1-1V4z"/></svg>; }
 function IconAlert()    { return <svg {...ICON_PROPS}><path d="M8 2L14.5 13.5H1.5L8 2z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.5" r="0.5" fill="currentColor"/></svg>; }
 function IconNoPay()    { return <svg {...ICON_PROPS}><circle cx="8" cy="8" r="6.5"/><path d="M5.5 5.5l5 5"/></svg>; }
+function IconRefresh()  { return <svg {...ICON_PROPS}><path d="M13.5 8a5.5 5.5 0 1 1-1.7-3.95M13.5 2.3v3.75h-3.75"/></svg>; }
 function IconChevronDown() { return <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 4.5l3.5 3.5 3.5-3.5"/></svg>; }
 function IconChevronRight() { return <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4.5 2.5l3.5 3.5-3.5 3.5"/></svg>; }
 function IconClose() { return <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2.5 2.5l9 9M11.5 2.5l-9 9"/></svg>; }
 
-// Known copy/icon/color overrides for the 4 originally-seeded leave types.
-// Any OTHER type (created later via the Leave Type Management admin screen)
-// falls back to its raw name + a generic document icon + a deterministic
-// color/abbreviation — see abbreviateTypeName/fallbackColorFor below — so a
-// brand-new admin-created type works immediately without needing
-// hand-authored copy for every field.
+// Known copy/icon/color overrides for the 4 originally-seeded leave types —
+// the displayed NAME always comes straight from the real LeaveType.name (see
+// requestTypes below); this only supplies the short description/blurb/icon/
+// color, never a renamed label. Any OTHER type (created later via the Leave
+// Type Management admin screen) falls back to a generic document icon and a
+// deterministic color/abbreviation — see abbreviateTypeName/fallbackColorFor
+// below — so a brand-new admin-created type works immediately without
+// needing hand-authored copy for every field.
 const KNOWN_TYPE_META = {
-  "Medical Leave":   { label:"Medical Certificate (MC)", desc:"Doctor-certified medical leave",    blurb:"For illness or injury — a medical certificate is required.", icon:IconMedical,  color:"#6366f1", abbrev:"MC" },
-  "Emergency Leave": { label:"Urgent Leave",              desc:"Emergency personal matters",         blurb:"Urgent, unplanned situations that need immediate time off.", icon:IconAlert,    color:"#ea580c", abbrev:"EL" },
-  "Annual Leave":    { label:"Planned Leave",              desc:"Pre-approved time off",               blurb:"Planned time off for rest, travel, or personal matters.",    icon:IconCalendar, color:"#16a34a", abbrev:"AL" },
-  "Unpaid Leave":    { label:"Unpaid Leave",                desc:"Time off taken without pay",          blurb:"Additional leave beyond entitlement, taken without pay.",    icon:IconNoPay,    color:"#6b7280", abbrev:"UL" },
+  "Medical Leave":   { desc:"Doctor-certified medical leave",    blurb:"For illness or injury — a medical certificate is required.", icon:IconMedical,  color:"#6366f1", abbrev:"MC" },
+  "Emergency Leave": { desc:"Emergency personal matters",         blurb:"Urgent, unplanned situations that need immediate time off.", icon:IconAlert,    color:"#ea580c", abbrev:"EL" },
+  "Annual Leave":    { desc:"Pre-approved time off",               blurb:"Planned time off for rest, travel, or personal matters.",    icon:IconCalendar, color:"#16a34a", abbrev:"AL" },
+  "Unpaid Leave":    { desc:"Time off taken without pay",          blurb:"Additional leave beyond entitlement, taken without pay.",    icon:IconNoPay,    color:"#6b7280", abbrev:"UL" },
 };
 
 function abbreviateTypeName(name) {
@@ -175,21 +172,6 @@ function StatusPill({ label, color }) {
   );
 }
 
-// Neutral white KPI tile with a tinted icon-bubble accent — reads as a
-// professional workforce/HR product rather than a bright, playful one.
-function LeaveKpiCard({ icon, tint, value, label, sub }) {
-  return (
-    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, padding:"16px 18px", boxShadow:"0 1px 3px rgba(0,0,0,0.05), 0 1px 2px rgba(0,0,0,0.03)", display:"flex", gap:13, alignItems:"flex-start" }}>
-      <div style={{ width:36, height:36, borderRadius:10, background:`${tint}15`, color:tint, display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>{icon}</div>
-      <div style={{ minWidth:0 }}>
-        <div style={{ fontSize:21, fontWeight:800, color:C.text, lineHeight:1.1 }}>{value}</div>
-        <div style={{ fontSize:11.5, fontWeight:600, color:C.text, marginTop:3 }}>{label}</div>
-        <div style={{ fontSize:10.5, color:C.muted, marginTop:1 }}>{sub}</div>
-      </div>
-    </div>
-  );
-}
-
 // Plain tinted pill (no dot) — used for the Type/Coverage/Roster columns in
 // the My Leave Requests table, matching the reference's flat badge look
 // (distinct from StatusPill's dot style, used elsewhere on this page).
@@ -198,6 +180,39 @@ function TablePill({ label, color }) {
     <span style={{ display:"inline-block", padding:"4px 11px", borderRadius:14, fontSize:11, fontWeight:600, color, background:`${color}15`, border:`1px solid ${color}40` }}>
       {label}
     </span>
+  );
+}
+
+// Vivid gradient palette cycled across the "Leave Balance" tiles, one per
+// admin-configured leave type — a deliberate departure from this page's
+// otherwise neutral white-card style, reserved for that one section since
+// "how many days do I have left" is the single most glanceable fact here.
+const BALANCE_GRADIENTS = [
+  "linear-gradient(135deg,#2563eb,#3b82f6)",
+  "linear-gradient(135deg,#16a34a,#22c55e)",
+  "linear-gradient(135deg,#8b5cf6,#a855f7)",
+  "linear-gradient(135deg,#0d9488,#14b8a6)",
+];
+function BalanceCard({ gradient, value, label }) {
+  const isNumeric = typeof value === "number";
+  return (
+    <div style={{ position:"relative", overflow:"hidden", borderRadius:14, padding:"20px 20px", background:gradient, color:"#fff", minHeight:104 }}>
+      <div style={{ position:"absolute", right:-22, bottom:-22, width:88, height:88, borderRadius:"50%", background:"rgba(255,255,255,0.14)" }} />
+      <div style={{ position:"relative", fontSize:isNumeric ? 30 : 20, fontWeight:800, lineHeight:1 }}>{value}</div>
+      <div style={{ position:"relative", fontSize:12.5, fontWeight:600, marginTop:8, opacity:0.95 }}>{label}</div>
+    </div>
+  );
+}
+
+// Pastel-tinted activity tile — the "Request Overview" summary cards.
+function OverviewCard({ icon, tint, value, label, sub }) {
+  return (
+    <div style={{ background:`${tint}0a`, border:`1px solid ${tint}30`, borderRadius:12, padding:"16px 18px" }}>
+      <div style={{ width:32, height:32, borderRadius:9, background:`${tint}18`, color:tint, display:"flex", alignItems:"center", justifyContent:"center", marginBottom:12 }}>{icon}</div>
+      <div style={{ fontSize:21, fontWeight:800, color:tint, lineHeight:1.1 }}>{value}</div>
+      <div style={{ fontSize:12, fontWeight:700, color:C.text, marginTop:5 }}>{label}</div>
+      <div style={{ fontSize:10.5, color:C.muted, marginTop:2 }}>{sub}</div>
+    </div>
   );
 }
 
@@ -263,7 +278,13 @@ function ChecklistItem({ done, label }) {
   );
 }
 
-export default function StaffLeaveTab({ staff }) {
+// forwardRef + useImperativeHandle exposes openApplyForm() so the Dashboard
+// tab's "Report Unable To Attend" action (Next Shift Briefing) can jump
+// straight into the same Apply Leave flow already used here — same
+// forwardRef/openAdd() pattern App.jsx's DashboardShell already uses for
+// LeaveTypeManagement. No new endpoint: this still submits through the
+// exact submitLeave()/POST /api/leave path below.
+const StaffLeaveTab = forwardRef(function StaffLeaveTab({ staff }, ref) {
   // Admin-configurable leave-type catalog (GET /api/leave-types — the
   // backend filters this to released+enabled+not-disabled rows for the
   // staff portal automatically). Replaces what used to be 4 hardcoded
@@ -282,6 +303,15 @@ export default function StaffLeaveTab({ staff }) {
   const [detailsId, setDetailsId]   = useState(null);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [showApplyForm, setShowApplyForm] = useState(false); // the form only appears once the user clicks "Apply Leave"
+  const [showAllRequests, setShowAllRequests] = useState(false); // "Recent Leave Requests" preview vs full list
+  const requestsRef = useRef(null); // scroll target for the hero's "View My Requests" button
+
+  useImperativeHandle(ref, () => ({
+    openApplyForm(presetLeaveType) {
+      setShowApplyForm(true);
+      if (presetLeaveType) setForm(f => ({ ...f, leaveType: presetLeaveType }));
+    },
+  }));
 
   // Ambulance is required by the backend but is no longer a form field the
   // staff member types — it's resolved automatically from their currently
@@ -300,6 +330,16 @@ export default function StaffLeaveTab({ staff }) {
   // opened, since the landing page itself doesn't need it.
   const [rotaLookup, setRotaLookup] = useState({});
   const [rotaLoaded, setRotaLoaded] = useState(false);
+
+  // Which of the leave period's rostered work days are actually flagged as
+  // "affected" — null means "use every rostered work day in the chosen
+  // range" (the default); an array means the staff member has manually
+  // deselected specific shifts within that range (e.g. a colleague already
+  // swapped that one). Reset back to null whenever the date range itself
+  // changes, so a stale override never silently survives a new date pick.
+  const [manualShiftDates, setManualShiftDates] = useState(null);
+  const [shiftPickerOpen, setShiftPickerOpen] = useState(false);
+  useEffect(() => { setManualShiftDates(null); }, [form.startDate, form.endDate]);
 
   function fetchMyRequests() {
     const myPhone = (staff.phone || "").replace(/\D/g, "");
@@ -337,19 +377,6 @@ export default function StaffLeaveTab({ staff }) {
     return () => { cancelled = true; };
   }, [showApplyForm, rotaLoaded]);
 
-  // Load a saved draft the first time the form opens in this session (only
-  // if nothing's been typed yet, so we never clobber in-progress edits).
-  useEffect(() => {
-    if (!showApplyForm || form.startDate || form.reason || form.leaveType) return;
-    try {
-      const raw = localStorage.getItem(DRAFT_KEY);
-      if (raw) {
-        setForm(f => ({ ...f, ...JSON.parse(raw) }));
-        showToast("Draft restored.", "info");
-      }
-    } catch { /* ignore malformed/inaccessible storage */ }
-  }, [showApplyForm]);
-
   // Default the affected-shift date to the next upcoming rostered work day,
   // once the rota data has loaded and the user hasn't picked a date yet.
   useEffect(() => {
@@ -380,17 +407,6 @@ export default function StaffLeaveTab({ staff }) {
 
   function updateStartDate(value) {
     setForm(f => ({ ...f, startDate: value, endDate: (!f.endDate || f.endDate < value) ? value : f.endDate }));
-  }
-
-  function saveDraft() {
-    try {
-      const { leaveType, startDate, endDate, reason } = form;
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ leaveType, startDate, endDate, reason }));
-      showToast("Draft saved.", "success");
-    } catch {
-      showToast("Couldn't save draft on this device.", "error");
-    }
-    setShowApplyForm(false);
   }
 
   async function submitLeave(e) {
@@ -424,7 +440,6 @@ export default function StaffLeaveTab({ staff }) {
     if (res?.error) { showToast(res.error, "error"); return; }
     showToast("Leave request submitted successfully. Waiting for approval.", "success");
     if (res.warning) showToast(res.warning, "error");
-    try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     setForm(BLANK_FORM);
     setMcFile(null);
     setRotaLoaded(false); // re-fetch fresh rota data next time the form opens
@@ -443,18 +458,19 @@ export default function StaffLeaveTab({ staff }) {
   }
   const annualUsed    = approvedDaysThisYear("Annual Leave");
   const medicalUsed   = approvedDaysThisYear("Medical Leave");
-  const approvedTotal = approvedDaysThisYear(null);
   const pendingCount  = myRequests.filter(r => r.status === "pending").length;
 
   // Request-type cards/policy/table badges, built from the live admin-
   // configured catalog (leaveTypes) rather than a hardcoded array — any
   // type without hand-authored copy in KNOWN_TYPE_META still works, just
-  // with generic copy/icon/color.
+  // with generic copy/icon/color. The displayed name is always the real
+  // admin-configured LeaveType.name — KNOWN_TYPE_META only supplies the
+  // short description/blurb/icon/color, never a renamed label.
   const requestTypes = leaveTypes.map(t => {
     const known = KNOWN_TYPE_META[t.name];
     return {
       value: t.name,
-      label: known?.label || t.name,
+      label: t.name,
       desc: known?.desc || "Apply for this leave type.",
       blurb: known?.blurb || `Apply for ${t.name}.`,
       icon: known?.icon || IconDocument,
@@ -494,18 +510,52 @@ export default function StaffLeaveTab({ staff }) {
 
   const sortedRequests = myRequests.slice().sort((a, b) => new Date(b.submittedAt) - new Date(a.submittedAt));
   const detailsRecord  = myRequests.find(r => r.id === detailsId) || null;
+  const visibleRequests = showAllRequests ? sortedRequests : sortedRequests.slice(0, 5);
+
+  // "Leave Balance" — one gradient tile per real admin-configured leave type
+  // (not the reference design's fictional "Sick"/"Personal" names), showing
+  // days remaining against that type's live LeaveType.maxDays allowance.
+  const balanceCards = requestTypes.map((t, i) => {
+    const remaining = t.maxDays == null ? "Unlimited" : Math.max(0, t.maxDays - approvedDaysThisYear(t.value));
+    return { key: t.value, gradient: BALANCE_GRADIENTS[i % BALANCE_GRADIENTS.length], value: remaining, label: `${t.value} Days` };
+  });
+
+  // "Request Overview" counts — Coverage Required reads the real
+  // coverageStatus field (a genuinely distinct signal from approval status);
+  // Roster Updated reuses requestRowStatus()'s own per-row roster label so it
+  // stays consistent with what the table below shows per request.
+  const coverageRequiredCount = myRequests.filter(r => r.coverageStatus === "pending").length;
+  const approvedCount = myRequests.filter(r => r.status === "approved").length;
+  const rosterUpdatedCount = myRequests.filter(r => requestRowStatus(r).roster.label === "Updated").length;
 
   // ── Apply Leave form: shift-aware derived values ──
   const selectedType = requestTypes.find(t => t.value === form.leaveType) || null;
-  const affectedShift = form.startDate ? rotaLookup[form.startDate] : null; // only set on real rostered "work" days
-  const upcomingShiftDates = Object.values(rotaLookup)
-    .filter(d => d.status === "work" && d.date >= todayIso)
-    .map(d => d.date)
-    .sort()
-    .slice(0, 20);
+
+  // Every real rostered "work" day between the chosen start/end dates
+  // (inclusive) — a multi-day leave request affects every shift in that
+  // span, not just the one on the start date.
+  function datesInRange(startIso, endIso) {
+    if (!startIso || !endIso || endIso < startIso) return [];
+    const out = [];
+    for (let d = new Date(`${startIso}T00:00:00`); d <= new Date(`${endIso}T00:00:00`); d.setDate(d.getDate() + 1)) {
+      out.push(isoStr(d.getFullYear(), d.getMonth() + 1, d.getDate()));
+    }
+    return out;
+  }
+  const rangeShiftDates = datesInRange(form.startDate, form.endDate).filter(d => rotaLookup[d]?.status === "work");
+  const affectedShiftDates = manualShiftDates ?? rangeShiftDates;
+
+  function toggleShiftDate(date) {
+    setManualShiftDates(prev => {
+      const base = new Set(prev ?? rangeShiftDates);
+      if (base.has(date)) base.delete(date); else base.add(date);
+      return rangeShiftDates.filter(d => base.has(d));
+    });
+  }
+
   const coverageStatus = !form.startDate
     ? null
-    : affectedShift?.status === "work"
+    : affectedShiftDates.length > 0
       ? { label: "Replacement required", color: C.orange }
       : { label: "No shift on this date", color: C.muted };
 
@@ -519,38 +569,74 @@ export default function StaffLeaveTab({ staff }) {
 
   return (
     <>
-      {/* 1. Header — title/subtitle come from the shared ParamedicShell chrome; a personalised greeting + status pill live here */}
-      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:22, flexWrap:"wrap", gap:12 }}>
-        <div style={{ fontSize:14, fontWeight:600, color:C.sub }}>{timeGreeting()}, {(staff.name || "there").split(" ")[0]} 👋</div>
-        <StatusPill label={dutyBadge.label} color={dutyBadge.color} />
-      </div>
-
-      {/* 2. Leave summary cards — neutral white tiles with a tinted icon accent */}
-      <div style={{ display:"grid", gridTemplateColumns:"repeat(4, 1fr)", gap:14, marginBottom:22 }}>
-        <LeaveKpiCard icon={<IconCalendar />} tint={C.indigo} value={annualCap.unlimited ? "Unlimited" : Math.max(0, annualCap.cap - annualUsed)} label="Annual Leave" sub={annualCap.unlimited ? "no annual cap" : "days remaining"} />
-        <LeaveKpiCard icon={<IconMedical />}  tint={C.red}    value={medicalCap.unlimited ? "Unlimited" : Math.max(0, medicalCap.cap - medicalUsed)} label="Medical Leave" sub={medicalCap.unlimited ? "no annual cap" : "days remaining"} />
-        <LeaveKpiCard icon={<IconClock />}    tint={C.orange} value={pendingCount} label="Pending Requests" sub="waiting approval" />
-        <LeaveKpiCard icon={<IconCheck />}    tint={C.green}  value={approvedTotal} label="Approved Leave" sub="days used" />
-      </div>
-
-      {/* 3. Main action card — the primary call to action, replacing the always-visible form */}
-      <SCard title={<span style={{ display:"inline-flex", alignItems:"center", gap:8 }}><IconDocument /> Need time off?</span>} sub="Submit your leave request online or continue through WhatsApp. Both methods enter the same approval queue." g={G.indigo}>
-        <div style={{ display:"flex", gap:12, flexWrap:"wrap" }}>
-          <button onClick={() => setShowApplyForm(true)} style={{ flex:"1 1 200px", display:"inline-flex", alignItems:"center", justifyContent:"center", gap:8, padding:"13px 20px", borderRadius:10, background:C.indigo, color:"#fff", fontWeight:700, fontSize:14, border:"none", cursor:"pointer" }}>
-            <IconDocument /> Apply Leave
-          </button>
-          <a href="https://wa.me/15556435278" target="_blank" rel="noreferrer" style={{ flex:"1 1 200px", display:"inline-flex", alignItems:"center", justifyContent:"center", gap:8, padding:"13px 20px", borderRadius:10, background:"transparent", color:C.indigo, fontWeight:700, fontSize:14, border:`1.5px solid ${C.indigo}`, cursor:"pointer", textDecoration:"none" }}>
-            <IconChat /> Open WhatsApp
+      {/* 1. Hero banner — replaces the old plain greeting header; the greeting/duty-status/WhatsApp shortcut now live as translucent chips inside it */}
+      <div style={{ background:G.blue, borderRadius:16, padding:"26px 30px", color:"#fff", position:"relative", overflow:"hidden", marginBottom:22 }}>
+        <div style={{ position:"absolute", right:-30, top:-30, width:150, height:150, borderRadius:"50%", background:"rgba(255,255,255,0.08)" }} />
+        <div style={{ position:"relative", display:"flex", justifyContent:"space-between", alignItems:"flex-start", flexWrap:"wrap", gap:16 }}>
+          <div style={{ display:"flex", gap:14, alignItems:"flex-start" }}>
+            <div style={{ width:42, height:42, borderRadius:12, background:"rgba(255,255,255,0.18)", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}><IconDocument /></div>
+            <div>
+              <div style={{ fontSize:21, fontWeight:800 }}>Leave Management</div>
+              <div style={{ fontSize:13, color:"rgba(255,255,255,0.85)", marginTop:4 }}>Submit, track, and manage your leave and MC requests in one place.</div>
+            </div>
+          </div>
+          <div style={{ display:"flex", gap:10, flexWrap:"wrap" }}>
+            <button onClick={() => { setShowAllRequests(true); requestsRef.current?.scrollIntoView({ behavior:"smooth", block:"start" }); }} style={{ padding:"10px 18px", borderRadius:10, background:"rgba(255,255,255,0.16)", border:"1px solid rgba(255,255,255,0.35)", color:"#fff", fontWeight:700, fontSize:13, cursor:"pointer" }}>
+              View My Requests
+            </button>
+            <button onClick={() => setShowApplyForm(true)} style={{ display:"inline-flex", alignItems:"center", gap:7, padding:"10px 18px", borderRadius:10, background:"#fff", border:"none", color:C.indigo, fontWeight:700, fontSize:13, cursor:"pointer" }}>
+              <span style={{ fontSize:16, lineHeight:1 }}>+</span> Submit Leave Request
+            </button>
+          </div>
+        </div>
+        <div style={{ position:"relative", display:"flex", flexWrap:"wrap", gap:10, marginTop:18 }}>
+          <span style={{ background:"rgba(255,255,255,0.14)", borderRadius:20, padding:"6px 14px", fontSize:12, fontWeight:600 }}>
+            {timeGreeting()}, {(staff.name || "there").split(" ")[0]} 👋
+          </span>
+          <span style={{ display:"inline-flex", alignItems:"center", gap:6, background:"rgba(255,255,255,0.14)", borderRadius:20, padding:"6px 14px", fontSize:12, fontWeight:600 }}>
+            <span style={{ width:6, height:6, borderRadius:"50%", background: onLeaveToday ? "#fbbf24" : "#4ade80" }} />{dutyBadge.label}
+          </span>
+          <a href="https://wa.me/15556435278" target="_blank" rel="noreferrer" style={{ display:"inline-flex", alignItems:"center", gap:6, background:"rgba(255,255,255,0.14)", borderRadius:20, padding:"6px 14px", fontSize:12, fontWeight:600, color:"#fff", textDecoration:"none" }}>
+            <IconChat /> Continue via WhatsApp
           </a>
+        </div>
+      </div>
+
+      {/* 2. Leave Balance — one gradient tile per real admin-configured leave type */}
+      <SCard title="Leave Balance" g={G.blue}>
+        <div style={{ display:"grid", gridTemplateColumns:`repeat(${Math.max(balanceCards.length, 1)}, 1fr)`, gap:16 }}>
+          {balanceCards.length === 0 ? (
+            <div style={{ fontSize:12.5, color:C.muted }}>Loading leave types...</div>
+          ) : balanceCards.map(b => <BalanceCard key={b.key} gradient={b.gradient} value={b.value} label={b.label} />)}
         </div>
       </SCard>
 
-      {/* 4. My Leave Requests — moved up, right after the action card */}
-      <SCard title={<span style={{ display:"inline-flex", alignItems:"center", gap:8 }}><IconFolder /> My Leave Requests</span>} sub="Track the status of everything you've submitted" g={G.blue}>
+      {/* 3. Request Overview — pastel activity summary cards */}
+      <SCard title="Request Overview" g={G.indigo}>
+        <div style={{ display:"grid", gridTemplateColumns:"repeat(4, 1fr)", gap:14 }}>
+          <OverviewCard icon={<IconClock />} tint={C.orange} value={pendingCount} label="Pending Review" sub="Waiting for manager approval" />
+          <OverviewCard icon={<IconAlert />} tint={C.red} value={coverageRequiredCount} label="Coverage Required" sub="Replacement still needed" />
+          <OverviewCard icon={<IconCheck />} tint={C.green} value={approvedCount} label="Approved" sub="Requests approved" />
+          <OverviewCard icon={<IconRefresh />} tint={C.indigo} value={rosterUpdatedCount} label="Roster Updated" sub="Final update completed" />
+        </div>
+      </SCard>
+
+      {/* 4. Recent Leave Requests — capped preview with a "View All" expand */}
+      <div ref={requestsRef}>
+      <SCard title={
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", width:"100%" }}>
+          <span style={{ display:"inline-flex", alignItems:"center", gap:8 }}><IconFolder /> Recent Leave Requests</span>
+          {sortedRequests.length > 5 && (
+            <button onClick={() => setShowAllRequests(v => !v)} style={{ display:"inline-flex", alignItems:"center", gap:4, background:"transparent", border:"none", color:C.indigo, fontWeight:700, fontSize:12, cursor:"pointer" }}>
+              {showAllRequests ? "Show Recent" : "View All"} <IconChevronRight />
+            </button>
+          )}
+        </div>
+      } g={G.blue}>
         {loading ? (
           <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>Loading...</div>
         ) : sortedRequests.length === 0 ? (
-          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No leave requests yet — click "Apply Leave" above to submit one.</div>
+          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No leave requests yet — click "Submit Leave Request" above to submit one.</div>
         ) : (
           <div style={{ overflowX:"auto" }}>
             <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12.5 }}>
@@ -562,7 +648,7 @@ export default function StaffLeaveTab({ staff }) {
                 </tr>
               </thead>
               <tbody>
-                {sortedRequests.map(r => {
+                {visibleRequests.map(r => {
                   const days = parseLeaveDatesClient(r.leaveDates);
                   const dateLabel = days.length === 0 ? r.leaveDates
                     : days.length === 1 ? formatShort(days[0])
@@ -590,6 +676,7 @@ export default function StaffLeaveTab({ staff }) {
           </div>
         )}
       </SCard>
+      </div>
 
       {/* 5. Leave type rules — compact accordion, replacing the old large info/checklist sections */}
       <div style={{ background:C.card,border:`1px solid ${C.border}`,borderRadius:12,overflow:"hidden",boxShadow:"0 1px 2px rgba(0,0,0,0.03)" }}>
@@ -665,41 +752,66 @@ export default function StaffLeaveTab({ staff }) {
                   ))}
                 </div>
 
-                <div style={{ fontSize:11, fontWeight:700, color:C.sub, letterSpacing:"0.04em", marginBottom:10 }}>2&nbsp;&nbsp;AFFECTED SHIFT</div>
+                <div style={{ fontSize:11, fontWeight:700, color:C.sub, letterSpacing:"0.04em", marginBottom:10 }}>2&nbsp;&nbsp;AFFECTED SHIFT{affectedShiftDates.length > 1 ? "S" : ""}</div>
                 <div style={{ background:C.cardDeep, border:`1px solid ${C.border}`, borderRadius:10, padding:"14px 16px", marginBottom:12 }}>
-                  {affectedShift?.status === "work" ? (
+                  {affectedShiftDates.length > 0 ? (
                     <>
-                      <div style={{ display:"grid", gridTemplateColumns:"repeat(4, 1fr)", gap:14 }}>
-                        {[
-                          [<IconCalendar />, "Date", formatShort(form.startDate)],
-                          [<IconClock />, "Time", `${affectedShift.shift.start} – ${affectedShift.shift.end}`],
-                          [<IconMedical />, "Ambulance", affectedShift.ambulance],
-                          [<IconFolder />, "Role", staff.role],
-                        ].map(([icon, label, val]) => (
-                          <div key={label} style={{ display:"flex", gap:8, alignItems:"flex-start" }}>
-                            <span style={{ color:C.indigo, marginTop:2 }}>{icon}</span>
-                            <div>
-                              <div style={{ fontSize:10, color:C.muted }}>{label}</div>
-                              <div style={{ fontSize:12.5, fontWeight:700, color:C.text }}>{val}</div>
+                      <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
+                        {affectedShiftDates.map((date, i) => {
+                          const shift = rotaLookup[date];
+                          return (
+                            <div key={date} style={{ display:"grid", gridTemplateColumns:"repeat(4, 1fr)", gap:14, paddingBottom: i < affectedShiftDates.length - 1 ? 12 : 0, borderBottom: i < affectedShiftDates.length - 1 ? `1px solid ${C.border}` : "none" }}>
+                              {[
+                                [<IconCalendar />, "Date", formatShort(date)],
+                                [<IconClock />, "Time", `${shift.shift.start} – ${shift.shift.end}`],
+                                [<IconMedical />, "Ambulance", shift.ambulance],
+                                [<IconFolder />, "Role", staff.role],
+                              ].map(([icon, label, val]) => (
+                                <div key={label} style={{ display:"flex", gap:8, alignItems:"flex-start" }}>
+                                  <span style={{ color:C.indigo, marginTop:2 }}>{icon}</span>
+                                  <div>
+                                    <div style={{ fontSize:10, color:C.muted }}>{label}</div>
+                                    <div style={{ fontSize:12.5, fontWeight:700, color:C.text }}>{val}</div>
+                                  </div>
+                                </div>
+                              ))}
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
-                      <div style={{ fontSize:11, color:C.indigo, marginTop:10 }}>This is the shift affected by your request.</div>
+                      <div style={{ fontSize:11, color:C.indigo, marginTop:10 }}>
+                        {affectedShiftDates.length === 1 ? "This is the shift affected by your request." : `These ${affectedShiftDates.length} shifts are affected by your request.`}
+                      </div>
                     </>
                   ) : (
                     <div style={{ fontSize:12, color:C.muted }}>
-                      {form.startDate ? "You're not rostered to work on this date — no shift will be affected." : "Pick a date below to see the shift it affects, if any."}
+                      {form.startDate ? "You're not rostered to work during this period — no shifts will be affected." : "Pick your leave dates below to see which shifts they affect."}
                     </div>
                   )}
                 </div>
-                {upcomingShiftDates.length > 0 && (
-                  <select value="" onChange={e => e.target.value && updateStartDate(e.target.value)} style={{ ...inp, width:"100%", marginBottom:20, color:C.sub }}>
-                    <option value="">📅 Choose a different shift...</option>
-                    {upcomingShiftDates.map(date => (
-                      <option key={date} value={date}>{formatShort(date)} · {rotaLookup[date].shift.start}–{rotaLookup[date].shift.end} · {rotaLookup[date].ambulance}</option>
-                    ))}
-                  </select>
+                {rangeShiftDates.length > 0 && (
+                  <div style={{ marginBottom:20 }}>
+                    <button type="button" onClick={() => setShiftPickerOpen(v => !v)} style={{ ...inp, width:"100%", display:"flex", justifyContent:"space-between", alignItems:"center", color:C.sub, cursor:"pointer", borderRadius: shiftPickerOpen ? "8px 8px 0 0" : 8 }}>
+                      <span>📅 Manage affected shifts ({affectedShiftDates.length} of {rangeShiftDates.length} selected)</span>
+                      <span style={{ display:"flex", transform: shiftPickerOpen ? "rotate(180deg)" : "none", transition:"transform 0.15s" }}><IconChevronDown /></span>
+                    </button>
+                    {shiftPickerOpen && (
+                      <div style={{ border:`1px solid ${C.border}`, borderTop:"none", borderRadius:"0 0 8px 8px", padding:"6px 4px", maxHeight:200, overflowY:"auto" }}>
+                        {rangeShiftDates.map(date => {
+                          const shift = rotaLookup[date];
+                          const checked = affectedShiftDates.includes(date);
+                          return (
+                            <label key={date} style={{ display:"flex", alignItems:"center", gap:10, padding:"8px 12px", cursor:"pointer", fontSize:12.5, color:C.text }}>
+                              <input type="checkbox" checked={checked} onChange={() => toggleShiftDate(date)} />
+                              <span style={{ fontWeight:600, minWidth:70 }}>{formatShort(date)}</span>
+                              <span style={{ color:C.muted }}>{shift.shift.start}–{shift.shift.end}</span>
+                              <span style={{ color:C.muted, marginLeft:"auto" }}>{shift.ambulance}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 <div style={{ fontSize:11, fontWeight:700, color:C.sub, letterSpacing:"0.04em", marginBottom:10 }}>3&nbsp;&nbsp;LEAVE DATE / DURATION</div>
@@ -759,9 +871,11 @@ export default function StaffLeaveTab({ staff }) {
                       {selectedType ? <StatusPill label={selectedType.label} color={C.indigo} /> : <span style={{ fontSize:12, color:C.muted }}>Not selected yet</span>}
                     </div>
                     <div>
-                      <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:4 }}>Affected Shift</div>
+                      <div style={{ fontSize:10, color:C.muted, textTransform:"uppercase", letterSpacing:"0.05em", marginBottom:4 }}>Affected Shift{affectedShiftDates.length > 1 ? "s" : ""}</div>
                       <div style={{ fontSize:12.5, color:C.text, fontWeight:600 }}>
-                        {affectedShift?.status === "work" ? `${formatShort(form.startDate)}, ${affectedShift.shift.start} – ${affectedShift.shift.end}` : "—"}
+                        {affectedShiftDates.length === 0 ? "—"
+                          : affectedShiftDates.length === 1 ? `${formatShort(affectedShiftDates[0])}, ${rotaLookup[affectedShiftDates[0]].shift.start} – ${rotaLookup[affectedShiftDates[0]].shift.end}`
+                          : `${affectedShiftDates.length} shifts (${formatShort(affectedShiftDates[0])} – ${formatShort(affectedShiftDates[affectedShiftDates.length - 1])})`}
                       </div>
                     </div>
                     <div>
@@ -803,9 +917,6 @@ export default function StaffLeaveTab({ staff }) {
 
                 <button type="submit" disabled={submitting || !canSubmit} style={{ padding:"11px 20px", borderRadius:9, background:canSubmit ? C.indigo : C.cardDeep, color:canSubmit ? "#fff" : C.muted, fontWeight:700, fontSize:13.5, border:"none", cursor:canSubmit ? "pointer" : "not-allowed" }}>
                   {submitting ? "Submitting..." : "Submit Request"}
-                </button>
-                <button type="button" onClick={saveDraft} style={{ padding:"10px 20px", borderRadius:9, background:"transparent", border:`1px solid ${C.border}`, color:C.text, fontWeight:600, fontSize:13, cursor:"pointer" }}>
-                  Save Draft
                 </button>
                 <button type="button" onClick={() => setShowApplyForm(false)} style={{ padding:"6px", background:"transparent", border:"none", color:C.muted, fontSize:12.5, cursor:"pointer" }}>
                   Cancel
@@ -864,4 +975,6 @@ export default function StaffLeaveTab({ staff }) {
       )}
     </>
   );
-}
+});
+
+export default StaffLeaveTab;

@@ -2,24 +2,27 @@
 // LeaveRequest history, never stored as a denormalized field (same "don't
 // fabricate, don't let it drift" philosophy as leaveImpactService.js). Entry
 // point is computeLeaveBalance, called from leaveImpactService.computeLeaveImpact.
+//
+// Entitlement per type now comes from the live, admin-configurable LeaveType
+// catalog (maxDays — null means unlimited/not tracked) instead of a hardcoded
+// policy table, so the day-limit ENFORCED here always matches whatever the
+// Leave Type Management screen currently shows staff. This is the single
+// source of truth for both submission entry points (leaveController.create
+// for the web form, botService.js for WhatsApp).
 import LeaveRequest from "../models/LeaveRequest.js";
+import LeaveType from "../models/LeaveType.js";
 import Staff from "../models/Staff.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
-import { LEAVE_TYPES } from "../../utils/leaveFieldRules.js";
-
-// Annual entitlement per leave type — every type is capped now (a `null`
-// entitlementDays would mean "uncapped/not tracked" and skip enforcement
-// entirely in checkLeaveTypeLimit below, which no longer applies to any of
-// the 4 real types).
-export const LEAVE_POLICY = {
-  "Annual Leave": { entitlementDays: 14 },
-  "Medical Leave": { entitlementDays: 60 },
-  "Emergency Leave": { entitlementDays: 3 },
-  "Unpaid Leave": { entitlementDays: 14 },
-};
 
 function normPhone(p) {
   return String(p).replace(/\D/g, "");
+}
+
+// Released + Enabled + not-deleted — the exact "visible/usable to staff"
+// filter leaveController.create and the staff-facing GET /api/leave-types
+// already apply, kept in one place so it can't drift between callers.
+export async function getActiveLeaveTypes() {
+  return LeaveType.find({ releaseStatus: "Released", enabledStatus: "Enabled", deletedAt: null }).lean();
 }
 
 // Counts how many of a parsed leave request's days fall within `year` — a
@@ -30,22 +33,28 @@ function daysInYear(dates, year) {
 }
 
 // { staffId, phone, year } -> [{ leaveType, entitlementDays, usedDays, remainingDays }]
-// one row per LEAVE_TYPES entry, so the UI can always render a full policy
-// table even for leave types the staff member has never taken.
+// one row per currently active LeaveType, so the UI can always render a full
+// policy table even for leave types the staff member has never taken. A type
+// disabled/un-released/deleted after a request was approved under it simply
+// drops out of this list — the LeaveRequest record itself is untouched (see
+// LeaveType.js's own deletedAt comment for the same tradeoff elsewhere).
 export async function computeLeaveBalance({ phone, year }) {
-  const approved = await LeaveRequest.find({ phone: normPhone(phone), status: "approved" }).lean();
+  const [approved, activeTypes] = await Promise.all([
+    LeaveRequest.find({ phone: normPhone(phone), status: "approved" }).lean(),
+    getActiveLeaveTypes(),
+  ]);
 
-  const usedByType = Object.fromEntries(LEAVE_TYPES.map((t) => [t, 0]));
+  const usedByType = Object.fromEntries(activeTypes.map((t) => [t.name, 0]));
   for (const record of approved) {
     if (!(record.leaveType in usedByType)) continue;
     usedByType[record.leaveType] += daysInYear(parseLeaveDates(record.leaveDates), year);
   }
 
-  return LEAVE_TYPES.map((leaveType) => {
-    const entitlementDays = LEAVE_POLICY[leaveType]?.entitlementDays ?? null;
-    const usedDays = usedByType[leaveType];
+  return activeTypes.map((t) => {
+    const entitlementDays = t.maxDays ?? null;
+    const usedDays = usedByType[t.name];
     return {
-      leaveType,
+      leaveType: t.name,
       entitlementDays,
       usedDays,
       remainingDays: entitlementDays === null ? null : entitlementDays - usedDays,
@@ -53,11 +62,10 @@ export async function computeLeaveBalance({ phone, year }) {
   });
 }
 
-// Annual Leave is the one policy-bound type where "running low" is a real
-// planning concern (Medical Leave is certificate-driven, not something
-// staff budget ahead of time; Emergency/Unpaid aren't capped at all — see
-// LEAVE_POLICY above) — so this alert is scoped to that type only, rather
-// than flagging every low remaining-days count across all four types.
+// Annual Leave is the one type where "running low" is consistently a real
+// planning concern across the whole roster — so this alert is scoped to
+// that type only, rather than flagging every low remaining-days count
+// across every admin-configured type (some of which may be uncapped).
 const LOW_BALANCE_THRESHOLD_DAYS = 3;
 
 // Scans every staff member's Annual Leave balance for the given year and
@@ -90,11 +98,12 @@ const WARN_REMAINING_THRESHOLD_DAYS = 3;
 
 // Enforced at both leave-submission entry points (leaveController.create
 // for the web form, botService.js for WhatsApp) against real approved-leave
-// history — never a guessed/cached count. Every LEAVE_POLICY entry now has
-// a real entitlementDays, so all 4 leave types are checked; a `null` here
-// would mean "uncapped" and skip enforcement, but none currently are.
+// history — never a guessed/cached count. entitlementDays now comes from the
+// live LeaveType.maxDays for this type; `null` means "uncapped" (admin set
+// no limit) and skips enforcement entirely, same as an unknown/inactive type.
 export async function checkLeaveTypeLimit({ phone, leaveType, parsedDates }) {
-  const entitlementDays = LEAVE_POLICY[leaveType]?.entitlementDays ?? null;
+  const typeRecord = await LeaveType.findOne({ name: leaveType, releaseStatus: "Released", enabledStatus: "Enabled", deletedAt: null }).lean();
+  const entitlementDays = typeRecord?.maxDays ?? null;
   if (entitlementDays === null) return { allowed: true, warning: null };
 
   const year = parsedDates[0] ? Number(parsedDates[0].slice(0, 4)) : new Date().getFullYear();

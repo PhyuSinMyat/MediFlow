@@ -8,6 +8,7 @@ import ConflictCenter from "./ConflictCenter/ConflictCenter.jsx";
 import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
 import ScheduleValidationDialog from "./MonthlySchedule/ScheduleValidationDialog.jsx";
 import StaffLeaveTab from "./StaffLeave/StaffLeaveTab.jsx";
+import PaDashboardTab from "./StaffDashboard/PaDashboardTab.jsx";
 
 // Single shared socket instance. In local dev BASE is empty, so this connects
 // to the page's own origin, which the Vite dev-server proxy (see
@@ -52,14 +53,14 @@ export const G = {
   heroBg:     "linear-gradient(135deg,#1e1b4b 0%,#312e81 45%,#4338ca 100%)",
 };
 
-const shadow = "0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04)";
+export const shadow = "0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04)";
 const shadowMd = "0 4px 16px rgba(99,102,241,0.10), 0 2px 6px rgba(0,0,0,0.06)";
 
 /* ── tiny helpers ── */
 function GTop({ g }) {
   return <div style={{ position:"absolute",top:0,left:0,right:0,height:3,background:g,borderRadius:"12px 12px 0 0" }} />;
 }
-function Card({ g=G.indigo, style={}, children }) {
+export function Card({ g=G.indigo, style={}, children }) {
   return (
     <div style={{ background:C.card,border:`1px solid ${C.border}`,borderRadius:12,position:"relative",overflow:"hidden",boxShadow:shadow,...style }}>
       <GTop g={g} />
@@ -209,7 +210,7 @@ const TABS = [
   { id:"employees",  label:"Employee Database" },
 ];
 
-const KPI_ICONS = {
+export const KPI_ICONS = {
   people:     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="6" cy="5" r="2.5"/><path d="M1 14c0-3 2-5 5-5s5 2 5 5"/><circle cx="12" cy="5" r="2"/><path d="M15 14c0-2.5-1.5-4-3-4.5"/></svg>,
   person:     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5" r="3"/><path d="M2 15c0-4 2.5-6 6-6s6 2 6 6"/></svg>,
   ambulance:  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="4" width="14" height="8" rx="1.5"/><path d="M8 6.5v3M6.5 8h3"/></svg>,
@@ -2070,132 +2071,8 @@ function DashboardShell({ user, onLogout }) {
 const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const DAY_NAMES   = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
-const SCHEDULE = {
-  // ── June ──────────────────────────────────────────────────────────────────
-  "2026-06-01":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-03":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-04":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-06":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-06-08":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-10":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-06-11":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-06-13":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-06-15":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-16":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-18":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-06-21":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-22":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-23":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-25":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-06-27":{ type:"leave_pending", leaveType:"Medical Leave" },
-  "2026-06-28":{ type:"leave_pending", leaveType:"Medical Leave" },
-  "2026-06-29":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
 
-  // ── July ──────────────────────────────────────────────────────────────────
-  // Wk Jun30-Jul4  (Wed-Fri shifts)
-  "2026-07-01":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-02":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-03":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul6-10
-  "2026-07-06":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-07":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-08":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-09":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-10":{ type:"work", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul13-17
-  "2026-07-13":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-14":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-15":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-16":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-07-17":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  // Weekend
-  "2026-07-18":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul20-24
-  "2026-07-20":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-21":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-22":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-23":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-24":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul27-31
-  "2026-07-27":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-28":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-29":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-30":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-31":{ type:"work", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
-
-  // ── August ────────────────────────────────────────────────────────────────
-  // Wk Aug3-7
-  "2026-08-03":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-04":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-05":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-06":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-07":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // National Day public holiday
-  "2026-08-09":{ type:"leave_approved", leaveType:"National Day" },
-  // Wk Aug10-14
-  "2026-08-10":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-11":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-12":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-13":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-14":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Aug17-21
-  "2026-08-17":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-18":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-19":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-20":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-21":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Leave block
-  "2026-08-22":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-08-23":{ type:"leave_approved", leaveType:"Annual Leave" },
-  // Wk Aug24-28
-  "2026-08-24":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-25":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-26":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-27":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-28":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Aug31
-  "2026-08-31":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-
-  // ── September ─────────────────────────────────────────────────────────────
-  // Wk Sep1-5
-  "2026-09-01":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-02":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-03":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-09-04":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  // Wk Sep7-11
-  "2026-09-07":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-08":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-09":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-10":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-09-11":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Sep14-18
-  "2026-09-14":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-15":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-16":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-17":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-09-18":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  // Weekend
-  "2026-09-19":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Sep21-25
-  "2026-09-21":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-22":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-23":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-24":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-09-25":{ type:"leave_approved", leaveType:"Annual Leave" },
-  // Wk Sep28-30
-  "2026-09-28":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-29":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-09-30":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-};
-
-function shiftMeta(type) {
-  if(type==="work")          return { label:"Shift",         time:"08:00 – 18:00", color:C.indigo  };
-  if(type==="leave_approved")return { label:"Approved Leave",time:"",             color:C.green   };
-  if(type==="leave_pending") return { label:"Pending Leave", time:"",             color:C.yellow  };
-  return                            { label:"Rest Day",      time:"",             color:C.muted   };
-}
-
-function dateKey(y,m,d){ return `${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`; }
+export function dateKey(y,m,d){ return `${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`; }
 
 const CREW_PAIRS = [
   [{ name:"Marcus Ho",      role:"Driver"    }, { name:"Priya Nair",     role:"Paramedic" }],
@@ -2214,92 +2091,6 @@ function getDayCrews(dateStr, myAmbulance) {
   return others.map((amb, i) => ({ ambulance: amb, members: CREW_PAIRS[(seed + i * 2) % CREW_PAIRS.length] }));
 }
 
-/* ── Paramedic: Dashboard tab ── */
-function PaDashboardTab({ staff }) {
-  const today = new Date();
-  const upcoming = Object.entries(SCHEDULE)
-    .filter(([k,v])=> new Date(k) >= today && v.type==="work")
-    .sort(([a],[b])=>a.localeCompare(b));
-  const nextEntry  = upcoming[0];
-  const nextShift  = nextEntry ? nextEntry[1] : null;
-  const nextDate   = nextEntry ? nextEntry[0] : null;
-  const workDays   = Object.values(SCHEDULE).filter(v=>v.type==="work").length;
-  const apvLeave   = Object.values(SCHEDULE).filter(v=>v.type==="leave_approved").length;
-  const pendLeave  = Object.values(SCHEDULE).filter(v=>v.type==="leave_pending").length;
-  const remainAL   = 14 - apvLeave;
-
-  return (
-    <>
-      <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:20 }}>
-        {/* Next shift */}
-        <Card g={G.indigo} style={{ padding:"22px 24px" }}>
-          <div style={{ fontSize:11,color:C.muted,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:8 }}>Next Upcoming Shift</div>
-          {nextShift ? (
-            <>
-              <div style={{ fontSize:22,fontWeight:800,color:C.indigo,marginBottom:4 }}>
-                {new Date(nextDate+"T00:00:00").toLocaleDateString("en-SG",{weekday:"short",day:"numeric",month:"short"})}
-              </div>
-              <div style={{ fontSize:13,color:C.sub,marginBottom:6 }}>{shiftMeta(nextShift.type).time}</div>
-              <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
-                <Badge label={nextShift.ambulance} color={C.teal} />
-                <Badge label={`With ${nextShift.partner}`} color={C.purple} />
-              </div>
-            </>
-          ) : (
-            <div style={{ fontSize:13,color:C.muted }}>No upcoming shifts scheduled.</div>
-          )}
-        </Card>
-        {/* Station */}
-        <Card g={G.teal} style={{ padding:"22px 24px" }}>
-          <div style={{ fontSize:11,color:C.muted,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:8 }}>Assigned Station</div>
-          <div style={{ fontSize:22,fontWeight:800,color:C.teal,marginBottom:4 }}>{staff.station}</div>
-          <div style={{ fontSize:13,color:C.sub,marginBottom:6 }}>Employee ID: {staff.employeeId}</div>
-          <Badge label={staff.role} color={C.indigo} />
-        </Card>
-      </div>
-
-      {/* Stats */}
-      <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:14,marginBottom:20 }}>
-        {[
-          ["Working Days",workDays,C.indigo,G.indigo],
-          ["Approved Leave",apvLeave,C.green,G.teal],
-          ["Pending Leave",pendLeave,C.yellow,G.orange],
-          ["Remaining AL",remainAL,C.purple,G.indigoSoft],
-        ].map(([l,v,col,g])=>(
-          <Card key={l} g={g} style={{ padding:"18px 20px" }}>
-            <div style={{ fontSize:28,fontWeight:800,color:col,marginBottom:4 }}>{v}</div>
-            <div style={{ fontSize:12,color:C.muted }}>{l}</div>
-          </Card>
-        ))}
-      </div>
-
-      {/* Upcoming shifts list */}
-      <SCard title="📅 Upcoming Working Shifts" sub="Next scheduled shifts in chronological order" g={G.indigo}>
-        {upcoming.length===0 ? (
-          <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No upcoming shifts.</div>
-        ) : (
-          <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-            <thead><tr>{["Date","Time","Ambulance","Partner","Role"].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
-            <tbody>
-              {upcoming.slice(0,8).map(([k,v])=>{
-                const m=shiftMeta(v.type);
-                return (
-                  <tr key={k}>
-                    <td style={{ ...TD,fontWeight:600,color:C.text }}>{new Date(k+"T00:00:00").toLocaleDateString("en-SG",{weekday:"short",day:"numeric",month:"short",year:"numeric"})}</td>
-                    <td style={{ ...TD,color:C.muted,fontSize:12 }}>{m.time}</td>
-                    <td style={TD}><Badge label={v.ambulance} color={C.teal} /></td>
-                    <td style={{ ...TD,fontWeight:500 }}>{v.partner}</td>
-                    <td style={{ ...TD,color:C.muted }}>{v.partnerRole}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </SCard>
-    </>
-  );
-}
 
 /* ── Paramedic: Monthly Schedule tab ── */
 function PaScheduleTab() {
@@ -2587,11 +2378,29 @@ function ParamedicShell({ user, onLogout }) {
   const [tab,setTab] = useState("dashboard");
   const [showSignOut,setShowSignOut] = useState(false);
   const [staffRec,setStaffRec] = useState(null); // Staff record from the DB (phone, etc.)
+  const staffLeaveRef = useRef(null);
+  // Set right before switching to the "leave" tab from the Next Shift
+  // Briefing's "Report Unable To Attend" action; StaffLeaveTab only mounts
+  // once tab==="leave", so its ref isn't available until after that switch —
+  // this flag lets the effect below open its Apply Leave form the moment it does.
+  const [pendingUnavailableIntent, setPendingUnavailableIntent] = useState(false);
 
   useEffect(() => {
     if (!user?.staffId) return;
     http.get(`/api/staff/${user.staffId}`).then(res => { if (res && !res.error) setStaffRec(res); });
   }, [user?.staffId]);
+
+  useEffect(() => {
+    if (tab === "leave" && pendingUnavailableIntent && staffLeaveRef.current) {
+      staffLeaveRef.current.openApplyForm("Emergency Leave");
+      setPendingUnavailableIntent(false);
+    }
+  }, [tab, pendingUnavailableIntent]);
+
+  function reportUnableToAttend() {
+    setPendingUnavailableIntent(true);
+    setTab("leave");
+  }
 
   // Real identity comes from the logged-in account + their Staff record;
   // station/emergency contact aren't stored in the DB yet, so keep defaults.
@@ -2606,11 +2415,11 @@ function ParamedicShell({ user, onLogout }) {
   };
 
   function renderContent() {
-    if(tab==="dashboard") return <PaDashboardTab staff={staff} />;
+    if(tab==="dashboard") return <PaDashboardTab staff={staff} onReportUnavailable={reportUnableToAttend} onNavigateTab={setTab} />;
     if(tab==="schedule")  return <PaScheduleTab />;
     if(tab==="profile")   return <PaProfileTab staff={staff} />;
     if(tab==="settings")  return <PaSettingsTab />;
-    if(tab==="leave")     return <StaffLeaveTab staff={staff} />;
+    if(tab==="leave")     return <StaffLeaveTab staff={staff} ref={staffLeaveRef} />;
   }
 
   const titles = { dashboard:"My Dashboard",schedule:"Monthly Schedule",leave:"Leave Management",profile:"My Profile",settings:"Settings" };

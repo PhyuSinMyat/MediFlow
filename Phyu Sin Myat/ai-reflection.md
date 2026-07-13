@@ -43,6 +43,21 @@ Context: You asked AI to rate the completed first stage of Leave Type Management
 > Your reflection:
 
 
+**9. Finding a real bug behind a request that could have been answered with "already works" (`ai-logs/2026-07-13-staff-leave-management.md`, item 3)**
+Context: You asked AI to make sure WhatsApp and web-form leave submissions share the same history and that the remaining-day count updates by leave type. AI could have checked the obvious thing (do both write to the same collection? yes) and stopped there. Instead it kept digging into the actual entitlement enforcement and found that `checkLeaveTypeLimit` was reading day-limits from a hardcoded object instead of the live, admin-configurable value shown on screen (Medical Leave enforced at 60 days instead of the real 13), and that the WhatsApp bot's leave-type question was a completely separate hardcoded list disconnected from the admin catalog. Both were fixed, not just reported.
+> Your reflection:
+
+
+**10. Root-causing two "frontend bugs" as data problems, not code problems (items 4 and 6 in the same log)**
+Context: Two separate screenshots asked AI to "fix" the MC-upload step and the leave-type card labels. In both cases AI traced the actual logic first rather than assuming the report was accurate, and found the code was already correct — the real causes were a stale database record (`requiresDocument: false` on Medical Leave, contradicting the seed script's own original intent) and, separately, a hardcoded relabeling in `KNOWN_TYPE_META`. Fixing the real cause instead of patching the symptom in the component avoided introducing a second, redundant show/hide mechanism.
+> Your reflection:
+
+
+**11. Choosing a narrower, safer scope for the multi-select over a more "complete" one (item 5 in the same log)**
+Context: When asked to turn the single-select "choose a different shift" dropdown into a multi-select, AI considered extending it to cover all upcoming shifts (not just the ones in the current date range), which would have been a more powerful feature. It explicitly decided against that because it would need to sync a manual multi-day selection back into the start/end date fields, conflicting with an existing "reset on date-range change" effect and risking an update loop — and scoped the multi-select to just the chosen range instead, a deliberate trade-off of capability for correctness.
+> Your reflection:
+
+
 ## Where you rejected or significantly changed an AI suggestion
 
 **1. Ambulance fleet size — kept 12 over AI's recommended 9**
