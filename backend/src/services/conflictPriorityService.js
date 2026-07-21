@@ -16,6 +16,7 @@
 // reflecting which hazard class most directly threatens ambulance coverage
 // right now vs. a compliance/administrative issue that doesn't.
 const TYPE_PRIORITY = {
+  "Missing Staff": 0,      // an ambulance slot has NOBODY in it — the sharpest coverage gap
   "Understaffed Crew": 1,  // an ambulance is short a role RIGHT NOW
   "Double Booking": 2,     // a direct scheduling contradiction (leave-clash or duplicate crew)
   "Overtime Breach": 3,    // fatigue/compliance risk, ambulance still runs

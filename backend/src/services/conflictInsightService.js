@@ -16,6 +16,10 @@ const ROOT_CAUSE_HEADLINE = {
   },
   "Understaffed Crew": () =>
     "One half of this ambulance's required Driver + Paramedic pairing is off duty (leave, rest day, or unscheduled) and no substitute has been assigned to the gap yet.",
+  "Missing Staff": (meta) =>
+    meta?.slot
+      ? "This ambulance slot is rostered to work but has nobody assigned to it — either fewer staff of this role exist than there are ambulances, or the assigned person was removed from the staff database."
+      : "A rostered slot has no valid staff member assigned to it.",
   "Overtime Breach": (meta) =>
     meta?.patternBased
       ? "This staff member's recurring weekly pattern (set in Employee Database) already exceeds the weekly hour limit, before any real shifts are even scheduled."
@@ -58,6 +62,8 @@ const SERVICE_IMPACT = {
   },
   "Understaffed Crew": (c, meta) =>
     `${c.ambulance || "This ambulance"} is running with only a ${meta?.presentRole || "partial"} crew — if a call requires both roles, response may be delayed until covered.`,
+  "Missing Staff": (c, meta) =>
+    `${c.ambulance || "This ambulance"}'s ${meta?.role || ""} slot has no one assigned — it cannot be crewed at all until someone is placed in it.`,
   "Overtime Breach": (c, meta) =>
     meta?.over
       ? `${c.staff} is projected ${Math.round(meta.over * 10) / 10}h beyond the safe weekly limit — fatigue risk increases the chance of an error or missed callout.`

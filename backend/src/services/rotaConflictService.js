@@ -4,16 +4,17 @@
 // all real gaps the rota generator can't catch after the fact:
 //   • Double Booking     — staff rostered to work on a day they also have
 //                           approved leave (only possible after a manual
-//                           editRotaCell edit reintroduces "W" over "L"),
+//                           editRotaCell edit reintroduces "W" over "L", or a
+//                           one-off cover assigned onto their own leave day),
 //                           OR the same staff crewing 2+ ambulances at once
+//   • Missing Staff      — an ambulance slot is rostered to work but has
+//                           nobody assigned (fewer staff of that role exist
+//                           than there are slots), or its assigned person no
+//                           longer exists in the Staff database at all
 //   • Understaffed Crew  — an ambulance slot has only one of its paired
 //                           Driver/Paramedic working (typically because
 //                           approved leave was applied to just one role's
 //                           rota for that slot)
-//   • Skill Mismatch     — a slot's assigned staff member's actual Staff.role
-//                           no longer matches the roster document's role
-//                           (e.g. a Driver ends up slotted into the
-//                           Paramedic rota after a manual edit)
 //   • Overtime Breach    — over ROSTER_MAX_WEEKLY_HOURS scheduled in a
 //                           Mon-Sun week, same reasoning
 import Roster from "../models/Roster.js";
@@ -172,61 +173,51 @@ export async function detectRosterConflicts(year, month) {
   const stillValidIds = new Set();
   // Only conflicts for days that haven't happened yet are actionable — one
   // dated today or earlier is nothing the Director can still act on.
-  // Skill Mismatch's month-wide variant (below) is exempt: it's dated to
-  // the 1st of the month as a nominal anchor, not a real incident day — it
-  // describes an ONGOING misassignment, not something that did or didn't
-  // happen on a specific date, so it stays visible all month regardless.
+  // Missing Staff's month-wide variant (below) is exempt: it's dated to the
+  // 1st of the month as a nominal anchor, not a real incident day — it
+  // describes an ONGOING gap (a slot with nobody in it all month), not
+  // something that did or didn't happen on a specific date, so it stays
+  // visible as long as any future day still relies on that empty slot.
   const today = todayLocalStr();
 
-  // Skill Mismatch — checked once per slot for the month, not once per date,
-  // since a slotMap assignment is a single monthly fact, not a daily one.
   const staffList = await Staff.find().lean();
   const roleOf = Object.fromEntries(staffList.map((s) => [s.id, s.role]));
+  const staffIdSet = new Set(staffList.map((s) => s.id));
   const monthLabel = `${year}-${String(month).padStart(2, "0")}`;
+
+  // Missing Staff — a slot is rostered to work on at least one future day but
+  // has no valid person filling it: either nobody is mapped to the slot at
+  // all (there are fewer real staff of that role than there are ambulances),
+  // or the mapped person no longer exists in the Staff database (they were
+  // deleted after the rota was generated). Checked once per slot for the
+  // month, since slotMap is a single monthly fact. D9 (standby) is included
+  // but flagged lower severity than a frontline ambulance.
   for (const [roleName, doc] of [["Driver", driver], ["Paramedic", paramedic]]) {
     if (!doc) continue;
-    for (const [slotKey, person] of Object.entries(doc.slotMap || {})) {
+    for (let slot = 1; slot <= 9; slot++) {
+      const key = "D" + slot;
+      // Does any FUTURE day actually schedule this slot to work?
+      const workedFuture = doc.roster.some((r) => r.date > today && r[key] === "W");
+      if (!workedFuture) continue;
       scanned++;
-      const actualRole = person?.staffId ? roleOf[person.staffId] : null;
-      if (!actualRole || actualRole === roleName) continue;
 
-      const slotNum = Number(slotKey.slice(1));
-      const id = `AUTO-SM-${year}-${month}-${roleName}-${slotKey}`;
+      const holder = doc.slotMap?.[key];
+      const holderExists = holder?.staffId && staffIdSet.has(holder.staffId);
+      if (holderExists) continue;
+
+      const slotDeleted = Boolean(holder?.staffId) && !staffIdSet.has(holder.staffId);
+      const id = `AUTO-MISS-${year}-${month}-${roleName}-${key}`;
       stillValidIds.add(id);
       if (await upsertConflict({
-        id, type: "Skill Mismatch", staff: person.name, ambulance: ambulanceForSlot(slotNum),
-        shift1: `Rostered into ${ambulanceForSlot(slotNum)}'s ${roleName} slot for ${monthLabel}`,
-        shift2: `${person.name}'s staff record lists their role as ${actualRole}, not ${roleName}`,
-        date: `${monthLabel}-01`, severity: "Low",
-        meta: { year, month, slot: slotKey, role: roleName },
+        id, type: "Missing Staff", staff: holder?.name || `${ambulanceForSlot(slot)} ${roleName} slot`,
+        ambulance: ambulanceForSlot(slot),
+        shift1: `${ambulanceForSlot(slot)}'s ${roleName} slot is rostered to work in ${monthLabel}`,
+        shift2: slotDeleted
+          ? `Its assigned ${roleName}, ${holder.name}, no longer exists in the staff database`
+          : `No ${roleName} is assigned to this slot — a crew member is missing`,
+        date: `${monthLabel}-01`, severity: slot === 9 ? "Medium" : "High",
+        meta: { year, month, slot: key, role: roleName },
       })) created++;
-    }
-  }
-
-  // Skill Mismatch can also come from a one-off shift override (row.subs) —
-  // a single-date assignment that bypasses the month-wide slotMap entirely
-  // (see assignRotaShift in rotaService.js), so it needs its own per-date
-  // check alongside the per-slot one above.
-  for (const [roleName, doc] of [["Driver", driver], ["Paramedic", paramedic]]) {
-    if (!doc) continue;
-    for (const row of doc.roster) {
-      for (const [slotKey, sub] of Object.entries(row.subs || {})) {
-        scanned++;
-        const actualRole = sub?.staffId ? roleOf[sub.staffId] : null;
-        if (!actualRole || actualRole === roleName) continue;
-        if (row.date <= today) continue;
-
-        const slotNum = Number(slotKey.slice(1));
-        const id = `AUTO-SMS-${year}-${month}-${roleName}-${slotKey}-${row.date}`;
-        stillValidIds.add(id);
-        if (await upsertConflict({
-          id, type: "Skill Mismatch", staff: sub.name, ambulance: ambulanceForSlot(slotNum),
-          shift1: `One-off shift in ${ambulanceForSlot(slotNum)}'s ${roleName} slot on ${row.date}`,
-          shift2: `${sub.name}'s staff record lists their role as ${actualRole}, not ${roleName}`,
-          date: row.date, severity: "Low",
-          meta: { year, month, slot: slotKey, role: roleName, date: row.date },
-        })) created++;
-      }
     }
   }
 
@@ -240,17 +231,40 @@ export async function detectRosterConflicts(year, month) {
       const pPerson = paramedic?.slotMap?.[key];
       scanned++;
 
-      for (const [role, cell, person] of [["Driver", dCell, dPerson], ["Paramedic", pCell, pPerson]]) {
-        if (cell !== "W" || !person || !leaveIndex[date]?.has(person.staffId)) continue;
-        const id = `AUTO-LC-${year}-${month}-${key}-${date}-${role}`;
-        stillValidIds.add(id);
-        if (await upsertConflict({
-          id, type: "Double Booking", staff: person.name, ambulance: ambulanceForSlot(slot),
-          shift1: `Rostered to work · ${ambulanceForSlot(slot)} (${role}) on ${date}`,
-          shift2: `Approved leave on ${date}`,
-          date, severity: "High",
-          meta: { year, month, slot: key, date, role },
-        })) created++;
+      for (const [role, cell, person, row] of [
+        ["Driver", dCell, dPerson, rowByDate.Driver[date]],
+        ["Paramedic", pCell, pPerson, rowByDate.Paramedic[date]],
+      ]) {
+        // (a) The slot's nominal holder is rostered to work ("W") on a day
+        // they hold approved leave — the two records contradict each other.
+        if (cell === "W" && person && leaveIndex[date]?.has(person.staffId)) {
+          const id = `AUTO-LC-${year}-${month}-${key}-${date}-${role}`;
+          stillValidIds.add(id);
+          if (await upsertConflict({
+            id, type: "Double Booking", staff: person.name, ambulance: ambulanceForSlot(slot),
+            shift1: `Rostered to work · ${ambulanceForSlot(slot)} (${role}) on ${date}`,
+            shift2: `Approved leave on ${date}`,
+            date, severity: "High",
+            meta: { year, month, slot: key, date, role },
+          })) created++;
+        }
+
+        // (b) A one-off cover (row.subs) was assigned onto this ambulance on a
+        // day the COVER themselves is on approved leave — findCoverForLeave
+        // avoids this automatically, but a manual assignRotaShift can put
+        // someone on leave into a slot, and it must still be caught.
+        const cover = row?.subs?.[key];
+        if (cover?.staffId && leaveIndex[date]?.has(cover.staffId)) {
+          const id = `AUTO-LCS-${year}-${month}-${key}-${date}-${role}`;
+          stillValidIds.add(id);
+          if (await upsertConflict({
+            id, type: "Double Booking", staff: cover.name, ambulance: ambulanceForSlot(slot),
+            shift1: `Assigned a one-off shift · ${ambulanceForSlot(slot)} (${role}) on ${date}`,
+            shift2: `Approved leave on ${date}`,
+            date, severity: "High",
+            meta: { year, month, slot: key, date, role },
+          })) created++;
+        }
       }
 
       // D9 is the standby seat, not a fixed Driver/Paramedic pairing, so it's

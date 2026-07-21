@@ -180,38 +180,77 @@ describe('detectRosterConflicts — Understaffed Crew', () => {
   })
 })
 
-describe('detectRosterConflicts — Skill Mismatch', () => {
-  it('flags a month-wide slotMap assignment where the real Staff.role no longer matches', async () => {
-    // Sonia's real role is Paramedic, but she's slotted into the Driver
-    // roster's D1 (e.g. after a manual edit) — a genuine skill mismatch.
-    await Staff.create({ id: 'S-X1', name: 'Sonia Mismatch', phone: '65000021', role: 'Paramedic' })
+describe('detectRosterConflicts — Missing Staff', () => {
+  it('flags a slot rostered to work with nobody assigned', async () => {
+    // D1 is scheduled to work but the slotMap has no one mapped to it
+    // (fewer real Drivers exist than there are ambulances).
     await Roster.create(driverRoster({
-      slotMap: { D1: { staffId: 'S-X1', name: 'Sonia Mismatch', phone: '65000021' } },
+      slotMap: {}, // nobody assigned to D1
       roster: [{ date: DATE, day: 'Wed', D1: 'W' }],
     }))
 
     await detectRosterConflicts(YEAR, MONTH)
 
-    const conflicts = await Conflict.find({ type: 'Skill Mismatch', staff: 'Sonia Mismatch' }).lean()
+    const conflicts = await Conflict.find({ type: 'Missing Staff' }).lean()
     assert.equal(conflicts.length, 1)
-    assert.match(conflicts[0].shift2, /role as Paramedic, not Driver/)
+    assert.equal(conflicts[0].severity, 'High')
+    assert.equal(conflicts[0].ambulance, 'AMB-01')
+    assert.match(conflicts[0].shift2, /No Driver is assigned/)
   })
 
-  it('flags a one-off row.subs override with a mismatched role', async () => {
-    await Staff.create([
-      { id: 'S-D1', name: 'Driver One', phone: '65000001', role: 'Driver' },
-      { id: 'S-X2', name: 'Mo Mismatch', phone: '65000022', role: 'Paramedic' },
-    ])
+  it('flags a slot whose assigned staff no longer exists in the database', async () => {
+    // The person mapped to D1 was deleted from Staff after the rota was
+    // generated — the slot now points at a ghost.
     await Roster.create(driverRoster({
-      slotMap: { D1: { staffId: 'S-D1', name: 'Driver One', phone: '65000001' } },
-      roster: [{ date: DATE, day: 'Wed', D1: 'W', subs: { D2: { staffId: 'S-X2', name: 'Mo Mismatch' } } }],
+      slotMap: { D1: { staffId: 'S-GONE', name: 'Ghost Driver', phone: '65000099' } },
+      roster: [{ date: DATE, day: 'Wed', D1: 'W' }],
     }))
 
     await detectRosterConflicts(YEAR, MONTH)
 
-    const conflicts = await Conflict.find({ type: 'Skill Mismatch', staff: 'Mo Mismatch' }).lean()
+    const conflicts = await Conflict.find({ type: 'Missing Staff', staff: 'Ghost Driver' }).lean()
     assert.equal(conflicts.length, 1)
-    assert.equal(conflicts[0].date, DATE)
+    assert.match(conflicts[0].shift2, /no longer exists/)
+  })
+
+  it('does NOT flag a slot that is filled by a real staff member', async () => {
+    await Staff.create({ id: 'S-D1', name: 'Driver One', phone: '65000001', role: 'Driver' })
+    await Roster.create(driverRoster({
+      slotMap: { D1: { staffId: 'S-D1', name: 'Driver One', phone: '65000001' } },
+      roster: [{ date: DATE, day: 'Wed', D1: 'W' }],
+    }))
+
+    await detectRosterConflicts(YEAR, MONTH)
+
+    const conflicts = await Conflict.find({ type: 'Missing Staff' }).lean()
+    assert.equal(conflicts.length, 0)
+  })
+})
+
+describe('detectRosterConflicts — Double Booking (cover on leave)', () => {
+  it('flags a one-off cover assigned onto their own approved leave day', async () => {
+    await Staff.create([
+      { id: 'S-D1', name: 'Driver One', phone: '65000001', role: 'Driver' },
+      { id: 'S-D2', name: 'Cover Driver', phone: '65000002', role: 'Driver' },
+    ])
+    await LeaveRequest.create({
+      id: 'LR-C', phone: '65000002', fullName: 'Cover Driver', role: 'Driver',
+      leaveDates: '12 May 2027', ambulance: 'AMB-02', leaveType: 'Annual Leave',
+      status: 'approved', submittedAt: new Date('2027-05-01'), approvedAt: new Date('2027-05-02'),
+    })
+    await Roster.create(driverRoster({
+      slotMap: { D1: { staffId: 'S-D1', name: 'Driver One', phone: '65000001' } },
+      // D1's holder is off ('') and Cover Driver was subbed in — but Cover
+      // Driver is themselves on approved leave that day.
+      roster: [{ date: DATE, day: 'Wed', D1: '', subs: { D1: { staffId: 'S-D2', name: 'Cover Driver' } } }],
+    }))
+
+    await detectRosterConflicts(YEAR, MONTH)
+
+    const conflicts = await Conflict.find({ type: 'Double Booking', staff: 'Cover Driver' }).lean()
+    assert.equal(conflicts.length, 1)
+    assert.equal(conflicts[0].severity, 'High')
+    assert.match(conflicts[0].shift1, /one-off shift/)
   })
 })
 

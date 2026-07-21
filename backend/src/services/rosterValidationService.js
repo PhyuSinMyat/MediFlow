@@ -1,10 +1,9 @@
 // Constraint Validation Engine — runs before Publish Schedule instead of
 // publishing blindly. Read-only: unlike rotaConflictService.detectRosterConflicts
 // (which upserts Conflict documents and can auto-resolve/mutate the roster),
-// nothing here writes anything. It re-derives the same 5 hazard classes that
-// service already detects, plus 2 checks that have no Conflict-type
-// equivalent (an outright unassigned slot isn't a "conflict" — nothing's
-// wrong with a specific assignment, there just isn't one yet).
+// nothing here writes anything. It re-derives the same hazard classes that
+// service already detects, plus 2 slot-completeness checks (an unassigned
+// Driver/Paramedic slot) that gate publishing.
 import Roster from "../models/Roster.js";
 import Staff from "../models/Staff.js";
 import { buildLeaveIndex, ambulanceForSlot } from "./rotaService.js";
@@ -43,7 +42,6 @@ export async function validateRosterForPublish(year, month) {
   }
 
   const staffList = await Staff.find().lean();
-  const roleOf = Object.fromEntries(staffList.map((s) => [s.id, s.role]));
   const nameOf = Object.fromEntries(staffList.map((s) => [s.id, s.name]));
   const leaveIndex = await buildLeaveIndex(year, month);
 
@@ -134,30 +132,6 @@ export async function validateRosterForPublish(year, month) {
     }
   }
 
-  // ── Certification valid (Skill Mismatch equivalent) — slotMap + one-off subs.
-  const certFailures = [];
-  for (const [roleName, doc] of [["Driver", driver], ["Paramedic", paramedic]]) {
-    if (!doc) continue;
-    for (const [slotKey, person] of Object.entries(doc.slotMap || {})) {
-      const actualRole = person?.staffId ? roleOf[person.staffId] : null;
-      if (!actualRole || actualRole === roleName) continue;
-      certFailures.push({
-        ambulance: ambulanceForSlot(Number(slotKey.slice(1))),
-        detail: `${person.name} is rostered into the ${roleName} slot on ${ambulanceForSlot(Number(slotKey.slice(1)))}, but their staff record lists role ${actualRole}.`,
-      });
-    }
-    for (const row of doc.roster) {
-      for (const [slotKey, sub] of Object.entries(row.subs || {})) {
-        const actualRole = sub?.staffId ? roleOf[sub.staffId] : null;
-        if (!actualRole || actualRole === roleName) continue;
-        certFailures.push({
-          ambulance: ambulanceForSlot(Number(slotKey.slice(1))), date: row.date,
-          detail: `${sub.name} covers a one-off ${roleName} shift on ${row.date}, but their staff record lists role ${actualRole}.`,
-        });
-      }
-    }
-  }
-
   // ── Weekly hours below limit — same ROSTER_SHIFT_HOURS-per-worked-slot
   // approximation rotaConflictService.detectRosterConflicts uses.
   const hoursFailures = [];
@@ -178,7 +152,6 @@ export async function validateRosterForPublish(year, month) {
     check("leaveRespected", "Leave respected", leaveFailures),
     check("noDuplicateShifts", "No duplicate shifts", duplicateFailures),
     check("weeklyHoursBelowLimit", "Weekly hours below limit", hoursFailures),
-    check("certificationValid", "Certification valid", certFailures),
     check("ambulanceOperational", "Ambulance operational", operationalFailures),
   ];
 

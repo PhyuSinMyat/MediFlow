@@ -21,6 +21,8 @@ router.post(
 );
 router.get("/", rotaController.getRota);
 router.get("/hours", rotaController.hours);
+router.get("/rest-policy", rotaController.getRestPolicy);
+router.put("/rest-policy", rotaController.setRestPolicy);
 router.put("/cell", rotaController.editCell);
 router.put(
   "/slot",

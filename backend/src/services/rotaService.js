@@ -9,6 +9,7 @@ import Roster from "../models/Roster.js";
 import { getISOWeek, getDayName, getWorkingGroup, getGroupMembers } from "../../utils/rotaUtils.js";
 import { allocatePublicHolidays, allocateStandbyPublicHolidays } from "./rotaHolidayService.js";
 import { emitUpdate } from "./realtimeService.js";
+import { DEFAULT_REST_OFFSETS, getApplicableOffsets } from "./restPolicyService.js";
 
 // ── Pure generation logic (same rules as the assignment spec) ─────────────
 
@@ -24,67 +25,52 @@ function setWeekdayWorking(row) {
   for (let i = 1; i <= 9; i++) row["D" + i] = "W";
 }
 
-// Allocate weekend work and adjust Friday/Monday off days
-function allocateWeekends(roster, year, month) {
+// Set one slot to a value for the whole weekend group, guarding array bounds
+// (a rest day can legitimately fall in the previous/next month, in which case
+// it's simply skipped for THIS month's grid).
+function setGroupSlot(roster, index, members, value) {
+  if (index < 0 || index >= roster.length) return;
+  members.forEach((n) => { roster[index]["D" + n] = value; });
+}
+
+// Allocate weekend work and the crew's rest days in return. Each weekend a
+// group works Sat + Sun; `restOffsets` (days relative to that Saturday — see
+// restPolicyService.js) become their days OFF that surrounding week. The
+// default [-1, +2] reproduces the original "Friday before + Monday after".
+// Offsets that land outside this month are safely skipped; the adjacent
+// month's own generation covers a weekend that straddles the boundary (its
+// first-Sunday branch below).
+function allocateWeekends(roster, year, month, restOffsets = DEFAULT_REST_OFFSETS) {
   const daysInMonth = new Date(year, month, 0).getDate();
 
   for (let day = 1; day <= daysInMonth; day++) {
     const date = new Date(year, month - 1, day);
     const dayNum = date.getDay();
 
-    // Normal case: Saturday (Sunday falls in the same month right after)
+    // Anchor on each Saturday: work Sat (+its Sunday), then apply the crew's
+    // configured rest offsets relative to that Saturday's index.
     if (dayNum === 6) {
-      const isoWeek = getISOWeek(date);
-      const workingGroup = getWorkingGroup(isoWeek);
-      const members = getGroupMembers(workingGroup);
-
+      const members = getGroupMembers(getWorkingGroup(getISOWeek(date)));
       const saturdayIndex = day - 1;
-      const sundayIndex = day;
-      const fridayIndex = day - 2;
-      const mondayIndex = day + 1;
-
-      if (saturdayIndex >= 0 && saturdayIndex < roster.length) {
-        members.forEach((n) => { roster[saturdayIndex]["D" + n] = "W"; });
-      }
-      if (sundayIndex < roster.length) {
-        members.forEach((n) => { roster[sundayIndex]["D" + n] = "W"; });
-      }
-      if (fridayIndex >= 0 && fridayIndex < roster.length) {
-        members.forEach((n) => { roster[fridayIndex]["D" + n] = ""; });
-      }
-      if (mondayIndex < roster.length) {
-        members.forEach((n) => { roster[mondayIndex]["D" + n] = ""; });
-      }
+      setGroupSlot(roster, saturdayIndex, members, "W");     // Saturday
+      setGroupSlot(roster, saturdayIndex + 1, members, "W"); // Sunday (if in range)
+      for (const off of restOffsets) setGroupSlot(roster, saturdayIndex + off, members, "");
     }
 
-    // EDGE CASE 1: Sunday is the FIRST day of the month
+    // Edge case: the month opens on a Sunday, so its Saturday sat in the
+    // previous month. Work that Sunday and apply the crew's rest offsets
+    // measured from the (previous-month) Saturday at index -1.
     if (dayNum === 0 && day === 1) {
-      const isoWeek = getISOWeek(date);
-      const workingGroup = getWorkingGroup(isoWeek);
-      const members = getGroupMembers(workingGroup);
-
-      members.forEach((n) => { roster[0]["D" + n] = "W"; });
-      if (1 < roster.length) {
-        members.forEach((n) => { roster[1]["D" + n] = ""; });
-      }
-    }
-
-    // EDGE CASE 2: Saturday is the LAST day of the month
-    if (dayNum === 6 && day === daysInMonth) {
-      const isoWeek = getISOWeek(date);
-      const workingGroup = getWorkingGroup(isoWeek);
-      const members = getGroupMembers(workingGroup);
-
-      const fridayIndex = day - 2;
-      if (fridayIndex >= 0) {
-        members.forEach((n) => { roster[fridayIndex]["D" + n] = ""; });
-      }
+      const members = getGroupMembers(getWorkingGroup(getISOWeek(date)));
+      setGroupSlot(roster, 0, members, "W"); // Sunday
+      for (const off of restOffsets) setGroupSlot(roster, -1 + off, members, "");
     }
   }
 }
 
-// Generate complete roster for a month (pure, no DB)
-export function generateRoster(year, month) {
+// Generate complete roster for a month (pure, no DB). `restOffsets` controls
+// which surrounding weekdays a weekend crew gets off (default Friday+Monday).
+export function generateRoster(year, month, restOffsets = DEFAULT_REST_OFFSETS) {
   const roster = [];
   const daysInMonth = new Date(year, month, 0).getDate();
 
@@ -101,7 +87,7 @@ export function generateRoster(year, month) {
     roster.push(row);
   }
 
-  allocateWeekends(roster, year, month);
+  allocateWeekends(roster, year, month, restOffsets);
   allocatePublicHolidays(roster, year, month);
   allocateStandbyPublicHolidays(roster, year, month);
 
@@ -442,7 +428,8 @@ export async function calculateStaffHours(year, month) {
 // Generate a rota for (year, month, role), apply approved leave, save it
 // as a DRAFT (upsert — regenerating replaces and un-publishes), and return it.
 export async function generateAndSaveRota({ year, month, role, generatedBy = "" }) {
-  const roster = generateRoster(year, month);
+  const restOffsets = await getApplicableOffsets(year, month);
+  const roster = generateRoster(year, month, restOffsets);
   const slotMap = await buildSlotMap(role);
   const leaveIndex = await buildLeaveIndex(year, month);
   const blockedNamesByDate = await buildOpenConflictBlocklist(year, month);
