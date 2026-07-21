@@ -10,6 +10,7 @@ import {
 } from "../services/rotaService.js";
 import { rosterToCSV } from "../../utils/rotaCsvUtils.js";
 import { queryRosterWithAI } from "../services/rotaAiService.js";
+import { getPolicies, getApplicablePolicy, setPolicy } from "../services/restPolicyService.js";
 import { triggerConflictRescan } from "../services/scheduleService.js";
 import { logDecision } from "../services/decisionLogService.js";
 import { validateRosterForPublish } from "../services/rosterValidationService.js";
@@ -46,6 +47,37 @@ export async function generate(req, res) {
   } catch (err) {
     console.error("❌ rota generate error:", err.message);
     res.status(500).json({ error: "Failed to generate rota" });
+  }
+}
+
+// GET /api/rota/rest-policy?year=&month= — the weekend rest-day policy: the
+// full change history, plus which one currently governs the given month (or
+// the current month if none is supplied).
+export async function getRestPolicy(req, res) {
+  const now = new Date();
+  const year = parseInt(req.query.year, 10) || now.getFullYear();
+  const month = parseInt(req.query.month, 10) || now.getMonth() + 1;
+  res.json({
+    history: await getPolicies(),
+    applicable: await getApplicablePolicy(year, month),
+  });
+}
+
+// PUT /api/rota/rest-policy  { effectiveFrom:"YYYY-MM", weekdays:[1..5] }
+// Sets which weekdays (in the week after the weekend) a weekend-working crew
+// gets off, from the chosen month onwards. Does NOT retroactively rewrite
+// already-generated months — the Director regenerates any affected month to
+// apply it.
+export async function setRestPolicy(req, res) {
+  const { effectiveFrom, weekdays } = req.body;
+  try {
+    const history = await setPolicy({
+      effectiveFrom, weekdays,
+      setBy: req.user?.name || req.user?.email || req.user?.sub || "",
+    });
+    res.json({ message: `Rest-day policy saved, effective ${effectiveFrom}. Regenerate that month (and later) to apply it.`, history });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 }
 

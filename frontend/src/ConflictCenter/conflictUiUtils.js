@@ -49,6 +49,7 @@ export function severityBg(sev) {
 export function defaultAssignAction(conflict) {
   switch (conflict.type) {
     case "Understaffed Crew": return "assign_candidate";
+    case "Missing Staff": return "assign_candidate";
     case "Skill Mismatch": return "replace";
     default: return "assign_replacement";
   }
@@ -131,6 +132,8 @@ export function projected(conflict, resolved) {
   switch (conflict.type) {
     case "Understaffed Crew":
       return { metric: "Crew Coverage", before: "50%", after: resolved ? "100%" : "50%", unit: "" };
+    case "Missing Staff":
+      return { metric: "Slot Coverage", before: "0%", after: resolved ? "100%" : "0%", unit: "" };
     case "Overtime Breach": {
       const before = meta.totalHours ?? null;
       if (before === null) return { metric: "Weekly Hours", before: "—", after: "—" };

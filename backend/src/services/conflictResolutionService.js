@@ -118,6 +118,9 @@ export const ACTIONS_BY_TYPE = {
   "Overtime Breach":    ["auto_balance", "assign_replacement", "edit_shift", "override", "ignore"],
   "Understaffed Crew":  ["assign_candidate", "broadcast_shift", "manual_assignment", "ignore"],
   "Skill Mismatch":     ["replace", "swap_staff", "manual_assign", "ignore"],
+  // Missing Staff — an empty slot to fill. assign_candidate/manual_assignment
+  // slot in a chosen staff member for the month; ignore accepts the gap as-is.
+  "Missing Staff":      ["assign_candidate", "manual_assignment", "ignore"],
 };
 
 async function logHistory(conflict, action, { originalAssignment = "", newAssignment = "", resolvedBy = "", outcome = null }) {
@@ -418,6 +421,33 @@ async function resolveSkillMismatch(conflict, action, staffId) {
   return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: replacement.name };
 }
 
+// ── Missing Staff ─────────────────────────────────────────────────────────
+// An empty (or now-invalid) slot. Resolve by assigning a chosen staff member
+// into the slot for the whole month — the same month-wide slotMap write the
+// Monthly Schedule grid's "reassign slot" dropdown uses — which knocks the
+// rota back to draft for re-publishing. (Ignore/override are handled generically
+// in resolveConflict before this ever runs.)
+async function resolveMissingStaff(conflict, action, staffId) {
+  const meta = conflict.meta;
+  if (action !== "assign_candidate" && action !== "manual_assignment") {
+    throw new Error(`"${action}" isn't supported for Missing Staff.`);
+  }
+  if (!staffId) throw new Error("Pick a staff member for this action.");
+  const person = await Staff.findOne({ id: staffId }).lean();
+  if (!person) throw new Error("Staff member not found.");
+
+  const doc = await Roster.findOne({ year: meta.year, month: meta.month, role: meta.role });
+  if (!doc) throw new Error("That schedule no longer exists.");
+
+  doc.slotMap = { ...(doc.slotMap || {}), [meta.slot]: { staffId: person.id, name: person.name, phone: person.phone } };
+  doc.markModified("slotMap");
+  doc.status = "draft";
+  doc.publishedAt = null;
+  await doc.save();
+  emitUpdate("schedule:updated");
+  return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: person.name };
+}
+
 // ── Entry point ───────────────────────────────────────────────────────────
 export async function resolveConflict(conflict, action, { staffId, resolvedBy } = {}) {
   if (action === "view_details" || action === "edit_shift") {
@@ -444,6 +474,7 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
     case "Overtime Breach":    result = await resolveOvertimeBreach(conflict, action, staffId); break;
     case "Understaffed Crew":  result = await resolveUnderstaffedCrew(conflict, action, staffId); break;
     case "Skill Mismatch":     result = await resolveSkillMismatch(conflict, action, staffId); break;
+    case "Missing Staff":      result = await resolveMissingStaff(conflict, action, staffId); break;
     default: throw new Error(`Unknown conflict type "${conflict.type}".`);
   }
 
@@ -458,6 +489,7 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
   const staffTypeOverride =
     conflict.type === "Understaffed Crew" ? conflict.meta?.missingRole :
     conflict.type === "Skill Mismatch" ? conflict.meta?.role :
+    conflict.type === "Missing Staff" ? conflict.meta?.role :
     null;
 
   const outcome = await computeOutcome(conflict, result);

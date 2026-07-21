@@ -946,6 +946,8 @@ function DashboardTab({ goToConflicts }) {
    AUTO SCHEDULER (Ops Director) — generates the monthly rota via /api/rota
    ═══════════════════════════════ */
 const ROTA_MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+// Weekdays a weekend-working crew can be given off (Sat/Sun are always worked).
+const REST_WEEKDAYS = [[1,"Monday"],[2,"Tuesday"],[3,"Wednesday"],[4,"Thursday"],[5,"Friday"]];
 
 // Visible pipeline of what the backend is actually doing during generation —
 // reading staff + approved leave from MongoDB, applying the rotation rules.
@@ -1077,12 +1079,14 @@ function DirectorMonthlyTab({ goToConflicts }) {
   const [staffList,setStaffList] = useState([]);
   const [shiftOverride,setShiftOverride] = useState(null); // { date, slot } | null
   const [overrideStaffId,setOverrideStaffId] = useState("");
-  const [flagDraft,setFlagDraft] = useState(null); // conflict form draft, prefilled from the clicked cell, or null
   const [conflicts,setConflicts] = useState([]);
   const [conflictDrawer,setConflictDrawer] = useState(null); // conflict object shown in the schedule-side drawer, or null
   const [drawerRecs,setDrawerRecs] = useState([]);
   const [drawerLoading,setDrawerLoading] = useState(false);
   const [drawerResolving,setDrawerResolving] = useState(false);
+  const [restOpen,setRestOpen] = useState(false);              // Rest-day policy modal
+  const [restApplicable,setRestApplicable] = useState(null);   // policy currently governing this month
+  const [restDraft,setRestDraft] = useState({ effMonth: now.getMonth()+1, effYear: now.getFullYear(), weekdays:[1] });
 
   useEffect(() => {
     if (!conflictDrawer) { setDrawerRecs([]); return; }
@@ -1100,11 +1104,11 @@ function DirectorMonthlyTab({ goToConflicts }) {
   // automatically.
   const DRAWER_DEFAULT_ACTION = {
     "Double Booking": "auto_resolve", "Overtime Breach": "auto_balance",
-    "Understaffed Crew": "assign_candidate", "Skill Mismatch": "replace",
+    "Understaffed Crew": "assign_candidate", "Missing Staff": "assign_candidate",
   };
   async function resolveFromDrawer() {
     const action = DRAWER_DEFAULT_ACTION[conflictDrawer.type];
-    const needsStaff = ["Understaffed Crew", "Skill Mismatch"].includes(conflictDrawer.type);
+    const needsStaff = ["Understaffed Crew", "Missing Staff"].includes(conflictDrawer.type);
     const staffId = needsStaff ? drawerRecs[0]?.staffId : undefined;
     if (needsStaff && !staffId) { showToast("No qualified candidate available to auto-assign — resolve this one from Conflict Detection instead.", "error"); return; }
     setDrawerResolving(true);
@@ -1150,6 +1154,36 @@ function DirectorMonthlyTab({ goToConflicts }) {
     return () => socket.off("schedule:updated", load);
   }, [year,month]);
 
+  // Which weekend rest-day rule currently governs the month being viewed.
+  function loadRestPolicy() {
+    http.get(`/api/rota/rest-policy?year=${year}&month=${month}`)
+      .then(res => { if (res && !res.error) setRestApplicable(res.applicable || null); })
+      .catch(()=>{});
+  }
+  useEffect(loadRestPolicy, [year,month]);
+
+  // Seed the modal draft from whatever policy is in force (its chosen weekdays).
+  function openRestModal() {
+    setRestDraft({ effMonth: month, effYear: year, weekdays: restApplicable?.weekdays || [1] });
+    setRestOpen(true);
+  }
+  function toggleRestDay(weekday, on) {
+    setRestDraft(d=>{
+      const set = new Set(d.weekdays);
+      if (on) set.add(weekday); else set.delete(weekday);
+      return { ...d, weekdays: [...set].sort((a,b)=>a-b) };
+    });
+  }
+  async function saveRestPolicy() {
+    if (!restDraft.weekdays.length) { showToast("Pick at least one rest day.","error"); return; }
+    const effectiveFrom = `${restDraft.effYear}-${String(restDraft.effMonth).padStart(2,"0")}`;
+    const res = await http.put("/api/rota/rest-policy", { effectiveFrom, weekdays: restDraft.weekdays });
+    if (res?.error) { showToast(res.error,"error"); return; }
+    showToast(res.message || "Rest-day policy saved.","success");
+    setRestOpen(false);
+    loadRestPolicy();
+  }
+
   async function editCell(date, slot, current) {
     const next = CELL_CYCLE[(CELL_CYCLE.indexOf(current)+1)%CELL_CYCLE.length];
     const res = await http.put("/api/rota/cell", { year, month, role, date, slot, value: next });
@@ -1193,32 +1227,6 @@ function DirectorMonthlyTab({ goToConflicts }) {
     setShiftOverride(null); setOverrideStaffId("");
   }
 
-  // Jump from the schedule cell straight into logging a conflict for it,
-  // prefilled with the date/ambulance/role/staff already known from context —
-  // same underlying record as the Conflict Detection tab's manual form
-  // (POST /api/conflicts), just reached without switching tabs.
-  function openFlagConflict() {
-    if (!shiftOverride) return;
-    const { date, slot } = shiftOverride;
-    const staffName = rota?.slotMap?.[slot]?.name || "";
-    const amb = "AMB-0" + slot.slice(1);
-    setFlagDraft({ type: CONFLICT_TYPES[0], staff: staffName, shift1: `${amb} (${role}) on ${date}`, shift2: "", date, severity: "Medium" });
-    setShiftOverride(null); setOverrideStaffId("");
-  }
-
-  async function saveFlaggedConflict() {
-    if (!flagDraft?.staff || !flagDraft?.date) { showToast("Staff and date are required.", "error"); return; }
-    try {
-      const res = await http.post("/api/conflicts", flagDraft);
-      if (res?.error) { showToast(res.error, "error"); return; }
-      showToast("Conflict logged.", "success");
-      setFlagDraft(null);
-    } catch {
-      showToast("Couldn't reach the server — please try again.", "error");
-    }
-  }
-
-
   async function scanForConflicts() {
     setScanning(true);
     const res = await http.post("/api/conflicts/scan", { year, month });
@@ -1239,6 +1247,9 @@ function DirectorMonthlyTab({ goToConflicts }) {
   }
 
   const slots = Array.from({length:9},(_,i)=>"D"+(i+1));
+  // Slots are stored internally as D1–D9 for both roles, but the grid labels
+  // them per role: Drivers show D1…D9, Paramedics show P1…P9.
+  const slotLabel = (s) => (role === "Paramedic" ? "P" : "D") + s.slice(1);
   const rota = rotas?.[role]; // rota shown in the per-role grid view
   const existing = rotas ? Object.values(rotas).filter(Boolean) : [];
   const published = existing.length>0 && existing.every(r=>r.status==="published");
@@ -1247,8 +1258,8 @@ function DirectorMonthlyTab({ goToConflicts }) {
   // Shift-based conflicts (Double Booking overlap, Overtime Breach) have no
   // single roster slot to highlight, so they're left off the grid; they're
   // still fully visible in the Conflict Detection tab.
-  // Keyed by date -> slot, with a whole-month Skill Mismatch (no meta.date)
-  // applying to every date. Highest severity wins if more than one matches.
+  // Keyed by date -> slot, with a whole-month Missing Staff conflict (no
+  // meta.date) applying to every date. Highest severity wins if more than one matches.
   const conflictsByDateSlot = {};
   for (const c of conflicts) {
     if (c.status === "resolved" || !c.meta?.slot) continue;
@@ -1368,6 +1379,11 @@ function DirectorMonthlyTab({ goToConflicts }) {
                 style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer",opacity:scanning?0.6:1 }}>
                 {scanning?"Scanning…":"🔍 Scan for Conflicts"}
               </button>
+              <button onClick={openRestModal}
+                title={restApplicable?.labels?.length ? `Weekend crews currently rest: ${restApplicable.labels.join(", ")}` : "Set which days weekend crews get off"}
+                style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
+                🛌 Rest Days
+              </button>
               {view==="grid" && (
                 <>
                   <button onClick={()=>setEditMode(v=>!v)}
@@ -1385,6 +1401,13 @@ function DirectorMonthlyTab({ goToConflicts }) {
                 {published?"Published ✓":"🚀 Publish Schedule"}
               </button>
             </div>
+
+            {restApplicable && (
+              <div style={{ fontSize:11.5,color:C.muted,marginBottom:12 }}>
+                🛌 Weekend crews rest on: <strong style={{ color:C.sub }}>{(restApplicable.labels||[]).join(", ")}</strong>
+                {restApplicable.isDefault ? " (default rule)" : ` (custom, from ${restApplicable.effectiveFrom})`}
+              </div>
+            )}
 
             {/* ── Combined calendar: Drivers + Paramedics per ambulance, per day ── */}
             {view==="calendar" && (
@@ -1455,7 +1478,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
                     <th style={{ textAlign:"left",padding:"6px 8px",color:C.muted,fontSize:10.5,minWidth:86 }}>DATE</th>
                     {slots.map(s=>(
                       <th key={s} style={{ padding:"6px 4px",color:C.sub,fontSize:10.5,minWidth:72 }}>
-                        <div style={{ fontWeight:800 }}>{s}{s==="D9"&&<span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</div>
+                        <div style={{ fontWeight:800 }}>{slotLabel(s)}{s==="D9"&&<span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</div>
                         {editMode ? (
                           <select
                             value={rota.slotMap?.[s]?.staffId || ""}
@@ -1464,8 +1487,8 @@ function DirectorMonthlyTab({ goToConflicts }) {
                             style={{ fontSize:10,fontWeight:600,color:C.text,maxWidth:88,border:`1px solid ${C.border}`,borderRadius:4,padding:"2px 1px" }}
                           >
                             {!rota.slotMap?.[s] && <option value="">unassigned</option>}
-                            {staffList.map(p=>(
-                              <option key={p.id} value={p.id}>{p.name}{p.role!==role?` (${p.role})`:""}</option>
+                            {staffList.filter(p=>p.role===role).map(p=>(
+                              <option key={p.id} value={p.id}>{p.name}</option>
                             ))}
                           </select>
                         ) : (
@@ -1520,7 +1543,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
                 const sum = rota.summary?.[s]; if(!sum) return null;
                 return (
                   <div key={s} style={{ borderRadius:8,border:`1px solid ${C.border}`,padding:"8px 12px",minWidth:110 }}>
-                    <div style={{ fontSize:11,fontWeight:800,color:C.text }}>{rota.slotMap?.[s]?.name || s}</div>
+                    <div style={{ fontSize:11,fontWeight:800,color:C.text }}>{rota.slotMap?.[s]?.name || slotLabel(s)}</div>
                     <div style={{ fontSize:10.5,color:C.muted }}>
                       {sum.workingDays} work · {sum.offDays} off{sum.phDays?` · ${sum.phDays} PH`:""}{sum.leaveDays?` · ${sum.leaveDays} leave`:""}
                     </div>
@@ -1537,7 +1560,9 @@ function DirectorMonthlyTab({ goToConflicts }) {
       {/* Day detail — full crew list for the selected calendar day */}
       {view==="calendar" && selDay && rotas && (()=>{
         const { crews, onLeave } = crewsFor(selDay);
-        const skillMismatches = conflicts.filter(c => c.type==="Skill Mismatch" && c.status!=="resolved" && c.date===selDay);
+        // Missing Staff is a month-wide gap (an ambulance slot nobody fills),
+        // so surface any open ones for this month on every day's detail card.
+        const missingStaff = conflicts.filter(c => c.type==="Missing Staff" && c.status!=="resolved" && c.meta?.year===year && c.meta?.month===month);
         const d = new Date(selDay+"T00:00:00");
         return (
           <SCard title={`🚑 Crews on ${d.toLocaleDateString("en-SG",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}`} g={G.indigo}>
@@ -1568,91 +1593,84 @@ function DirectorMonthlyTab({ goToConflicts }) {
                 🌴 On approved leave: {onLeave.map(p=>`${p.name} (${p.role})${p.covered?" — covered":" — ⚠ uncovered"}`).join(", ")}
               </div>
             )}
-            {skillMismatches.length>0 && (
-              <div style={{ marginTop:12,fontSize:12,color:C.orange }}>
-                ⚠️ Skill Mismatch: {skillMismatches.map(c=>`${c.staff} (${c.shift2})`).join(", ")}
+            {missingStaff.length>0 && (
+              <div style={{ marginTop:12,fontSize:12,color:C.red }}>
+                ⚠️ Missing staff this month: {missingStaff.map(c=>`${c.ambulance} ${c.meta?.role||""} slot unassigned`).join(", ")}
               </div>
             )}
           </SCard>
         );
       })()}
 
-      {shiftOverride && (
+      {restOpen && (
         <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}>
-          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:380,boxShadow:shadowMd }}>
-            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:6 }}>One-off Shift</div>
-            <div style={{ fontSize:12.5,color:C.muted,marginBottom:16 }}>
-              {shiftOverride.slot} ({role}) on {shiftOverride.date} only — doesn't touch any other day or the usual slot assignment.
+          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:460,maxWidth:"92vw",boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:6 }}>🛌 Weekend Rest Days</div>
+            <div style={{ fontSize:12.5,color:C.muted,marginBottom:18,lineHeight:1.5 }}>
+              After a crew works a weekend (Sat + Sun), tick the weekdays they get off the
+              following week. The rule applies from the chosen month onwards and stays until
+              you change it again. Regenerate an affected month to apply it.
             </div>
-            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Assign staff member</label>
-            <select value={overrideStaffId} onChange={e=>setOverrideStaffId(e.target.value)} style={{ ...inp,width:"100%",boxSizing:"border-box",marginBottom:16 }}>
-              <option value="">— none —</option>
-              {staffList.map(p=><option key={p.id} value={p.id}>{p.name}{p.role!==role?` (${p.role})`:""}</option>)}
-            </select>
-            <div style={{ display:"flex",gap:10,justifyContent:"space-between",marginBottom:4 }}>
-              <button onClick={openFlagConflict} style={{ padding:"9px 14px",borderRadius:8,background:C.orange+"18",border:`1px solid ${C.orange}`,color:C.orange,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
-                🚩 Flag as Conflict
+
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:6 }}>Apply from</label>
+            <div style={{ display:"flex",gap:10,marginBottom:18 }}>
+              <select value={restDraft.effMonth} onChange={e=>setRestDraft(d=>({...d,effMonth:+e.target.value}))} style={{ ...inp,flex:2 }}>
+                {ROTA_MONTHS.map((m,i)=><option key={m} value={i+1}>{m}</option>)}
+              </select>
+              <select value={restDraft.effYear} onChange={e=>setRestDraft(d=>({...d,effYear:+e.target.value}))} style={{ ...inp,flex:1 }}>
+                {[year-1,year,year+1].filter((v,i,a)=>a.indexOf(v)===i).map(y=><option key={y} value={y}>{y}</option>)}
+              </select>
+            </div>
+
+            <div style={{ fontSize:11.5,fontWeight:700,color:C.sub,marginBottom:8 }}>Rest days</div>
+            <div style={{ display:"flex",flexWrap:"wrap",gap:14,marginBottom:16 }}>
+              {REST_WEEKDAYS.map(([wd,label])=>(
+                <label key={wd} style={{ display:"flex",alignItems:"center",gap:7,fontSize:12.5,color:C.text,cursor:"pointer" }}>
+                  <input type="checkbox" checked={restDraft.weekdays.includes(wd)} onChange={e=>toggleRestDay(wd,e.target.checked)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+
+            <div style={{ fontSize:11.5,color:C.muted,background:"#f9fafb",border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",marginBottom:18 }}>
+              Selected rest days: <strong style={{ color:C.sub }}>{
+                restDraft.weekdays.map(w=>REST_WEEKDAYS.find(([n])=>n===w)[1]).join(", ") || "none — pick at least one"
+              }</strong>
+            </div>
+
+            <div style={{ display:"flex",gap:10,justifyContent:"flex-end" }}>
+              <button onClick={()=>setRestOpen(false)} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                Cancel
               </button>
-              <div style={{ display:"flex",gap:10 }}>
-                <button onClick={clearShift} style={{ padding:"9px 16px",borderRadius:8,background:C.red+"18",border:`1px solid ${C.red}`,color:C.red,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
-                  Clear
-                </button>
-                <button onClick={()=>{ setShiftOverride(null); setOverrideStaffId(""); }} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
-                  Cancel
-                </button>
-                <button onClick={assignShift} disabled={!overrideStaffId} style={{ padding:"9px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:overrideStaffId?"pointer":"default",opacity:overrideStaffId?1:0.5 }}>
-                  Assign
-                </button>
-              </div>
+              <button onClick={saveRestPolicy} style={{ padding:"9px 18px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
+                Save Policy
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {flagDraft && (
+      {shiftOverride && (
         <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100 }}>
-          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:420,boxShadow:shadowMd }}>
-            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:16 }}>🚩 Flag as Conflict</div>
-            <div style={{ display:"flex",flexDirection:"column",gap:12 }}>
-              <div>
-                <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Type</label>
-                <select value={flagDraft.type} onChange={e=>setFlagDraft(d=>({...d,type:e.target.value}))} style={{ ...inp,width:"100%" }}>
-                  {CONFLICT_TYPES.map(t=><option key={t}>{t}</option>)}
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Staff / Unit</label>
-                <input value={flagDraft.staff} onChange={e=>setFlagDraft(d=>({...d,staff:e.target.value}))} style={{ ...inp,width:"100%" }} />
-              </div>
-              <div style={{ display:"flex",gap:10 }}>
-                <div style={{ flex:1 }}>
-                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{CONFLICT_FIELD_META[flagDraft.type].label1}</label>
-                  <input value={flagDraft.shift1} onChange={e=>setFlagDraft(d=>({...d,shift1:e.target.value}))} placeholder={CONFLICT_FIELD_META[flagDraft.type].ph1} style={{ ...inp,width:"100%" }} />
-                </div>
-                <div style={{ flex:1 }}>
-                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>{CONFLICT_FIELD_META[flagDraft.type].label2}</label>
-                  <input value={flagDraft.shift2} onChange={e=>setFlagDraft(d=>({...d,shift2:e.target.value}))} placeholder={CONFLICT_FIELD_META[flagDraft.type].ph2} style={{ ...inp,width:"100%" }} />
-                </div>
-              </div>
-              <div style={{ display:"flex",gap:10 }}>
-                <div style={{ flex:1 }}>
-                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Date</label>
-                  <input type="date" value={flagDraft.date} onChange={e=>setFlagDraft(d=>({...d,date:e.target.value}))} style={{ ...inp,width:"100%" }} />
-                </div>
-                <div style={{ flex:1 }}>
-                  <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Severity</label>
-                  <select value={flagDraft.severity} onChange={e=>setFlagDraft(d=>({...d,severity:e.target.value}))} style={{ ...inp,width:"100%" }}>
-                    <option>High</option><option>Medium</option><option>Low</option>
-                  </select>
-                </div>
-              </div>
+          <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:380,boxShadow:shadowMd }}>
+            <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:6 }}>One-off Shift</div>
+            <div style={{ fontSize:12.5,color:C.muted,marginBottom:16 }}>
+              {slotLabel(shiftOverride.slot)} ({role}) on {shiftOverride.date} only — doesn't touch any other day or the usual slot assignment.
             </div>
-            <div style={{ display:"flex",gap:10,justifyContent:"flex-end",marginTop:20 }}>
-              <button onClick={()=>setFlagDraft(null)} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Assign staff member</label>
+            <select value={overrideStaffId} onChange={e=>setOverrideStaffId(e.target.value)} style={{ ...inp,width:"100%",boxSizing:"border-box",marginBottom:16 }}>
+              <option value="">— none —</option>
+              {staffList.filter(p=>p.role===role).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <div style={{ display:"flex",gap:10,justifyContent:"flex-end",marginBottom:4 }}>
+              <button onClick={clearShift} style={{ padding:"9px 16px",borderRadius:8,background:C.red+"18",border:`1px solid ${C.red}`,color:C.red,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
+                Clear
+              </button>
+              <button onClick={()=>{ setShiftOverride(null); setOverrideStaffId(""); }} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
                 Cancel
               </button>
-              <button onClick={saveFlaggedConflict} style={{ padding:"9px 16px",borderRadius:8,background:C.orange,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
-                Log Conflict
+              <button onClick={assignShift} disabled={!overrideStaffId} style={{ padding:"9px 16px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:overrideStaffId?"pointer":"default",opacity:overrideStaffId?1:0.5 }}>
+                Assign
               </button>
             </div>
           </div>
@@ -1730,20 +1748,7 @@ function LeaveTab() {
   return <LeaveManagement />;
 }
 
-const CONFLICT_TYPES = ["Double Booking", "Overtime Breach", "Understaffed Crew", "Skill Mismatch"];
 const SEVERITY_COLOR  = { High: "#dc2626", Medium: "#ea580c", Low: "#d97706" };
-const BLANK_CONFLICT  = { type: CONFLICT_TYPES[0], staff: "", shift1: "", shift2: "", date: "", severity: "High" };
-
-// The two free-text detail fields (stored as shift1/shift2) mean something
-// different per conflict type — only Double Booking is actually comparing
-// two shifts. Labels/placeholders adapt so the form reads naturally
-// regardless of type; the underlying fields stay the same.
-const CONFLICT_FIELD_META = {
-  "Double Booking":     { label1: "Shift 1",           ph1: "AMB-01 08:00–20:00", label2: "Shift 2",       ph2: "AMB-03 07:00–19:00" },
-  "Overtime Breach":    { label1: "Scheduled Shift",    ph1: "AMB-02 07:00–19:00", label2: "Overtime",      ph2: "Extended +2hrs" },
-  "Understaffed Crew":  { label1: "Shift",              ph1: "06:00–18:00",        label2: "Missing Role",  ph2: "Missing medic" },
-  "Skill Mismatch":     { label1: "Assigned Slot",      ph1: "AMB-04 driver slot", label2: "Requirement",   ph2: "Req. paramedic" },
-};
 
 
 const PATTERN_DAYS = [

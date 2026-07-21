@@ -42,7 +42,7 @@ export default function ScheduleValidationDialog({ open, year, month, onClose, o
   function publishAnyway() {
     if (!confirm(
       "Publish despite failing validation checks?\n\nStaff will see a schedule with unresolved issues " +
-      "(e.g. an unassigned slot, a certification mismatch, or an overtime breach). This will be logged as an override."
+      "(e.g. an unassigned slot, a leave clash, or an overtime breach). This will be logged as an override."
     )) return;
     doPublish(true);
   }
