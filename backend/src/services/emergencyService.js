@@ -3,10 +3,27 @@
 // Understaffed Crew conflict's "Broadcast Shift" resolution action reuses
 // this exact function, not a copy of it).
 import Staff from "../models/Staff.js";
+import Availability from "../models/Availability.js";
 import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import { sendText, notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { isAlreadyScheduled } from "./scheduleService.js";
+
+// Part-timers have no recurring `pattern`, so unlike full-timers they're
+// never automatically "on the roster" — an emergency broadcast may only
+// reach one if the Director has approved their availability for this exact
+// date (see models/Availability.js + the "Set Availability" WhatsApp Flow).
+// Full-timers skip this check entirely, same eligibility as before this
+// feature existed.
+async function isEligiblePartTimer(staffId, date) {
+  const match = await Availability.findOne({ staffId, status: "approved", dates: date }).lean();
+  return Boolean(match);
+}
+
+async function passesAvailabilityGate(staffMember, date) {
+  if (staffMember.employmentType !== "part-time") return true;
+  return isEligiblePartTimer(staffMember.id, date);
+}
 
 const CLAIM_WINDOW_MS = 10 * 60 * 1000;
 
@@ -53,15 +70,19 @@ export async function createEmergencyBroadcast({ date, start, end, ambulance, ro
     if (await isAlreadyScheduled(target.id, date)) {
       throw new Error(`${target.name} is already scheduled on ${date} — pick another date or staff member.`);
     }
+    if (!(await passesAvailabilityGate(target, date))) {
+      throw new Error(`${target.name} is a part-timer with no approved availability on ${date} — pick another date or staff member.`);
+    }
     eligible = [target];
   } else {
     for (const s of allStaff) {
       if (role && s.role.toLowerCase() !== role.toLowerCase()) continue;
       if (await isAlreadyScheduled(s.id, date))                continue;
+      if (!(await passesAvailabilityGate(s, date)))             continue;
       eligible.push(s);
     }
     if (eligible.length === 0) {
-      throw new Error("No eligible staff found — everyone matching that role is already scheduled that day.");
+      throw new Error("No eligible staff found — everyone matching that role is already scheduled that day, or (for part-timers) hasn't been approved as available.");
     }
   }
 

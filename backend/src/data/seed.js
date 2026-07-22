@@ -44,6 +44,15 @@ const SEED_STAFF = [
   { id: "S-017", name: "Vikram Pillai",  phone: "6591234517", role: "Driver",    pattern: DEFAULT_PATTERN },
   { id: "S-018", name: "Terry Chua",     phone: "6591234518", role: "Driver",    pattern: DEFAULT_PATTERN },
   { id: "S-019", name: "Hafiz Rahman",   phone: "6591234519", role: "Driver",    pattern: DEFAULT_PATTERN },
+  // Part-time Drivers (3) — no recurring `pattern`: they only work days the
+  // Director has approved via their submitted WhatsApp availability (see
+  // models/Availability.js), so emergencyService gates broadcasts to them on
+  // that instead of assuming they're always on shift like full-timers.
+  // Tan and Daniel's numbers are placeholders — replace with their real
+  // WhatsApp numbers before relying on the availability flow for them.
+  { id: "S-020", name: "Parinitha", phone: "6588094195", role: "Driver", pattern: null, employmentType: "part-time" },
+  { id: "S-021", name: "Tan",       phone: "6588094196", role: "Driver", pattern: null, employmentType: "part-time" },
+  { id: "S-022", name: "Daniel",    phone: "6588094197", role: "Driver", pattern: null, employmentType: "part-time" },
 ];
 
 export async function seedIfEmpty() {
