@@ -9,6 +9,7 @@ const staffFields = {
   name:  { required: true, type: "string", minLength: 2 },
   phone: { required: true, type: "string", minLength: 8 },
   role:  { required: true, enum: ["Paramedic", "Driver", "EMT"] },
+  employmentType: { required: false, enum: ["full-time", "part-time"] },
 };
 
 // Both portals read the staff directory (the Director manages it; staff

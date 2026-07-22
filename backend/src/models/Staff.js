@@ -9,6 +9,11 @@ const staffSchema = new mongoose.Schema({
   phone:   { type: String, required: true, index: true }, // looked up on every inbound WhatsApp message
   role:    { type: String, required: true },
   pattern: { type: mongoose.Schema.Types.Mixed, default: null },
+  // Part-timers have no recurring `pattern` — they only work days the
+  // Director has approved via their submitted Availability (see
+  // models/Availability.js), so emergency broadcasts must check that
+  // instead of assuming they're always eligible like full-timers.
+  employmentType: { type: String, enum: ["full-time", "part-time"], default: "full-time", index: true },
 });
 
 export default mongoose.model("Staff", staffSchema);

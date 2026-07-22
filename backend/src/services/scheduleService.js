@@ -2,6 +2,7 @@ import Staff from "../models/Staff.js";
 import Shift from "../models/Shift.js";
 import Meta from "../models/Meta.js";
 import Conflict from "../models/Conflict.js";
+import Session from "../models/Session.js";
 import { sendText, notifyDirector } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { detectRosterConflicts } from "./rotaConflictService.js";
@@ -11,7 +12,7 @@ import { detectRosterConflicts } from "./rotaConflictService.js";
 // the upcoming week's real dates and sent automatically, every week.
 
 const WEEKDAYS       = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const WEEKDAY_LABELS = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+export const WEEKDAY_LABELS = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 
 export function getUpcomingWeekDates(fromDate = new Date()) {
   const d = new Date(fromDate);
@@ -71,6 +72,57 @@ export async function runWeeklyScheduleRelease() {
 
   await detectConflicts().catch((err) => console.error("❌ conflict scan error:", err.message));
   return { message: `Weekly schedule auto-sent to ${notified} staff.`, weekStart, notified };
+}
+
+// Shared between the weekly auto-request below and botService.js's manual
+// "availability" self-service trigger — one prompt template regardless of
+// which one started the conversation.
+export function buildAvailabilityPrompt(weekDates) {
+  const lines = weekDates.map(({ weekday, date }) => `• *${WEEKDAY_LABELS[weekday]}* (${date})`);
+  return (
+    `📅 *Which days can you work the week of ${weekDates[0].date} to ${weekDates[6].date}?*\n\n` +
+    `${lines.join("\n")}\n\n` +
+    `Reply with the day(s), e.g. *Mon, Wed, Fri* — or *all* for every day, or *none* if you can't work at all that week.`
+  );
+}
+
+// Part-timers have no recurring `pattern`, so unlike the full-time release
+// above there's nothing to auto-project — instead, once a week, every
+// part-timer gets asked directly which days they can work. Their reply is
+// handled by botService.js's AVAILABILITY_STEPS (same Session mechanism the
+// leave flow uses, just a different `flow`), and lands as a pending
+// Availability record for the Director to approve.
+export async function requestWeeklyAvailability() {
+  const weekDates = getUpcomingWeekDates();
+  const weekStart = weekDates[0].date;
+
+  const meta = await Meta.findOne({ key: "lastAvailabilityRequestWeekStart" });
+  if (meta?.value === weekStart) {
+    return { message: "Already requested for this week.", weekStart, requested: 0 };
+  }
+
+  let requested = 0;
+  const partTimers = await Staff.find({ employmentType: "part-time" }).lean();
+  for (const person of partTimers) {
+    // Overwrites any stale/abandoned session for this phone rather than
+    // skipping it — a part-timer who never finished last week's prompt
+    // shouldn't block this week's from ever being asked.
+    await Session.findOneAndUpdate(
+      { phone: person.phone },
+      { phone: person.phone, step: 0, flow: "availability", data: { weekDates } },
+      { upsert: true }
+    );
+    await sendText(person.phone, buildAvailabilityPrompt(weekDates));
+    requested++;
+  }
+
+  await Meta.findOneAndUpdate(
+    { key: "lastAvailabilityRequestWeekStart" },
+    { key: "lastAvailabilityRequestWeekStart", value: weekStart },
+    { upsert: true }
+  );
+
+  return { message: `Availability requested from ${requested} part-timer(s).`, weekStart, requested };
 }
 
 // Basic double-booking guard — used by the SOS broadcast eligibility filter.
@@ -309,6 +361,7 @@ export function startBackgroundJobs() {
     const now = new Date();
     if (now.getDay() === 0 && now.getHours() >= 18) { // Sunday evening
       runWeeklyScheduleRelease().catch((err) => console.error("❌ weekly release error:", err.message));
+      requestWeeklyAvailability().catch((err) => console.error("❌ weekly availability request error:", err.message));
     }
   }, WEEKLY_RELEASE_CHECK_MS);
 

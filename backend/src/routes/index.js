@@ -5,6 +5,7 @@ import healthRoutes from "./healthRoutes.js";
 import webhookRoutes from "./webhookRoutes.js";
 import authRoutes from "./authRoutes.js";
 import leaveRoutes from "./leaveRoutes.js";
+import availabilityRoutes from "./availabilityRoutes.js";
 import leaveTypeRoutes from "./leaveTypeRoutes.js";
 import staffRoutes from "./staffRoutes.js";
 import shiftRoutes from "./shiftRoutes.js";
@@ -46,6 +47,7 @@ export function mountRoutes(app) {
 
   app.use("/api/auth", authRoutes);
   app.use("/api/leave", leaveRoutes);
+  app.use("/api/availability", availabilityRoutes);
   app.use("/api/leave-types", leaveTypeRoutes);
   app.use("/api/staff", staffRoutes);
   app.use("/api/shifts", shiftRoutes);

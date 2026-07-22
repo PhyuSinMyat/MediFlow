@@ -6,8 +6,9 @@ import Session from "../models/Session.js";
 import SessionHistory from "../models/SessionHistory.js";
 import Roster from "../models/Roster.js";
 import { sendText, sendTemplate, notifyDirector } from "./whatsappService.js";
+import { submitAvailability } from "../controllers/availabilityController.js";
 import { emitUpdate } from "./realtimeService.js";
-import { triggerConflictRescan } from "./scheduleService.js";
+import { triggerConflictRescan, getUpcomingWeekDates, buildAvailabilityPrompt, WEEKDAY_LABELS } from "./scheduleService.js";
 import { calculateFullSummary } from "./rotaService.js";
 import { storeLeaveDocument } from "./mediaService.js";
 import { verifyMedicalCertificate } from "./mcVerificationService.js";
@@ -38,10 +39,13 @@ async function resolveLeaveType(input) {
   return match ? match.name : null;
 }
 
-// Most steps' `ask` is a plain string; the leaveType step's is a function
-// (its prompt lists the live leave-type catalog) — this resolves either.
-async function stepAsk(stepConf) {
-  return typeof stepConf.ask === "function" ? await stepConf.ask() : stepConf.ask;
+// Most steps' `ask` is a plain string; some are a function instead — the
+// leaveType step's reads the live leave-type catalog (no `data` needed), the
+// availability step's builds the prompt from *this session's* week dates
+// (`data` needed) — this resolves either, passing `data` through regardless
+// of whether a given step's function actually uses it.
+async function stepAsk(stepConf, data) {
+  return typeof stepConf.ask === "function" ? await stepConf.ask(data) : stepConf.ask;
 }
 
 async function leaveTypePrompt() {
@@ -135,6 +139,57 @@ export const STEPS = [
   },
 ];
 
+const DAY_ALIASES = {
+  mon: "mon", monday: "mon",
+  tue: "tue", tues: "tue", tuesday: "tue",
+  wed: "wed", weds: "wed", wednesday: "wed",
+  thu: "thu", thur: "thu", thurs: "thu", thursday: "thu",
+  fri: "fri", friday: "fri",
+  sat: "sat", saturday: "sat",
+  sun: "sun", sunday: "sun",
+};
+const ALL_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+// Free-text day names → weekday abbreviations, e.g. "Mon, Wed, Fri" or
+// "monday and thursday" → ["mon","wed","fri"]/["mon","thu"]. "all"/"every
+// day" is a shortcut for the full week — handled separately from the
+// word-by-word match since neither word is itself a day name.
+function parseDayNames(text) {
+  const lower = String(text).toLowerCase();
+  if (/\ball\b|every ?day/.test(lower)) return [...ALL_WEEKDAYS];
+
+  const found = new Set();
+  for (const token of lower.match(/[a-z]+/g) || []) {
+    const day = DAY_ALIASES[token];
+    if (day) found.add(day);
+  }
+  // Preserve week order (Mon→Sun) regardless of the order they were typed in.
+  return ALL_WEEKDAYS.filter((d) => found.has(d));
+}
+
+// Single-step flow (vs. leave's multi-step one) — the part-timer just
+// answers "which days", triggered either by them typing *availability*
+// themselves or by the weekly auto-request (scheduleService.js's
+// requestWeeklyAvailability). `ask` needs `data.weekDates` (the specific
+// week this session is asking about), set when the session is created.
+export const AVAILABILITY_STEPS = [
+  {
+    field: "days",
+    ask: (data) => buildAvailabilityPrompt(data.weekDates),
+    validate(v) {
+      const trimmed = v.trim().toLowerCase();
+      if (trimmed === "none" || trimmed === "not available") return null;
+      if (!parseDayNames(v).length)
+        return "Please reply with the day(s) you can work, e.g. *Mon, Wed, Fri* — or *all* for every day, or *none* if you can't work at all that week.";
+      return null;
+    },
+    clean(v) {
+      const trimmed = v.trim().toLowerCase();
+      return trimmed === "none" || trimmed === "not available" ? [] : parseDayNames(v);
+    },
+  },
+];
+
 // Downloads the media from WhatsApp, uploads it to Cloudinary, and runs the
 // AI sanity-check — never throws: any failure at any stage degrades to the
 // same placeholder behavior the bot had before this pipeline existed, so a
@@ -155,6 +210,7 @@ async function processMcUpload(media) {
 
 const LABELS = {
   leaveDates: "Date(s)", ambulance: "Ambulance", leaveType: "Leave Type", mcDocument: "Document",
+  days: "Day(s)",
 };
 
 // Moves a phone's in-progress session into permanent history instead of
@@ -319,20 +375,33 @@ export async function handleMessage(phone, text, media) {
   }
 
   if (session) {
-    if (lower === "leave") {
-      const currentStep = STEPS[session.step];
+    const stepsArr    = session.flow === "availability" ? AVAILABILITY_STEPS : STEPS;
+    const sessionNoun = session.flow === "availability" ? "availability check-in" : "leave application";
+
+    if (lower === "leave" || lower === "availability") {
+      // Typing the OTHER flow's command while one is already active — same
+      // "finish or cancel first" gate regardless of which is running.
+      if (lower !== session.flow) {
+        await sendText(phone,
+          `📌 You have an active ${sessionNoun} in progress. ` +
+          "Please finish or type *cancel* to stop it first."
+        );
+        return;
+      }
+      // Typing the SAME flow's command re-shows the current question.
+      const currentStep = stepsArr[session.step];
       await sendText(phone,
-        "📌 You already have an active leave application in progress. " +
+        `📌 You already have an active ${sessionNoun} in progress. ` +
         "Please answer the current question below, or type *cancel* to start over.\n\n" +
-        (currentStep ? await stepAsk(currentStep) : "Type *cancel* to restart.")
+        (currentStep ? await stepAsk(currentStep, session.data) : "Type *cancel* to restart.")
       );
       return;
     }
     if (lower === "cancel") {
       await archiveSession(phone, "cancelled");
       await sendText(phone,
-        "✅ Your current leave application has been cancelled. " +
-        "Type *leave* when you're ready to start again."
+        `✅ Your current ${sessionNoun} has been cancelled. ` +
+        "Type *leave* or *availability* when you're ready to start again."
       );
       return;
     }
@@ -340,6 +409,24 @@ export async function handleMessage(phone, text, media) {
 
   // ── No active session ──
   if (!session) {
+    if (lower === "availability") {
+      const person = await findStaffByPhone(phone);
+      if (!person) {
+        await sendText(phone,
+          "We couldn't find a staff record for this WhatsApp number.\n\n" +
+          "Please contact the Operations Director to be added to the staff directory first."
+        );
+        return;
+      }
+      if (person.employmentType !== "part-time") {
+        await sendText(phone, "ℹ️ Setting availability is only for part-time staff — your shifts already follow your regular schedule.");
+        return;
+      }
+      const weekDates = getUpcomingWeekDates();
+      await Session.create({ phone, step: 0, flow: "availability", data: { weekDates } });
+      await sendText(phone, buildAvailabilityPrompt(weekDates));
+      return;
+    }
     if (lower === "leave") {
       const person = await findStaffByPhone(phone);
       if (!person) {
@@ -347,6 +434,14 @@ export async function handleMessage(phone, text, media) {
           "We couldn't find a staff record for this WhatsApp number, so we can't start a leave application.\n\n" +
           "Please contact the Operations Director to be added to the staff directory first."
         );
+        return;
+      }
+      // Part-timers have no fixed schedule to take leave FROM — their
+      // Availability submissions (which days they're working) already are
+      // the mechanism for saying "not available", so a separate leave
+      // request doesn't apply to them.
+      if (person.employmentType === "part-time") {
+        await sendText(phone, "ℹ️ Leave requests are for full-time staff. As a part-timer, just leave a day off your *availability* instead of applying for leave.");
         return;
       }
       await Session.create({ phone, step: 0, data: { fullName: person.name, role: person.role } });
@@ -358,27 +453,31 @@ export async function handleMessage(phone, text, media) {
       );
       await sendText(phone, await stepAsk(STEPS[0]));
     } else {
+      const person = await findStaffByPhone(phone);
+      const commandLine = person?.employmentType === "part-time"
+        ? "Type *availability* to set the days you can work."
+        : "Type *leave* to apply for leave.";
       await sendText(phone,
-        "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" +
-        "Type *leave* to apply for leave."
+        "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" + commandLine
       );
     }
     return;
   }
 
-  const { step, data } = session;
-  const stepConf = STEPS[step];
+  const { step, data, flow } = session;
+  const stepsArr = flow === "availability" ? AVAILABILITY_STEPS : STEPS;
+  const stepConf = stepsArr[step];
 
   if (!stepConf) {
     await archiveSession(phone, "expired");
-    await sendText(phone, "Session expired. Type *leave* to start again.");
+    await sendText(phone, "Session expired. Type *leave* or *availability* to start again.");
     return;
   }
 
   // ── Validate reply ── (may be async — e.g. fullName checks the Staff schedule)
   const error = stepConf.validate ? await stepConf.validate(text, data, media) : null;
   if (error) {
-    await sendText(phone, `❌ ${error}\n\n${await stepAsk(stepConf)}`);
+    await sendText(phone, `❌ ${error}\n\n${await stepAsk(stepConf, data)}`);
     return;
   }
 
@@ -398,6 +497,9 @@ export async function handleMessage(phone, text, media) {
   if (stepConf.field === "mcDocument" && data.mcVerification) {
     const verdictText = { verified: "✅ looks valid", flagged: "⚠️ flagged for director review", unverified: "📥 received (unverified)" }[data.mcVerification.status];
     await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${verdictText}`);
+  } else if (stepConf.field === "days") {
+    const displayValue = cleaned.length ? cleaned.map((d) => WEEKDAY_LABELS[d]).join(", ") : "None";
+    await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${displayValue}`);
   } else {
     await sendText(phone, `✅ *${LABELS[stepConf.field]}:* ${cleaned}`);
   }
@@ -423,8 +525,37 @@ export async function handleMessage(phone, text, media) {
   session.step += 1;
   await session.save();
 
-  if (session.step < STEPS.length) {
-    await sendText(phone, await stepAsk(STEPS[session.step]));
+  if (session.step < stepsArr.length) {
+    await sendText(phone, await stepAsk(stepsArr[session.step], data));
+    return;
+  }
+
+  // ── All steps done — submit (availability has no entitlement check like
+  // leave does below, so it submits immediately) ──
+  if (flow === "availability") {
+    await archiveSession(phone, "completed");
+
+    const days = Array.isArray(data.days) ? data.days : [];
+    if (!days.length) {
+      await sendText(phone, "👍 No worries — noted that you're not available this week. Type *availability* anytime if that changes.");
+      return;
+    }
+
+    const dates = (data.weekDates || []).filter((wd) => days.includes(wd.weekday)).map((wd) => wd.date);
+    const person = await findStaffByPhone(phone);
+    if (!person) {
+      console.error(`❌ Availability completion: no Staff record found for ${phone} — record not created.`);
+      return;
+    }
+    const record = await submitAvailability({ staff: person, dates });
+
+    await sendText(phone,
+      `📅 *Availability Submitted!*\n\n` +
+      `• *Day(s):*    ${dates.join(", ")}\n` +
+      `• *Reference:* ${record.id}\n\n` +
+      `Sent to the *Operations Director* for approval.\n` +
+      `You'll get a WhatsApp notification once it's reviewed. 🙏`
+    );
     return;
   }
 

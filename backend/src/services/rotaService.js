@@ -581,19 +581,23 @@ export async function getMyMonth({ staffId, year, month }) {
   if (!rota) return { error: "Schedule not published yet", code: 403 };
 
   const mySlotEntry = Object.entries(rota.slotMap || {}).find(([, v]) => v.staffId === staffId);
-  if (!mySlotEntry) return { error: "You are not assigned in this month's rota", code: 404 };
-  const [mySlot] = mySlotEntry;
-  const slotNum = Number(mySlot.slice(1));
+  // Part-timers (and anyone else with no permanent D-slot — they're excluded
+  // from buildSlotMap's first-9-by-id fill) have no mySlotEntry — that's
+  // expected, not an error: their schedule is built entirely from
+  // substitute coverage (row.subs) and accepted emergency shifts below,
+  // rather than a fixed slot's own "W"/"OFF" pattern.
+  const mySlot   = mySlotEntry?.[0] ?? null;
+  const slotNum  = mySlot ? Number(mySlot.slice(1)) : null;
 
   // Paired crew member: same slot in the other role's published rota
   const partnerRole = person.role === "Driver" ? "Paramedic" : "Driver";
   const partnerRota = await Roster.findOne({ year, month, role: partnerRole, status: "published" }).lean();
-  const partner = partnerRota?.slotMap?.[mySlot]
+  const partner = mySlot && partnerRota?.slotMap?.[mySlot]
     ? { name: partnerRota.slotMap[mySlot].name, role: partnerRole }
     : null;
 
   const days = rota.roster.map((row) => {
-    const value = row[mySlot];
+    const value = mySlot ? row[mySlot] : undefined;
     const base = { date: row.date, day: row.day };
     if (value === "W") {
       return { ...base, status: "work", shift: shiftForDate(row.date), ambulance: ambulanceForSlot(slotNum), partner };
@@ -643,7 +647,7 @@ export async function getMyMonth({ staffId, year, month }) {
 
   return {
     year, month, role: person.role, slot: mySlot,
-    ambulance: ambulanceForSlot(slotNum), partner, days: daysWithEmergency,
+    ambulance: mySlot ? ambulanceForSlot(slotNum) : null, partner, days: daysWithEmergency,
     publishedAt: rota.publishedAt,
   };
 }

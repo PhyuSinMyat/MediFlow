@@ -2,7 +2,10 @@ import jwt from "jsonwebtoken";
 
 // Read at call time, not module-load time — same dotenv/ESM-ordering reason
 // as db.js: imports evaluate before dotenv.config() runs in the entry file.
-function getSecret() {
+// Exported so other short-lived-token use cases (e.g. availabilityLinkService's
+// no-login "Set Availability" link) sign with the exact same secret/fallback
+// without duplicating this constant.
+export function getSecret() {
   return process.env.JWT_SECRET || "efar-dev-secret-change-in-production";
 }
 
