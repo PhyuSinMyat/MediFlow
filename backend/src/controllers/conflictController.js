@@ -13,10 +13,8 @@ import { computeSla } from "../services/conflictSlaService.js";
 
 // Which meta field holds this conflict's staff-member ROLE (Driver/
 // Paramedic/EMT) — varies by type since each hazard class's meta shape is
-// different (see rotaConflictService.js/scheduleService.js). Skill Mismatch
-// deliberately has no entry here: meta.role there is the SLOT's expected
-// role, not the person's actual one (that's the whole mismatch) — its real
-// staff type has to come from the Staff lookup below instead.
+// different (see rotaConflictService.js/scheduleService.js). A type with no
+// entry here falls back to a Staff lookup by name instead (see below).
 const STAFF_TYPE_META_FIELD = {
   "Double Booking": "role",
   "Understaffed Crew": "presentRole",

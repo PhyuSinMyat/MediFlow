@@ -24,10 +24,6 @@ const ROOT_CAUSE_HEADLINE = {
     meta?.patternBased
       ? "This staff member's recurring weekly pattern (set in Employee Database) already exceeds the weekly hour limit, before any real shifts are even scheduled."
       : "This staff member's actual scheduled hours for the week exceed the safe weekly limit.",
-  "Skill Mismatch": (meta) =>
-    meta?.date
-      ? "A one-off shift override assigned this staff member to a slot for a role that doesn't match their staff record."
-      : "This staff member is slotted into the Monthly Schedule for a role that doesn't match their actual staff record.",
 };
 
 // Business-language "why did this happen" — a headline (from the map above,
@@ -68,8 +64,6 @@ const SERVICE_IMPACT = {
     meta?.over
       ? `${c.staff} is projected ${Math.round(meta.over * 10) / 10}h beyond the safe weekly limit — fatigue risk increases the chance of an error or missed callout.`
       : `${c.staff} is projected to work beyond the safe weekly limit — fatigue risk increases the chance of an error or missed callout.`,
-  "Skill Mismatch": (c, meta) =>
-    `${c.ambulance || "This"}${meta?.role ? ` ${meta.role}` : ""} slot is held by someone whose registered role doesn't match — a genuine emergency may reveal they aren't the right role for this duty.`,
 };
 
 // Current-state impact for the Operational Impact Analysis section. No

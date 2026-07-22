@@ -8,7 +8,6 @@
 //   Double Booking      — auto_resolve, assign_replacement, swap_staff, ignore, view_details
 //   Overtime Breach      — auto_balance, assign_replacement, edit_shift, override, ignore
 //   Understaffed Crew    — assign_candidate, broadcast_shift, manual_assignment, ignore
-//   Skill Mismatch       — replace, swap_staff, manual_assign, ignore
 //
 // Several buttons across types collapse to the same underlying mutation
 // (assign_replacement / swap_staff / replace / manual_assign / assign_candidate
@@ -103,21 +102,20 @@ function decisionTypeForAction(action) {
   return "conflict_resolved";
 }
 
-// Understaffed Crew and Skill Mismatch didn't previously offer any
-// acknowledge-and-accept option — the ONLY way to clear one was an actual
-// fix (assign/replace someone), so a conflict with genuinely nobody free to
-// fill it had no path to "resolved" at all. Ignore is now available on both
-// (resolveConflict's ignore branch is already fully type-agnostic — see the
-// entry point below) — it's a Director's explicit, logged acknowledgement
-// that the gap is accepted as-is, never a silent fix. Neither type gets
-// "override": that label specifically means "accept the CURRENT VALUE as
-// correct" (e.g. Overtime Breach's hours, Double Booking's assignment) —
-// there is no analogous "current value" to accept here, only an absence.
+// Understaffed Crew didn't previously offer any acknowledge-and-accept
+// option — the ONLY way to clear one was an actual fix (assign/replace
+// someone), so a conflict with genuinely nobody free to fill it had no path
+// to "resolved" at all. Ignore is now available (resolveConflict's ignore
+// branch is already fully type-agnostic — see the entry point below) — it's
+// a Director's explicit, logged acknowledgement that the gap is accepted
+// as-is, never a silent fix. It doesn't get "override": that label
+// specifically means "accept the CURRENT VALUE as correct" (e.g. Overtime
+// Breach's hours, Double Booking's assignment) — there is no analogous
+// "current value" to accept here, only an absence.
 export const ACTIONS_BY_TYPE = {
   "Double Booking":     ["auto_resolve", "assign_replacement", "swap_staff", "ignore", "view_details"],
   "Overtime Breach":    ["auto_balance", "assign_replacement", "edit_shift", "override", "ignore"],
   "Understaffed Crew":  ["assign_candidate", "broadcast_shift", "manual_assignment", "ignore"],
-  "Skill Mismatch":     ["replace", "swap_staff", "manual_assign", "ignore"],
   // Missing Staff — an empty slot to fill. assign_candidate/manual_assignment
   // slot in a chosen staff member for the month; ignore accepts the gap as-is.
   "Missing Staff":      ["assign_candidate", "manual_assignment", "ignore"],
@@ -375,52 +373,6 @@ async function resolveUnderstaffedCrew(conflict, action, staffId) {
   throw new Error(`"${action}" isn't supported for Understaffed Crew.`);
 }
 
-// ── Skill Mismatch ────────────────────────────────────────────────────────
-async function resolveSkillMismatch(conflict, action, staffId) {
-  const meta = conflict.meta;
-  const doc = await Roster.findOne({ year: meta.year, month: meta.month, role: meta.role });
-  if (!doc) throw new Error("That schedule no longer exists.");
-
-  const pickReplacement = async () => {
-    if (staffId) {
-      const person = await Staff.findOne({ id: staffId, role: meta.role }).lean();
-      if (!person) throw new Error(`Pick an existing ${meta.role} for this slot.`);
-      return person;
-    }
-    const usedIds = new Set(Object.values(doc.slotMap || {}).map((p) => p.staffId));
-    const candidates = await Staff.find({ role: meta.role }).sort({ id: 1 }).lean();
-    const replacement = candidates.find((s) => !usedIds.has(s.id));
-    if (!replacement) throw new Error(`No free ${meta.role} available to replace this assignment.`);
-    return replacement;
-  };
-
-  if (meta.date) {
-    // One-off shift override — just clear the stray sub, or replace it with
-    // a specific correctly-roled staff member if one was chosen.
-    const row = doc.roster.find((r) => r.date === meta.date);
-    if (!row) throw new Error("That schedule row no longer exists.");
-    if (staffId) {
-      const person = await pickReplacement();
-      row.subs = { ...(row.subs || {}), [meta.slot]: { staffId: person.id, name: person.name } };
-    } else if (row.subs?.[meta.slot]) {
-      delete row.subs[meta.slot];
-    }
-    doc.markModified("roster");
-    doc.summary = calculateFullSummary(doc.roster);
-    doc.markModified("summary");
-    await doc.save();
-    emitUpdate("schedule:updated");
-    return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: staffId ? await nameOf(staffId) : "One-off override removed" };
-  }
-
-  const replacement = await pickReplacement();
-  doc.slotMap = { ...(doc.slotMap || {}), [meta.slot]: { staffId: replacement.id, name: replacement.name, phone: replacement.phone } };
-  doc.markModified("slotMap");
-  await doc.save();
-  emitUpdate("schedule:updated");
-  return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: replacement.name };
-}
-
 // ── Missing Staff ─────────────────────────────────────────────────────────
 // An empty (or now-invalid) slot. Resolve by assigning a chosen staff member
 // into the slot for the whole month — the same month-wide slotMap write the
@@ -473,22 +425,18 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
     case "Double Booking":     result = await resolveDoubleBooking(conflict, action, staffId); break;
     case "Overtime Breach":    result = await resolveOvertimeBreach(conflict, action, staffId); break;
     case "Understaffed Crew":  result = await resolveUnderstaffedCrew(conflict, action, staffId); break;
-    case "Skill Mismatch":     result = await resolveSkillMismatch(conflict, action, staffId); break;
     case "Missing Staff":      result = await resolveMissingStaff(conflict, action, staffId); break;
     default: throw new Error(`Unknown conflict type "${conflict.type}".`);
   }
 
-  // For Understaffed Crew and Skill Mismatch, the role actually being
-  // filled (meta.missingRole / meta.role — the slot's required role) is not
-  // necessarily conflict.staff's own registered role: Understaffed Crew's
-  // conflict.staff is whoever's already present (the OTHER role from the
-  // one being filled), and Skill Mismatch's conflict.staff is the mismatched
-  // person (whose real role differs from the slot they're wrongly in). Every
-  // other type resolves by swapping in someone of the SAME role conflict.staff
-  // already had, so staffTypeByName(conflict.staff) stays correct for those.
+  // For Understaffed Crew, the role actually being filled (meta.missingRole
+  // — the slot's required role) is not necessarily conflict.staff's own
+  // registered role: conflict.staff is whoever's already present (the OTHER
+  // role from the one being filled). Every other type resolves by swapping
+  // in someone of the SAME role conflict.staff already had, so
+  // staffTypeByName(conflict.staff) stays correct for those.
   const staffTypeOverride =
     conflict.type === "Understaffed Crew" ? conflict.meta?.missingRole :
-    conflict.type === "Skill Mismatch" ? conflict.meta?.role :
     conflict.type === "Missing Staff" ? conflict.meta?.role :
     null;
 
