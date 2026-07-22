@@ -490,8 +490,7 @@ export async function editRotaCell({ year, month, role, date, slot, value }) {
 // rota back to draft. Deliberately does NOT block assigning someone who
 // already holds another slot in this role/month — Conflict Detection's
 // auto-scan is the safety net that catches that (a cross-slot Double
-// Booking), the same way it catches a Skill Mismatch rather than the
-// assignment being hard-blocked upfront.
+// Booking) rather than the assignment being hard-blocked upfront.
 export async function assignRotaSlot({ year, month, role, slot, staffId }) {
   if (!/^D[1-9]$/.test(slot)) throw new Error(`Invalid slot "${slot}"`);
 

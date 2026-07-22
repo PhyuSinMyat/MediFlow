@@ -35,7 +35,7 @@ export async function update(req, res) {
   );
   if (!person) return res.status(404).json({ error: "Staff not found" });
   res.json(person);
-  triggerConflictRescan(); // a role change can create/resolve a Skill Mismatch
+  triggerConflictRescan(); // a role change can affect existing conflicts (e.g. who's eligible to cover a slot)
 }
 
 export async function updatePattern(req, res) {
