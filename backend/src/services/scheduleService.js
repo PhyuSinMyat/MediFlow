@@ -3,9 +3,10 @@ import Shift from "../models/Shift.js";
 import Meta from "../models/Meta.js";
 import Conflict from "../models/Conflict.js";
 import Session from "../models/Session.js";
-import { sendText, notifyDirector } from "./whatsappService.js";
+import { sendText, notifyDirector, sendFlowMessage } from "./whatsappService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { detectRosterConflicts } from "./rotaConflictService.js";
+import { AVAILABILITY_FLOW_ID } from "../config/env.js";
 
 // No manual "assign shift" form and no "release" button — each staff member's
 // recurring weekly pattern (set once in the Employee Database) is projected onto
@@ -78,12 +79,31 @@ export async function runWeeklyScheduleRelease() {
 // "availability" self-service trigger — one prompt template regardless of
 // which one started the conversation.
 export function buildAvailabilityPrompt(weekDates) {
-  const lines = weekDates.map(({ weekday, date }) => `• *${WEEKDAY_LABELS[weekday]}* (${date})`);
+  const header = weekDates.map(({ weekday }) => WEEKDAY_LABELS[weekday].slice(0, 3).padEnd(5)).join("").trimEnd();
+  const days   = weekDates.map(({ date }) => date.slice(-2).padEnd(5)).join("").trimEnd();
   return (
     `📅 *Which days can you work the week of ${weekDates[0].date} to ${weekDates[6].date}?*\n\n` +
-    `${lines.join("\n")}\n\n` +
+    "```\n" + header + "\n" + days + "\n```\n\n" +
     `Reply with the day(s), e.g. *Mon, Wed, Fri* — or *all* for every day, or *none* if you can't work at all that week.`
   );
+}
+
+// Bounds + label for the "Set Availability" WhatsApp Flow's CalendarPicker
+// (backend/src/data/availabilityFlow.json) — Aug–Dec of the current year,
+// clamped to start no earlier than today so a part-timer can't pick a date
+// that's already passed. Epoch-ms strings at UTC midnight, the format
+// Meta's CalendarPicker component expects for min-date/max-date.
+export function availabilityFlowBounds(fromDate = new Date()) {
+  const year     = fromDate.getFullYear();
+  const augFirst = new Date(year, 7, 1);
+  const decLast  = new Date(year, 11, 31);
+  const start    = fromDate > augFirst ? fromDate : augFirst;
+
+  return {
+    min_date:    String(Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())),
+    max_date:    String(Date.UTC(decLast.getFullYear(), decLast.getMonth(), decLast.getDate())),
+    range_label: `Aug – Dec ${year}`,
+  };
 }
 
 // Part-timers have no recurring `pattern`, so unlike the full-time release
@@ -104,6 +124,18 @@ export async function requestWeeklyAvailability() {
   let requested = 0;
   const partTimers = await Staff.find({ employmentType: "part-time" }).lean();
   for (const person of partTimers) {
+    if (AVAILABILITY_FLOW_ID) {
+      const bounds = availabilityFlowBounds();
+      await sendFlowMessage(person.phone, {
+        screen: "AVAILABILITY",
+        data: bounds,
+        bodyText: `Hi ${person.name}! Tap below to pick the dates you can work (${bounds.range_label}).`,
+        cta: "Set Availability",
+      });
+      requested++;
+      continue;
+    }
+
     // Overwrites any stale/abandoned session for this phone rather than
     // skipping it — a part-timer who never finished last week's prompt
     // shouldn't block this week's from ever being asked.

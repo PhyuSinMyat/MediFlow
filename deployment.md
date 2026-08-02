@@ -53,6 +53,8 @@ reads it automatically when you connect the repo as a Blueprint.
    | `PHONE_NUMBER_ID` | From Meta Developer Console |
    | `DIRECTOR_PHONE` | WhatsApp number to alert on emergencies/no-shows |
    | `AVAILABILITY_FLOW_ID` | WhatsApp Flow ID for the part-time "Set Availability" calendar picker (see below) |
+   | `FLOW_PRIVATE_KEY` | RSA private key for the Flow above — generate with `node scripts/generate-flow-keys.js` (see below) |
+   | `FLOW_PRIVATE_KEY_PASSPHRASE` | Only needed if that key was generated with a passphrase |
    | `CLIENT_URL` | The `efar-frontend` URL once it's deployed (step 5) — comma-separate if you add more origins |
 
    **`efar-frontend`:**
@@ -64,6 +66,31 @@ reads it automatically when you connect the repo as a Blueprint.
 5. This is chicken-and-egg on the first deploy — each service's URL isn't known until it's deployed once. Deploy `efar-backend` first, copy its URL into `efar-frontend`'s `VITE_API_BASE_URL`, deploy `efar-frontend`, then copy *that* URL into `efar-backend`'s `CLIENT_URL` and trigger a manual redeploy of the backend (env var changes don't auto-redeploy a web service). `VITE_API_BASE_URL` is baked in at build time, so any later change to it also needs a redeploy (not just a restart) of `efar-frontend`.
 6. Update the table above and `design/architecture.md` with both final URLs.
 7. Point Meta's WhatsApp webhook at `https://efar-backend.onrender.com/webhook` with the same `VERIFY_TOKEN`.
+
+---
+
+## One-time setup: "Set Availability" WhatsApp Flow (calendar picker)
+
+Part-time staff can set their availability either by typing day names in
+plain WhatsApp text (works out of the box, no setup needed), or — once this
+is configured — by tapping dates on an actual calendar. Both use the same
+`submitAvailability()` under the hood, so nothing else changes based on
+which one is active.
+
+1. From `backend/`, run:
+   ```bash
+   node scripts/generate-flow-keys.js
+   ```
+   This generates an RSA keypair, prints a `FLOW_PRIVATE_KEY` value to add to
+   `backend/.env`, and — if `ACCESS_TOKEN`/`PHONE_NUMBER_ID` are already set —
+   uploads the public half to Meta for you.
+2. In Meta Developer Console → your app → **WhatsApp → Flows** → **Create Flow**.
+3. Use the Flow Builder's JSON editor to paste in `backend/src/data/availabilityFlow.json`. The builder validates it live — if a component property name has drifted from what's in this repo, fix it here; Meta's validator is the source of truth, not this doc.
+4. Set the Flow's **Endpoint URI** to `https://<your-backend-domain>/webhook/flows` (same domain as the regular webhook, e.g. your ngrok URL locally, or the Render backend URL in production).
+5. **Publish** the Flow, then copy its **Flow ID** into `AVAILABILITY_FLOW_ID` in `backend/.env` (or the Render dashboard).
+6. Restart the backend. Part-timers who type *availability* (or get the automated weekly nudge) now get the calendar picker instead of the text prompt.
+
+Leaving `AVAILABILITY_FLOW_ID` unset skips all of this — the bot just keeps using the text-based check-in, so there's no hard dependency on completing this setup.
 
 ---
 

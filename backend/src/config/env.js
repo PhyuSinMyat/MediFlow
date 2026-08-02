@@ -13,6 +13,16 @@ export const PHONE_ID      = process.env.PHONE_NUMBER_ID || "";
 export const WA_URL        = `https://graph.facebook.com/v22.0/${PHONE_ID}/messages`;
 export const DIRECTOR_PHONE = process.env.DIRECTOR_PHONE || "";
 
+// WhatsApp Flow ("Set Availability" calendar picker) — see
+// backend/src/data/availabilityFlow.json and deployment.md for one-time
+// setup. FLOW_PRIVATE_KEY is the PEM private key half of the keypair whose
+// public half was uploaded to Meta (WhatsApp Business Encryption); it
+// decrypts each Flow data-exchange request. Leave AVAILABILITY_FLOW_ID unset
+// to keep using the existing text-based availability check-in instead.
+export const AVAILABILITY_FLOW_ID = process.env.AVAILABILITY_FLOW_ID || "";
+export const FLOW_PRIVATE_KEY = (process.env.FLOW_PRIVATE_KEY || "").replace(/\\n/g, "\n");
+export const FLOW_PRIVATE_KEY_PASSPHRASE = process.env.FLOW_PRIVATE_KEY_PASSPHRASE || "";
+
 // Cloudinary — used by mediaService.js to store uploaded MC documents for
 // real. Leave any of these unset to skip real storage (falls back to a
 // placeholder string, same behavior as before this existed).
