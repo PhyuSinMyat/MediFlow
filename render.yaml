@@ -23,6 +23,10 @@ services:
         sync: false
       - key: AVAILABILITY_FLOW_ID
         sync: false
+      - key: FLOW_PRIVATE_KEY
+        sync: false
+      - key: FLOW_PRIVATE_KEY_PASSPHRASE
+        sync: false
       - key: CLIENT_URL
         sync: false
 

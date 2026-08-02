@@ -6,10 +6,11 @@ import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import Session from "../models/Session.js";
 import SessionHistory from "../models/SessionHistory.js";
 import Roster from "../models/Roster.js";
-import { sendText, sendTemplate, notifyDirector } from "./whatsappService.js";
+import { sendText, sendTemplate, notifyDirector, sendFlowMessage } from "./whatsappService.js";
 import { submitAvailability } from "../controllers/availabilityController.js";
 import { emitUpdate } from "./realtimeService.js";
-import { triggerConflictRescan, getUpcomingWeekDates, buildAvailabilityPrompt, WEEKDAY_LABELS } from "./scheduleService.js";
+import { triggerConflictRescan, getUpcomingWeekDates, buildAvailabilityPrompt, availabilityFlowBounds, WEEKDAY_LABELS } from "./scheduleService.js";
+import { AVAILABILITY_FLOW_ID } from "../config/env.js";
 import { calculateFullSummary, getMyMonth } from "./rotaService.js";
 import { storeLeaveDocument } from "./mediaService.js";
 import { verifyMedicalCertificate } from "./mcVerificationService.js";
@@ -66,7 +67,7 @@ function normPhone(p) {
   return String(p).replace(/\D/g, "");
 }
 
-async function findStaffByPhone(phone) {
+export async function findStaffByPhone(phone) {
   const target = normPhone(phone);
   const all = await Staff.find().lean();
   return all.find((s) => normPhone(s.phone) === target) || null;
@@ -676,6 +677,18 @@ export async function handleMessage(phone, text, media) {
         await sendText(phone, "ℹ️ Setting availability is only for part-time staff — your shifts already follow your regular schedule.");
         return;
       }
+
+      if (AVAILABILITY_FLOW_ID) {
+        const bounds = availabilityFlowBounds();
+        await sendFlowMessage(phone, {
+          screen: "AVAILABILITY",
+          data: bounds,
+          bodyText: `Hi ${person.name}! Tap below to pick the dates you can work (${bounds.range_label}).`,
+          cta: "Set Availability",
+        });
+        return;
+      }
+
       const weekDates = getUpcomingWeekDates();
       await Session.create({ phone, step: 0, flow: "availability", data: { weekDates } });
       await sendText(phone, buildAvailabilityPrompt(weekDates));

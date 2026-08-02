@@ -1,0 +1,73 @@
+{
+  "version": "6.3",
+  "routing_model": {
+    "AVAILABILITY": ["SUCCESS"],
+    "SUCCESS": []
+  },
+  "screens": [
+    {
+      "id": "AVAILABILITY",
+      "title": "Set Availability",
+      "terminal": false,
+      "data": {
+        "min_date": { "type": "string", "__example__": "1754006400000" },
+        "max_date": { "type": "string", "__example__": "1767139200000" },
+        "range_label": { "type": "string", "__example__": "Aug – Dec 2026" }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          { "type": "TextHeading", "text": "Which dates can you work?" },
+          { "type": "TextBody", "text": "Pick a start and end date within ${data.range_label} — every day in between is marked as available. Submit again anytime to update it." },
+          {
+            "type": "Form",
+            "name": "availability_form",
+            "children": [
+              {
+                "type": "CalendarPicker",
+                "name": "available_dates",
+                "label": { "start-date": "Available from", "end-date": "Available to" },
+                "mode": "range",
+                "min-date": "${data.min_date}",
+                "max-date": "${data.max_date}",
+                "helper-text": "Tap a start date, then an end date.",
+                "required": true
+              },
+              {
+                "type": "Footer",
+                "label": "Submit",
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "available_dates": "${form.available_dates}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "SUCCESS",
+      "title": "Submitted",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "date_range_text": { "type": "string", "__example__": "5 Aug 2026 – 9 Aug 2026" }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          { "type": "TextHeading", "text": "Availability submitted!" },
+          { "type": "TextBody", "text": "${data.date_range_text} has been sent to the Operations Director for approval. You'll get a WhatsApp message once it's reviewed." },
+          {
+            "type": "Footer",
+            "label": "Done",
+            "on-click-action": { "name": "complete", "payload": {} }
+          }
+        ]
+      }
+    }
+  ]
+}
