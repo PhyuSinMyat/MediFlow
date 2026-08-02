@@ -6,11 +6,12 @@
 
 import {
   generateMonth, getSavedRota, editRotaCell, assignRotaSlot, assignRotaShift,
-  clearRotaShift, publishMonth, getMyMonth, calculateStaffHours,
+  clearRotaShift, publishMonth, unpublishMonth, getMyMonth, calculateStaffHours, restoreRota,
 } from "../services/rotaService.js";
 import { rosterToCSV } from "../../utils/rotaCsvUtils.js";
 import { queryRosterWithAI } from "../services/rotaAiService.js";
-import { getPolicies, getApplicablePolicy, setPolicy } from "../services/restPolicyService.js";
+import { getPolicies, getApplicablePolicy, setPolicy, nextMonthKey } from "../services/restPolicyService.js";
+import { ensureYearHolidays } from "../services/rotaHolidayService.js";
 import { triggerConflictRescan } from "../services/scheduleService.js";
 import { logDecision } from "../services/decisionLogService.js";
 import { validateRosterForPublish } from "../services/rosterValidationService.js";
@@ -60,19 +61,41 @@ export async function getRestPolicy(req, res) {
   res.json({
     history: await getPolicies(),
     applicable: await getApplicablePolicy(year, month),
+    // The earliest month a change may take effect from — the current month and
+    // earlier are locked (their schedule is already live).
+    nextEditableMonth: nextMonthKey(),
   });
 }
 
-// PUT /api/rota/rest-policy  { effectiveFrom:"YYYY-MM", weekdays:[1..5] }
-// Sets which weekdays (in the week after the weekend) a weekend-working crew
-// gets off, from the chosen month onwards. Does NOT retroactively rewrite
-// already-generated months — the Director regenerates any affected month to
-// apply it.
+// GET /api/rota/holidays?year=&month=&refresh= — the public holidays used by
+// the auto-rota, fetched automatically and cached (see rotaHolidayService).
+// refresh=1 re-fetches from the live source. `month` narrows to one month.
+export async function holidays(req, res) {
+  const now = new Date();
+  const year = parseInt(req.query.year, 10) || now.getFullYear();
+  const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+  try {
+    const all = await ensureYearHolidays(year, { forceRefresh });
+    const month = parseInt(req.query.month, 10);
+    const list = month >= 1 && month <= 12
+      ? all.filter((h) => Number(h.date.split("-")[1]) === month)
+      : all;
+    res.json({ year, holidays: list });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to load public holidays" });
+  }
+}
+
+// PUT /api/rota/rest-policy  { effectiveFrom:"YYYY-MM", offsets:[…] }
+// Sets which surrounding weekdays a weekend-working crew gets off (as day
+// offsets relative to the worked Saturday), from the chosen month onwards.
+// Does NOT retroactively rewrite already-generated months — the Director
+// regenerates any affected month to apply it.
 export async function setRestPolicy(req, res) {
-  const { effectiveFrom, weekdays } = req.body;
+  const { effectiveFrom, offsets } = req.body;
   try {
     const history = await setPolicy({
-      effectiveFrom, weekdays,
+      effectiveFrom, offsets,
       setBy: req.user?.name || req.user?.email || req.user?.sub || "",
     });
     res.json({ message: `Rest-day policy saved, effective ${effectiveFrom}. Regenerate that month (and later) to apply it.`, history });
@@ -173,6 +196,25 @@ export async function clearShift(req, res) {
   }
 }
 
+// PUT /api/rota/restore  { year, month, role, roster, slotMap, status }
+// Discard changes — overwrite a role's schedule with a snapshot the client
+// captured when it entered edit mode, reverting every edit made this session.
+export async function restore(req, res) {
+  const ym = parseYearMonth(req.body);
+  const { role, roster, slotMap, status } = req.body;
+  if (!ym || !role || !Array.isArray(roster) || !slotMap) {
+    return res.status(400).json({ error: "year, month, role, roster and slotMap are required" });
+  }
+
+  try {
+    const updated = await restoreRota({ ...ym, role, roster, slotMap, status });
+    res.json(updated);
+    triggerConflictRescan(ym.year, ym.month);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
 // GET /api/rota/validate?year=&month=
 // Constraint Validation Engine — read-only pre-publish check (driver/
 // paramedic assigned, leave respected, no duplicate shifts, weekly hours,
@@ -213,6 +255,32 @@ export async function publish(req, res) {
       sourceType: "Roster",
       sourceId: `${ym.year}-${ym.month}`,
     }).catch((err) => console.error("❌ decision log error (rota publish):", err.message));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+// POST /api/rota/unpublish  { year, month }
+// Pull a published month back to draft so staff can no longer see it.
+export async function unpublish(req, res) {
+  const ym = parseYearMonth(req.body);
+  if (!ym) return res.status(400).json({ error: "Valid year and month (1-12) are required" });
+
+  try {
+    const result = await unpublishMonth(ym);
+    res.json({ message: `Schedule for ${ym.year}-${ym.month} unpublished — hidden from staff.`, ...result });
+
+    await logDecision({
+      decisionType: "schedule_published",
+      decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
+      decidedByRole: "Operations Director",
+      reason: `Unpublished the ${ym.month}/${ym.year} schedule (${result.unpublished} roster document(s)) — back to draft`,
+      status: "Draft",
+      before: { status: "published" },
+      after: { status: "draft" },
+      sourceType: "Roster",
+      sourceId: `${ym.year}-${ym.month}`,
+    }).catch((err) => console.error("❌ decision log error (rota unpublish):", err.message));
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

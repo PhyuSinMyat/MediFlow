@@ -7,7 +7,7 @@
 import Staff from "../models/Staff.js";
 import Roster from "../models/Roster.js";
 import { getISOWeek, getDayName, getWorkingGroup, getGroupMembers } from "../../utils/rotaUtils.js";
-import { allocatePublicHolidays, allocateStandbyPublicHolidays } from "./rotaHolidayService.js";
+import { allocatePublicHolidays, allocateStandbyPublicHolidays, getHolidaysForMonth } from "./rotaHolidayService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { DEFAULT_REST_OFFSETS, getApplicableOffsets } from "./restPolicyService.js";
 
@@ -69,8 +69,10 @@ function allocateWeekends(roster, year, month, restOffsets = DEFAULT_REST_OFFSET
 }
 
 // Generate complete roster for a month (pure, no DB). `restOffsets` controls
-// which surrounding weekdays a weekend crew gets off (default Friday+Monday).
-export function generateRoster(year, month, restOffsets = DEFAULT_REST_OFFSETS) {
+// which surrounding weekdays a weekend crew gets off (default Monday); the
+// month's public `holidays` (fetched upstream so this stays synchronous — see
+// generateAndSaveRota) drive PH allocation.
+export function generateRoster(year, month, restOffsets = DEFAULT_REST_OFFSETS, holidays = []) {
   const roster = [];
   const daysInMonth = new Date(year, month, 0).getDate();
 
@@ -88,8 +90,8 @@ export function generateRoster(year, month, restOffsets = DEFAULT_REST_OFFSETS) 
   }
 
   allocateWeekends(roster, year, month, restOffsets);
-  allocatePublicHolidays(roster, year, month);
-  allocateStandbyPublicHolidays(roster, year, month);
+  allocatePublicHolidays(roster, year, month, holidays);
+  allocateStandbyPublicHolidays(roster, year, month, holidays);
 
   return roster;
 }
@@ -429,7 +431,8 @@ export async function calculateStaffHours(year, month) {
 // as a DRAFT (upsert — regenerating replaces and un-publishes), and return it.
 export async function generateAndSaveRota({ year, month, role, generatedBy = "" }) {
   const restOffsets = await getApplicableOffsets(year, month);
-  const roster = generateRoster(year, month, restOffsets);
+  const holidays = await getHolidaysForMonth(year, month);
+  const roster = generateRoster(year, month, restOffsets, holidays);
   const slotMap = await buildSlotMap(role);
   const leaveIndex = await buildLeaveIndex(year, month);
   const blockedNamesByDate = await buildOpenConflictBlocklist(year, month);
@@ -460,6 +463,32 @@ export async function generateMonth({ year, month, generatedBy = "" }) {
 // Fetch a previously saved rota (or null).
 export async function getSavedRota({ year, month, role }) {
   return Roster.findOne({ year, month, role }).lean();
+}
+
+// Discard changes: overwrite a role's schedule with a client-captured snapshot
+// (the state when the Director entered edit mode), reverting every edit made
+// since. The snapshot's own status is restored too, so discarding edits made
+// to a published schedule brings the published version back exactly as it was.
+export async function restoreRota({ year, month, role, roster, slotMap, status }) {
+  const doc = await Roster.findOne({ year, month, role });
+  if (!doc) throw new Error("No rota generated for that month");
+
+  doc.roster = roster;
+  doc.slotMap = slotMap || {};
+  doc.markModified("roster");
+  doc.markModified("slotMap");
+  doc.summary = calculateFullSummary(doc.roster);
+  doc.markModified("summary");
+  if (status === "published") {
+    doc.status = "published";
+    if (!doc.publishedAt) doc.publishedAt = new Date();
+  } else {
+    doc.status = "draft";
+    doc.publishedAt = null;
+  }
+  await doc.save();
+  emitUpdate("schedule:updated");
+  return doc.toObject();
 }
 
 // Director edit: set one cell of a draft-or-published rota. Editing knocks a
@@ -567,6 +596,18 @@ export async function publishMonth({ year, month, publishedBy = "" }) {
   );
   if (result.matchedCount === 0) throw new Error("No rota generated for that month yet");
   return { published: result.matchedCount };
+}
+
+// Pull a published month back to draft (Driver + Paramedic together) so staff
+// can no longer see it — the reverse of publishMonth.
+export async function unpublishMonth({ year, month }) {
+  const result = await Roster.updateMany(
+    { year, month, status: "published" },
+    { status: "draft", publishedAt: null, publishedBy: "" }
+  );
+  if (result.matchedCount === 0) throw new Error("No published schedule to unpublish for that month");
+  emitUpdate("schedule:updated");
+  return { unpublished: result.matchedCount };
 }
 
 // Staff view: their own month from the PUBLISHED rota only, enriched with
