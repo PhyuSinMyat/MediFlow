@@ -52,6 +52,7 @@ reads it automatically when you connect the repo as a Blueprint.
    | `ACCESS_TOKEN` | Meta WhatsApp Business API access token |
    | `PHONE_NUMBER_ID` | From Meta Developer Console |
    | `DIRECTOR_PHONE` | WhatsApp number to alert on emergencies/no-shows |
+   | `AVAILABILITY_FLOW_ID` | WhatsApp Flow ID for the part-time "Set Availability" calendar picker (see below) |
    | `CLIENT_URL` | The `efar-frontend` URL once it's deployed (step 5) — comma-separate if you add more origins |
 
    **`efar-frontend`:**
@@ -86,7 +87,8 @@ Copy `backend/.env.example` → `backend/.env` and fill in real values.
 | `VERIFY_TOKEN` | Token for Meta webhook verification | `EFAR_WEBHOOK_2025` |
 | `ACCESS_TOKEN` | Meta WhatsApp Business API access token | *(from Meta Developer Console)* |
 | `PHONE_NUMBER_ID` | Phone number ID from Meta Developer Console | *(numeric string)* |
-| `DIRECTOR_PHONE` | WhatsApp number that receives emergency/no-show alerts | `6588094195` |
+| `DIRECTOR_PHONE` | WhatsApp number that receives emergency/no-show alerts | `6512345678` |
+| `AVAILABILITY_FLOW_ID` | Published WhatsApp Flow ID for the part-time "Set Availability" calendar picker — see `backend/src/data/availabilityFlow.json`. Leave unset to disable the *availability* bot command. | *(from Meta Developer Console → WhatsApp → Flows)* |
 | `CLIENT_URL` | Allowed frontend origin(s) for CORS — comma-separate for multiple | `http://localhost:5173,https://efar-frontend.onrender.com` |
 | `MONGODB_URI` | MongoDB Atlas connection string | `mongodb+srv://user:pass@cluster.mongodb.net/efar` |
 | `JWT_SECRET` | Secret key for signing login JWTs | *(random 32+ byte hex string)* |

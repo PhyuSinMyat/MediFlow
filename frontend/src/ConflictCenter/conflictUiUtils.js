@@ -50,7 +50,6 @@ export function defaultAssignAction(conflict) {
   switch (conflict.type) {
     case "Understaffed Crew": return "assign_candidate";
     case "Missing Staff": return "assign_candidate";
-    case "Skill Mismatch": return "replace";
     default: return "assign_replacement";
   }
 }
@@ -142,17 +141,15 @@ export function projected(conflict, resolved) {
     }
     case "Double Booking":
       return { metric: "Assignment Clarity", before: "Ambiguous", after: resolved ? "Resolved" : "Ambiguous" };
-    case "Skill Mismatch":
-      return { metric: "Role Match", before: "Mismatched", after: resolved ? "Matched" : "Mismatched" };
     default:
       return { metric: "Status", before: "Open", after: resolved ? "Resolved" : "Open" };
   }
 }
 
 // The one quantifiable outcome every conflict type can show, even the ones
-// above whose primary metric is categorical (Double Booking and Skill
-// Mismatch don't have a meaningful "%" of their own) — real
-// count of OTHER open conflicts sharing this staff member or ambulance
+// above whose primary metric is categorical (Double Booking doesn't have a
+// meaningful "%" of its own) — real count of OTHER open conflicts sharing
+// this staff member or ambulance
 // (same scoping as ResolutionSimulator's remainingRisks and the backend's
 // conflictResolutionService.computeOutcome, so preview and post-resolve
 // toast never disagree). resolved=false always returns a flat before/after

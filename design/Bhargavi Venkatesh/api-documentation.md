@@ -217,7 +217,7 @@ Cycles one day's value for one slot: `W` (Working) / `""` (Off) / `PH` / `L` (Le
 **Errors:** `400` invalid value/slot, or `{ "error": "No rota generated for that month" }`.
 
 ### `PUT /api/rota/slot` 🔒
-Reassigns which staff member fills a slot for the **whole month**. Deliberately allows picking someone of a different role or already holding another slot — Conflict Detection's Skill Mismatch / Double Booking checks are the safety net, not a hard block here.
+Reassigns which staff member fills a slot for the **whole month**. Deliberately allows picking someone of a different role, or already holding another slot — the latter is caught by Conflict Detection's Double Booking check as a safety net; a role mismatch has no automatic detection and is not blocked here either.
 
 **Request:** `{ "year": 2026, "month": 7, "role": "Driver", "slot": "D2", "staffId": "S-012" }`
 
@@ -252,8 +252,9 @@ Asks OpenRouter a free-text question about the given month's rota (e.g. "who's w
 ## Conflict Detection
 
 Director-only. Every conflict has a `type` (`Double Booking`, `Overtime
-Breach`, `Understaffed Crew`, `Skill Mismatch`),
-`severity` (`High`/`Medium`/`Low`), and `status` (`open`/`resolved`).
+Breach`, `Understaffed Crew`, `Missing Staff` — auto-detected; a manually-logged
+conflict can carry any free-text type), `severity` (`High`/`Medium`/`Low`),
+and `status` (`open`/`resolved`).
 Auto-detected conflicts carry a structured `meta` pointing back at the real
 Shift/Roster record they came from — manually-logged ones don't.
 

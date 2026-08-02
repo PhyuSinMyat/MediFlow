@@ -12,6 +12,8 @@
 import LeaveRequest from "../models/LeaveRequest.js";
 import LeaveType from "../models/LeaveType.js";
 import Staff from "../models/Staff.js";
+import Roster from "../models/Roster.js";
+import Shift from "../models/Shift.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 
 function normPhone(p) {
@@ -148,6 +150,61 @@ export async function checkNoOverlappingRequest({ phone, parsedDates }) {
       return {
         allowed: false,
         error: `You already have ${article} ${record.status} ${record.leaveType} request (${record.id}) covering ${overlapDate} — submit or resolve that one first before requesting the same date again.`,
+      };
+    }
+  }
+  return { allowed: true };
+}
+
+// Real per-date, per-person shift lookup shared by both the Roster (Monthly
+// Schedule/Auto-Scheduler) and Shift (weekly pattern release + emergency
+// callouts) systems — the app's two independent scheduling representations.
+// Returns true (confirmed working), false (confirmed NOT working, per a
+// published rota), or null ("can't tell" — no published rota exists yet for
+// that month, or this role isn't Roster-tracked at all and no Shift record
+// exists either). null deliberately never blocks a leave request: rejecting
+// on the ABSENCE of data would be a guess, not a real "you don't work that
+// day" fact — same "never fabricate" standard the rest of this file holds.
+async function hasConfirmedShift({ staffId, role, date }) {
+  // An explicit Shift record always counts as a real shift regardless of
+  // role — this is how weekly-pattern-released shifts AND accepted
+  // emergency callouts both show up, independent of the Roster system.
+  const shift = await Shift.findOne({ staffId, date, status: "scheduled" }).lean();
+  if (shift) return true;
+
+  if (role !== "Driver" && role !== "Paramedic") return null; // not Roster-tracked
+
+  const [year, month] = date.split("-").map(Number);
+  const rota = await Roster.findOne({ year, month, role, status: "published" }).lean();
+  if (!rota) return null; // no published schedule for that month yet
+
+  const row = rota.roster.find((r) => r.date === date);
+  if (!row) return null;
+
+  const mySlotEntry = Object.entries(rota.slotMap || {}).find(([, v]) => v.staffId === staffId);
+  if (mySlotEntry && row[mySlotEntry[0]] === "W") return true;
+  if (Object.values(row.subs || {}).some((v) => v.staffId === staffId)) return true;
+
+  return false; // a published rota confirms this specific day is NOT a work day for them
+}
+
+// Leave means taking a day off a shift you'd otherwise be working — a
+// request for a day the published schedule already shows as off/rest
+// doesn't make sense, so this rejects it outright rather than letting it
+// through to sit as a meaningless "pending" request. Enforced at both
+// submission entry points, same as the checks above.
+export async function checkHasShiftOnDates({ phone, parsedDates }) {
+  const target = normPhone(phone);
+  const staffList = await Staff.find().lean();
+  const person = staffList.find((s) => normPhone(s.phone) === target);
+  if (!person) return { allowed: true }; // unidentifiable staff record — not this check's job to reject that
+
+  for (const date of parsedDates) {
+    const status = await hasConfirmedShift({ staffId: person.id, role: person.role, date });
+    if (status === false) {
+      return {
+        allowed: false,
+        error: `You're not scheduled to work on ${date} according to the published Monthly Schedule — leave can only be requested for a day you're actually rostered to work.`,
       };
     }
   }

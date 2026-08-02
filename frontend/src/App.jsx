@@ -3,6 +3,7 @@ import { io } from "socket.io-client";
 import http, { BASE } from "./http.js";
 import { showToast } from "./toast.js";
 import LeaveManagement from "./LeaveManagement/LeaveManagement.jsx";
+import AvailabilityManagement from "./AvailabilityManagement/AvailabilityManagement.jsx";
 import LeaveTypeManagement from "./LeaveTypeManagement/LeaveTypeManagement.jsx";
 import ConflictCenter from "./ConflictCenter/ConflictCenter.jsx";
 import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
@@ -206,6 +207,7 @@ const TABS = [
   { id:"monthly",    label:"Monthly Schedule" },
   { id:"leave",      label:"Leave & Emergency" },
   { id:"leaveTypes", label:"Leave Types" },
+  { id:"availability", label:"Part-Time Availability" },
   { id:"conflicts",  label:"Conflict Detection" },
   { id:"employees",  label:"Employee Database" },
 ];
@@ -1195,7 +1197,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
   // Reassigning a slot deliberately allows picking someone already holding
   // another slot this month — Conflict Detection's auto-scan is the safety
   // net that flags that as a Double Booking, rather than this being blocked
-  // upfront (same philosophy as Skill Mismatch not being blocked either).
+  // upfront.
   async function assignSlot(slot, staffId) {
     if (!staffId) return;
     const res = await http.put("/api/rota/slot", { year, month, role, slot, staffId });
@@ -1299,8 +1301,8 @@ function DirectorMonthlyTab({ goToConflicts }) {
           // subs on a slot that's already "W" isn't a leave-cover — it's a
           // one-off shift override (assignRotaShift) additively duplicating
           // someone into this ambulance on top of its normal holder. Surface
-          // both, since this is exactly the case Skill Mismatch/Double
-          // Booking auto-detection is built to catch.
+          // both, since this is exactly the case Double Booking
+          // auto-detection is built to catch.
           if (cover) entry[r+"Extra"] = cover.name;
         }
         // A cover can fill a slot left empty either by approved leave ("L")
@@ -1766,7 +1768,7 @@ function summarizePattern(pattern) {
 function EmployeesTab() {
   const [staffList, setStaffList] = useState([]);
   const [loading, setLoading]     = useState(true);
-  const [form, setForm]           = useState({ name:"", phone:"", role:"Paramedic" });
+  const [form, setForm]           = useState({ name:"", phone:"", role:"Paramedic", employmentType:"full-time" });
   const [saving, setSaving]       = useState(false);
 
   const [editingStaff, setEditingStaff] = useState(null); // staff object being edited, or null
@@ -1774,7 +1776,7 @@ function EmployeesTab() {
   const [savingPattern, setSavingPattern] = useState(false);
 
   const [editingInfo, setEditingInfo] = useState(null); // staff object whose basic info is being edited, or null
-  const [infoDraft, setInfoDraft]     = useState({ name:"", phone:"", role:"Paramedic" });
+  const [infoDraft, setInfoDraft]     = useState({ name:"", phone:"", role:"Paramedic", employmentType:"full-time" });
   const [savingInfo, setSavingInfo]   = useState(false);
 
   function fetchStaff() {
@@ -1790,7 +1792,7 @@ function EmployeesTab() {
     const res = await http.post("/api/staff", form);
     setSaving(false);
     if (res?.error) { showToast(res.error, "error"); return; }
-    setForm({ name:"", phone:"", role:"Paramedic" });
+    setForm({ name:"", phone:"", role:"Paramedic", employmentType:"full-time" });
     showToast(`${res.name} added to the staff directory.`, "success");
     fetchStaff();
   }
@@ -1820,7 +1822,7 @@ function EmployeesTab() {
 
   function openInfoEditor(person) {
     setEditingInfo(person);
-    setInfoDraft({ name: person.name, phone: person.phone, role: person.role });
+    setInfoDraft({ name: person.name, phone: person.phone, role: person.role, employmentType: person.employmentType || "full-time" });
   }
 
   async function saveInfo() {
@@ -1861,6 +1863,13 @@ function EmployeesTab() {
               <option>Paramedic</option><option>EMT</option><option>Driver</option>
             </select>
           </div>
+          <div style={{ flex:"1 1 140px" }}>
+            <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Employment Type</label>
+            <select value={form.employmentType} onChange={e=>setForm(f=>({...f,employmentType:e.target.value}))} style={{ ...inp,width:"100%" }}>
+              <option value="full-time">Full-Time</option>
+              <option value="part-time">Part-Time</option>
+            </select>
+          </div>
           <button type="submit" disabled={saving} style={{ padding:"10px 22px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:13,border:"none",cursor:"pointer" }}>
             {saving ? "Adding..." : "Add Staff"}
           </button>
@@ -1874,15 +1883,16 @@ function EmployeesTab() {
           <div style={{ textAlign:"center",padding:"32px 0",color:C.muted,fontSize:13 }}>No staff added yet.</div>
         ) : (
           <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-            <thead><tr>{["ID","Name","Role","WhatsApp Number","Weekly Pattern",""].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
+            <thead><tr>{["ID","Name","Role","Type","WhatsApp Number","Weekly Pattern",""].map(h=><th key={h} style={TH}>{h}</th>)}</tr></thead>
             <tbody>
               {staffList.map(s=>(
                 <tr key={s.id}>
                   <td style={{ ...TD,fontWeight:700,color:C.muted,fontSize:11 }}>{s.id}</td>
                   <td style={{ ...TD,fontWeight:600,color:C.text }}>{s.name}</td>
                   <td style={TD}><Badge label={s.role} color={C.indigo} /></td>
+                  <td style={TD}>{s.employmentType === "part-time" ? <Badge label="Part-Time" color={C.orange} /> : <Badge label="Full-Time" color={C.teal} />}</td>
                   <td style={TD}>{s.phone}</td>
-                  <td style={{ ...TD,fontSize:11.5,color:C.muted }}>{summarizePattern(s.pattern)}</td>
+                  <td style={{ ...TD,fontSize:11.5,color:C.muted }}>{s.employmentType === "part-time" ? "No recurring pattern — set by availability" : summarizePattern(s.pattern)}</td>
                   <td style={TD}>
                     <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
                       <button onClick={()=>openPatternEditor(s)} style={{ padding:"5px 12px",borderRadius:6,background:C.indigo+"18",border:`1px solid ${C.indigo}`,color:C.indigo,fontSize:11,fontWeight:600,cursor:"pointer" }}>
@@ -1950,10 +1960,17 @@ function EmployeesTab() {
               <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>WhatsApp Number</label>
               <input value={infoDraft.phone} onChange={e=>setInfoDraft(d=>({...d,phone:e.target.value}))} style={{ ...inp,width:"100%",boxSizing:"border-box" }} />
             </div>
-            <div style={{ marginBottom:4 }}>
+            <div style={{ marginBottom:12 }}>
               <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Role</label>
               <select value={infoDraft.role} onChange={e=>setInfoDraft(d=>({...d,role:e.target.value}))} style={{ ...inp,width:"100%" }}>
                 <option>Paramedic</option><option>EMT</option><option>Driver</option>
+              </select>
+            </div>
+            <div style={{ marginBottom:4 }}>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Employment Type</label>
+              <select value={infoDraft.employmentType} onChange={e=>setInfoDraft(d=>({...d,employmentType:e.target.value}))} style={{ ...inp,width:"100%" }}>
+                <option value="full-time">Full-Time</option>
+                <option value="part-time">Part-Time</option>
               </select>
             </div>
             <div style={{ display:"flex",gap:10,marginTop:20,justifyContent:"flex-end" }}>
@@ -1978,7 +1995,7 @@ function DashboardShell({ user, onLogout }) {
   const [showSignOut,setShowSignOut]=useState(false);
   const [conflictDeepLinkId, setConflictDeepLinkId] = useState(null);
   const leaveTypeMgmtRef = useRef(null);
-  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab goToConflicts={()=>setTab("conflicts")}/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement ref={leaveTypeMgmtRef}/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab goToConflicts={()=>setTab("conflicts")}/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement ref={leaveTypeMgmtRef}/>,availability:<AvailabilityManagement/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",leaveTypes:"Leave Type Management",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
   const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Manage leave categories and configure rules for staff applications.",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
 
