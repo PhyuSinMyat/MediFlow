@@ -26,3 +26,13 @@ EFAR (Emergency First Aid Response) is a Singapore-based private ambulance and e
 - The system automatically detects and flags scheduling conflicts before they become operational problems.
 - Leave requests are tracked end-to-end with status visibility for both the employee and the director.
 - A WhatsApp bot integration allows field staff to submit leave requests conversationally without opening a browser.
+
+## Business Value — Leave & Conflict Detection Module
+
+The top 5 features from this module that are most beneficial to EFAR:
+
+1. **Automatic Conflict Detection with Smart Auto-Resolution** — flags double-bookings, understaffed crews, and overtime breaches, and ranks real available replacements, directly solving Problem #3 above.
+2. **Leave Impact & Decision Support** — coverage before/after and ranked replacements shown at approval time, directly solving Problem #2.
+3. **WhatsApp Leave-Application Bot** — every request becomes a tracked, status-visible record instead of a lost WhatsApp message, directly solving Problem #2.
+4. **Automated Medical Certificate (MC) Verification** — cuts manual admin effort and fraudulent-leave risk.
+5. **Conflict Intelligence Center** — SLA aging alerts, recurring-risk detection, and a full decision audit trail, directly solving Problem #3.

@@ -50,7 +50,8 @@ WhatsApp messages (schedules, leave confirmations, emergency broadcasts).
 | `name` | `String` | `required` | Full name |
 | `phone` | `String` | `required`, indexed | WhatsApp number, digits only (e.g. `6591234567`) |
 | `role` | `String` | `required` | `Paramedic` \| `Driver` \| `EMT` |
-| `pattern` | `Mixed` | nullable | Recurring weekly shift template — see below |
+| `pattern` | `Mixed` | nullable | Recurring weekly shift template — see below. Always `null` for part-timers |
+| `employmentType` | `String` | default `"full-time"`, indexed | `full-time` \| `part-time`. Part-timers have no recurring `pattern` — their eligible days come from approved `availability` records instead |
 
 `pattern` shape (not a fixed sub-schema, since any day can be `null`):
 ```json
@@ -125,6 +126,36 @@ dashboard).
 **Known gap:** `mcDocument` stores only a placeholder string, not an actual
 file — there is no file-storage integration (e.g. Cloudinary/S3) yet. This is
 a real gap against "leave requests carry an uploaded MC," not a doc error.
+
+---
+
+## Collection: `availabilities`
+
+Part-timers' submitted "days I can work", collected via the WhatsApp *Set
+Availability* Flow (a real interactive calendar-picker message, not typed
+text — see `backend/src/data/availabilityFlow.json`). Gates whether a
+part-timer is eligible for an emergency broadcast on a given date
+(`emergencyService.js`'s `passesAvailabilityGate`) — full-timers are never
+checked against this collection.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | e.g. `AV-1783062180357` |
+| `staffId` | `String` | `required`, indexed, references `staff.id` | |
+| `phone` | `String` | `required`, indexed | Submitter's WhatsApp number |
+| `fullName` | `String` | `required` | |
+| `role` | `String` | `required` | |
+| `dates` | `[String]` | `required` | Every individual `YYYY-MM-DD` day in the submitted range (expanded from the calendar picker's start/end, not stored as free text) |
+| `status` | `String` | default `"pending"`, indexed | `pending` \| `approved` \| `rejected` |
+| `submittedAt` | `Date` | default now | |
+| `decidedAt` | `Date` | nullable | |
+| `decidedBy` | `String` | nullable | Director who approved/rejected |
+| `reason` | `String` | nullable | Rejection reason, sent back via WhatsApp |
+
+**Indexes:** unique index on `id`; index on `staffId` (the emergency-broadcast
+availability check); index on `phone`; index on `status` (the Director's
+pending-approvals list).
 
 ---
 
@@ -250,7 +281,7 @@ Conflict Detection tab.
 |-------|------|-------------|-------------|
 | `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
 | `id` | `String` | `required, unique` | `C-<timestamp>` (manual) or a deterministic `AUTO-<TYPE>-...` id (auto-detected, makes re-scanning idempotent) |
-| `type` | `String` | `required` | `Double Booking` \| `Overtime Breach` \| `Understaffed Crew` \| `Skill Mismatch` |
+| `type` | `String` | `required` | `Double Booking` \| `Overtime Breach` \| `Understaffed Crew` \| `Missing Staff` (auto-detected) — any other free-text value is accepted for a manually-logged conflict |
 | `staff` | `String` | `required` | A staff name, or a unit label like `AMB-04 crew` |
 | `ambulance` | `String` | default `""` | Structured `AMB-0N`, where the conflict has a single one |
 | `shift1` / `shift2` | `String` | `required` | Free-text detail — meaning varies by type (see `api-documentation.md`) |

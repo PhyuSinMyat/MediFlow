@@ -1,6 +1,7 @@
 import Staff from "../models/Staff.js";
 import Shift from "../models/Shift.js";
 import LeaveRequest from "../models/LeaveRequest.js";
+import Availability from "../models/Availability.js";
 import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import Session from "../models/Session.js";
 import SessionHistory from "../models/SessionHistory.js";
@@ -9,13 +10,14 @@ import { sendText, sendTemplate, notifyDirector } from "./whatsappService.js";
 import { submitAvailability } from "../controllers/availabilityController.js";
 import { emitUpdate } from "./realtimeService.js";
 import { triggerConflictRescan, getUpcomingWeekDates, buildAvailabilityPrompt, WEEKDAY_LABELS } from "./scheduleService.js";
-import { calculateFullSummary } from "./rotaService.js";
+import { calculateFullSummary, getMyMonth } from "./rotaService.js";
 import { storeLeaveDocument } from "./mediaService.js";
 import { verifyMedicalCertificate } from "./mcVerificationService.js";
+import { inferAvailabilityDays } from "./availabilityVerificationService.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { AMBULANCE_ID_REGEX } from "../../utils/leaveFieldRules.js";
 import { logDecision } from "./decisionLogService.js";
-import { checkLeaveTypeLimit, checkNoOverlappingRequest, getActiveLeaveTypes } from "./leaveBalanceService.js";
+import { checkLeaveTypeLimit, checkNoOverlappingRequest, checkHasShiftOnDates, getActiveLeaveTypes } from "./leaveBalanceService.js";
 
 // Well-known short aliases for the leave types staff type most often — kept
 // as a convenience on top of (not instead of) the live LeaveType catalog
@@ -176,11 +178,15 @@ export const AVAILABILITY_STEPS = [
   {
     field: "days",
     ask: (data) => buildAvailabilityPrompt(data.weekDates),
-    validate(v) {
+    validate(v, data, media) {
+      // A photo/document is handled entirely in handleMessage's "store
+      // answer" step (AI inference, needs the network) — text validation
+      // here would only ever see the "[media]" placeholder body, so skip it.
+      if (media) return null;
       const trimmed = v.trim().toLowerCase();
       if (trimmed === "none" || trimmed === "not available") return null;
       if (!parseDayNames(v).length)
-        return "Please reply with the day(s) you can work, e.g. *Mon, Wed, Fri* — or *all* for every day, or *none* if you can't work at all that week.";
+        return "Please reply with the day(s) you can work, e.g. *Mon, Wed, Fri* — or *all* for every day, or *none* if you can't work at all that week — or send a photo of your schedule and I'll try to read it.";
       return null;
     },
     clean(v) {
@@ -205,6 +211,21 @@ async function processMcUpload(media) {
       mcDocument: "[Document uploaded — storage unavailable]",
       mcVerification: { status: "unverified", reason: "Upload failed — needs manual review." },
     };
+  }
+}
+
+// Same upload-then-AI-look pattern as processMcUpload, but for a part-timer
+// who sends a photo/document instead of typing their days — never throws;
+// any failure (bad upload, no API key, unreadable image) comes back as
+// `days: null`, which the caller treats as "ask them to type it instead"
+// rather than silently dropping the submission.
+async function processAvailabilityDocument(media, weekDates) {
+  try {
+    const { url } = await storeLeaveDocument(media.id, media.mimeType);
+    return await inferAvailabilityDays(url, media.mimeType, weekDates);
+  } catch (err) {
+    console.error("❌ Availability document upload error:", err.message);
+    return { days: null, confidence: null, reason: "Upload failed — please type the days instead." };
   }
 }
 
@@ -358,6 +379,220 @@ export async function handleEmergencyDecline(phone) {
   }
 }
 
+// ── Always-available info commands (help/schedule/status) ────────────────
+// Read-only — never touch Session, so they work regardless of whatever
+// leave/availability conversation might already be in progress, and never
+// consume an answer to a step the way a real reply would.
+
+async function handleHelp(phone) {
+  const person = await findStaffByPhone(phone);
+  if (!person) {
+    await sendText(phone,
+      "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" +
+      "We couldn't find a staff record for this WhatsApp number — contact your Operations Director to get set up."
+    );
+    return;
+  }
+  const isPartTime = person.employmentType === "part-time";
+  const lines = [
+    "🤖 *EFAR Operations Bot — Commands*",
+    "",
+    isPartTime ? "• *availability* — set the days you can work" : "• *leave* — apply for leave",
+    "• *schedule* — see your upcoming shifts",
+    ...(isPartTime ? ["• *calendar* — see your month as a calendar (add *next*/*prev* to change month)"] : []),
+    "• *status* — check your recent requests",
+    "• *cancel* — cancel whatever you're currently filling in",
+    "• *accept* / *decline* — respond to an emergency shift alert",
+    "• *help* — show this message",
+  ];
+  await sendText(phone, lines.join("\n"));
+}
+
+// Local date-string helper — same local-getters + zero-pad pattern
+// getUpcomingWeekDates already uses elsewhere in this codebase, so a
+// schedule query and a weekly availability prompt never disagree on what
+// "today" or "this date" means.
+function toDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const SCHEDULE_LOOKAHEAD_DAYS = 7;
+
+// "HH:MM" pair -> real duration in hours, handling a shift that crosses
+// midnight (end time numerically earlier than start) the same way
+// recommendationService.js's shiftHours does.
+function hoursBetween(start, end) {
+  const [sh, sm] = start.split(":").map(Number);
+  const [eh, em] = end.split(":").map(Number);
+  let minutes = (eh * 60 + em) - (sh * 60 + sm);
+  if (minutes < 0) minutes += 24 * 60;
+  return minutes / 60;
+}
+
+async function handleScheduleQuery(phone) {
+  const person = await findStaffByPhone(phone);
+  if (!person) {
+    await sendText(phone, "We couldn't find a staff record for this WhatsApp number.");
+    return;
+  }
+
+  const today = new Date();
+  const lines = [];
+  let totalHours = 0;
+
+  if (person.role === "Driver" || person.role === "Paramedic") {
+    // getMyMonth is a per-(year,month) lookup, but the lookahead window can
+    // straddle a month boundary — fetch every month it touches once each,
+    // then read individual days back out by date.
+    const monthsNeeded = new Set();
+    for (let i = 0; i < SCHEDULE_LOOKAHEAD_DAYS; i++) {
+      const d = new Date(today);
+      d.setDate(d.getDate() + i);
+      monthsNeeded.add(`${d.getFullYear()}-${d.getMonth() + 1}`);
+    }
+    const dayByDate = {};
+    for (const key of monthsNeeded) {
+      const [year, month] = key.split("-").map(Number);
+      const result = await getMyMonth({ staffId: person.id, year, month });
+      if (!result.error) for (const day of result.days) dayByDate[day.date] = day;
+    }
+
+    for (let i = 0; i < SCHEDULE_LOOKAHEAD_DAYS; i++) {
+      const d = new Date(today);
+      d.setDate(d.getDate() + i);
+      const dateStr = toDateStr(d);
+      const label = `${WEEKDAY_LABELS[ALL_WEEKDAYS[(d.getDay() + 6) % 7]].slice(0, 3)} ${d.getDate()}/${d.getMonth() + 1}`;
+      const entry = dayByDate[dateStr];
+
+      if (!entry) { lines.push(`${label}: Schedule not published yet`); continue; }
+      if (entry.status === "work") {
+        const tag = entry.covering ? " (covering)" : entry.emergency ? " (emergency)" : "";
+        const time = entry.shift ? ` ${entry.shift.start}–${entry.shift.end}` : "";
+        lines.push(`${label}: Working${tag} — ${entry.ambulance || ""}${time}`.trim());
+      } else if (entry.status === "leave") lines.push(`${label}: On leave`);
+      else if (entry.status === "ph") lines.push(`${label}: Public holiday`);
+      else lines.push(`${label}: Off`);
+    }
+  } else {
+    // EMT (or any role the Monthly Schedule/Roster system doesn't track) —
+    // fall back to whatever's in the sparser one-off Shift collection.
+    const todayStr = toDateStr(today);
+    const shifts = await Shift.find({ staffId: person.id, status: "scheduled", date: { $gte: todayStr } })
+      .sort({ date: 1 }).limit(SCHEDULE_LOOKAHEAD_DAYS).lean();
+    if (!shifts.length) lines.push("No shifts scheduled in the next 7 days.");
+    else for (const s of shifts) lines.push(`${s.date}: ${s.start}–${s.end} · ${s.ambulance}`);
+  }
+
+  await sendText(phone, `📅 *Your Schedule — next ${SCHEDULE_LOOKAHEAD_DAYS} days*\n\n${lines.join("\n")}`);
+}
+
+const MONTH_OFFSET_WORDS = { next: 1, prev: -1, previous: -1, last: -1 };
+
+// Part-time staff have no fixed roster (see UC-03's note in botService.js
+// above), so their real "schedule" is a mix of confirmed Shift records
+// (won an emergency broadcast) and approved Availability windows (marked
+// as able to work, not yet assigned a shift) — this renders both onto a
+// single month grid, same Monday-first convention as the Director's
+// LeaveCalendarView.jsx, but as WhatsApp text since there's no browser here.
+async function handleCalendarQuery(phone, arg) {
+  const person = await findStaffByPhone(phone);
+  if (!person) {
+    await sendText(phone, "We couldn't find a staff record for this WhatsApp number.");
+    return;
+  }
+  if (person.employmentType !== "part-time") {
+    await sendText(phone, "ℹ️ The *calendar* command is for part-time staff. Type *schedule* to see your upcoming shifts instead.");
+    return;
+  }
+
+  const offset = MONTH_OFFSET_WORDS[(arg || "").trim().toLowerCase()] || 0;
+  const today = new Date();
+  const cursor = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+  const year = cursor.getFullYear(), month = cursor.getMonth(); // 0-indexed
+
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const monthStart = `${monthPrefix}-01`;
+  const monthEnd = `${monthPrefix}-${String(daysInMonth).padStart(2, "0")}`;
+
+  const [shifts, availability] = await Promise.all([
+    Shift.find({ staffId: person.id, status: "scheduled", date: { $gte: monthStart, $lte: monthEnd } }).lean(),
+    Availability.find({ staffId: person.id, status: "approved" }).lean(),
+  ]);
+
+  const workingDates = new Set(shifts.map((s) => s.date));
+  const availableDates = new Set(
+    availability.flatMap((a) => a.dates).filter((d) => d >= monthStart && d <= monthEnd)
+  );
+
+  const firstOfMonth = new Date(year, month, 1);
+  const leadingBlanks = (firstOfMonth.getDay() + 6) % 7; // Monday-first, matches LeaveCalendarView.jsx
+  const todayStr = toDateStr(today);
+  const CELL_BLANK = "    "; // 4 chars, matching each real cell's width below
+
+  function cellFor(day) {
+    const dateStr = `${monthPrefix}-${String(day).padStart(2, "0")}`;
+    const marker = workingDates.has(dateStr) ? "W" : availableDates.has(dateStr) ? "A" : ".";
+    return `${String(day).padStart(2, " ")}${marker}${dateStr === todayStr ? "*" : " "}`;
+  }
+
+  const rows = [];
+  let row = Array(leadingBlanks).fill(CELL_BLANK);
+  for (let day = 1; day <= daysInMonth; day++) {
+    row.push(cellFor(day));
+    if (row.length === 7) { rows.push(row.join(" ")); row = []; }
+  }
+  if (row.length) rows.push([...row, ...Array(7 - row.length).fill(CELL_BLANK)].join(" "));
+
+  const monthLabel = firstOfMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const grid = ["Mon  Tue  Wed  Thu  Fri  Sat  Sun", ...rows].join("\n");
+
+  await sendText(phone,
+    `📅 *Your Calendar — ${monthLabel}*\n\n` +
+    "```\n" + grid + "\n```\n" +
+    "W = Working 🟩   A = Available, not yet assigned 🟨   . = Off ⬜   * = Today\n\n" +
+    "_Type *calendar next* or *calendar prev* to change month._"
+  );
+}
+
+function titleCase(s) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+async function handleStatusQuery(phone) {
+  const person = await findStaffByPhone(phone);
+  if (!person) {
+    await sendText(phone, "We couldn't find a staff record for this WhatsApp number.");
+    return;
+  }
+
+  const lines = [];
+  if (person.employmentType === "part-time") {
+    const records = await Availability.find({ staffId: person.id }).sort({ submittedAt: -1 }).limit(5).lean();
+    if (!records.length) {
+      lines.push("No availability submissions yet. Type *availability* to submit one.");
+    } else {
+      for (const r of records) {
+        const range = r.dates.length > 1 ? `${r.dates[0]} to ${r.dates[r.dates.length - 1]}` : r.dates[0];
+        const reason = r.status === "rejected" && r.reason ? ` — ${r.reason}` : "";
+        lines.push(`• ${range}: *${titleCase(r.status)}*${reason}`);
+      }
+    }
+  } else {
+    const records = await LeaveRequest.find({ phone: normPhone(phone) }).sort({ submittedAt: -1 }).limit(5).lean();
+    if (!records.length) {
+      lines.push("No leave requests yet. Type *leave* to submit one.");
+    } else {
+      for (const r of records) {
+        const reason = r.status === "rejected" && r.reason ? ` — ${r.reason}` : "";
+        lines.push(`• ${r.leaveDates} (${r.leaveType}): *${titleCase(r.status)}*${reason}`);
+      }
+    }
+  }
+
+  await sendText(phone, `📋 *Your Recent Requests*\n\n${lines.join("\n")}`);
+}
+
 export async function handleMessage(phone, text, media) {
   const lower   = (text || "").trim().toLowerCase();
   const session = await Session.findOne({ phone });
@@ -371,6 +606,25 @@ export async function handleMessage(phone, text, media) {
   }
   if (lower === "decline") {
     await handleEmergencyDecline(phone);
+    return;
+  }
+
+  // ── Always-available info commands (also work regardless of any active
+  // leave/availability session — read-only, never touch Session) ──
+  if (lower === "help" || lower === "menu") {
+    await handleHelp(phone);
+    return;
+  }
+  if (lower === "schedule" || lower === "myschedule") {
+    await handleScheduleQuery(phone);
+    return;
+  }
+  if (lower === "calendar" || lower.startsWith("calendar ")) {
+    await handleCalendarQuery(phone, lower.slice("calendar".length).trim());
+    return;
+  }
+  if (lower === "status") {
+    await handleStatusQuery(phone);
     return;
   }
 
@@ -458,7 +712,7 @@ export async function handleMessage(phone, text, media) {
         ? "Type *availability* to set the days you can work."
         : "Type *leave* to apply for leave.";
       await sendText(phone,
-        "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" + commandLine
+        "👋 Hi! I'm the *EFAR Operations Bot*.\n\n" + commandLine + "\n\nType *help* to see everything I can do."
       );
     }
     return;
@@ -488,6 +742,19 @@ export async function handleMessage(phone, text, media) {
     const result = await processMcUpload(media);
     cleaned = result.mcDocument;
     data.mcVerification = result.mcVerification;
+  } else if (stepConf.field === "days" && media) {
+    await sendText(phone, "⏳ Reading your document to figure out the days...");
+    const result = await processAvailabilityDocument(media, data.weekDates);
+    if (result.days === null) {
+      // Couldn't confidently read it — ask for text instead of guessing,
+      // and don't advance the step or store anything half-baked.
+      await sendText(phone, `⚠️ ${result.reason || "I couldn't read the days from that."}`);
+      return;
+    }
+    cleaned = ALL_WEEKDAYS.filter((d) => result.days.includes(d));
+    if (result.confidence === "low") {
+      await sendText(phone, "🔍 _That was a low-confidence read — let me know by typing the days if this is wrong._");
+    }
   } else {
     cleaned = stepConf.clean ? await stepConf.clean(text, media) : text.trim();
   }
@@ -516,6 +783,15 @@ export async function handleMessage(phone, text, media) {
       await archiveSession(phone, "rejected");
       await sendText(phone,
         `❌ *Leave Request Not Submitted*\n\n${overlapCheck.error}\n\n` +
+        `Type *leave* to start a new application for a different date.`
+      );
+      return;
+    }
+    const shiftCheck = await checkHasShiftOnDates({ phone, parsedDates: parseLeaveDates(cleaned) });
+    if (!shiftCheck.allowed) {
+      await archiveSession(phone, "rejected");
+      await sendText(phone,
+        `❌ *Leave Request Not Submitted*\n\n${shiftCheck.error}\n\n` +
         `Type *leave* to start a new application for a different date.`
       );
       return;

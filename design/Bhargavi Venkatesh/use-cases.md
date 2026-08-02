@@ -6,6 +6,16 @@ Covers both portal roles: **Operations Director** (`DashboardShell`) and
 were never built (see UC-05's note), it's been corrected to match the real,
 running code in `frontend/src/App.jsx` and `backend/src/index.js`.
 
+## Business Value Summary — Leave & Conflict Detection
+
+The five features below are the ones most beneficial to EFAR as a business, in order of impact:
+
+1. **Automatic Conflict Detection with Smart Auto-Resolution** (`rotaConflictService.js`, `conflictResolutionService.js`) — catches double-bookings, understaffed crews, and overtime breaches before they become a same-day emergency, and can auto-assign a ranked replacement.
+2. **Leave Impact & Decision Support** (`leaveImpactService.js`, `GET /api/leave/:id/impact`) — shows coverage before/after and ranked replacements at the moment of approval, not after the fact.
+3. **WhatsApp Leave-Application Bot** (`botService.js`, `whatsappService.js`) — converts the informal WhatsApp channel staff already use into tracked, status-visible `LeaveRequest` records.
+4. **Automated MC Verification** (`mcVerificationService.js`) — AI-checks uploaded medical certificates, cutting manual review effort and fraudulent sick-leave risk.
+5. **Conflict Intelligence Center** (`conflictSlaService.js`, `conflictRiskService.js`, `decisionLogService.js`) — SLA aging alerts, recurring-risk detection, and a full decision audit trail for accountability.
+
 ---
 
 ## UC-00: Log In

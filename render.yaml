@@ -21,6 +21,8 @@ services:
         sync: false
       - key: DIRECTOR_PHONE
         sync: false
+      - key: AVAILABILITY_FLOW_ID
+        sync: false
       - key: CLIENT_URL
         sync: false
 

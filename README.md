@@ -9,6 +9,16 @@ EFAR is a Singapore-based private ambulance provider. Shift scheduling, leave ma
 - A **WhatsApp bot** for submitting leave requests conversationally, receiving weekly schedules, and responding to emergency shift-coverage broadcasts
 - Real, JWT-based authentication protecting every API route
 
+## Business Value — Leave & Conflict Detection (Bhargavi Venkatesh)
+
+The top 5 features from this part of the system that matter most to EFAR as a business:
+
+1. **Automatic Conflict Detection with Smart Auto-Resolution** — scans the roster for double-bookings, understaffed crews, and overtime breaches, then ranks real available replacement staff and can auto-assign coverage, so an ambulance is never discovered uncrewed on the day.
+2. **Leave Impact & Decision Support** — before the Director approves or rejects a leave request, the system shows coverage % before/after and ranked replacement candidates, turning approval into an informed operational decision instead of a guess.
+3. **WhatsApp Leave-Application Bot** — meets field staff on the channel they already use, but every request becomes a tracked, status-visible record with a reference ID, fixing "requests get lost in WhatsApp chats."
+4. **Automated Medical Certificate (MC) Verification** — AI-checked sick-leave documents reduce both manual admin overhead and fraudulent-leave risk, flagging anything questionable for manual review.
+5. **Conflict Intelligence Center (SLA tracking, recurring-risk detection, full audit trail)** — flags aging unresolved conflicts, surfaces chronic patterns (e.g. the same driver hitting overtime every week), and logs every decision with before/after impact for accountability.
+
 ## Task Allocation
 
 | Student | Student ID | Responsibilities |
@@ -151,7 +161,7 @@ efar_final/
 │   │   ├── services/                # Business logic (rota, rota-AI, schedule,
 │   │   │                            #   bot, whatsapp, realtime, holidays)
 │   │   ├── middleware/              # auth, authorize, validate
-│   │   ├── models/                  # Mongoose schemas (10 collections)
+│   │   ├── models/                  # Mongoose schemas (11 collections)
 │   │   └── data/                    # seed.js + holidays.json
 │   ├── utils/                       # rota CSV, leave-date, and rota helpers
 │   ├── tests/Bhargavi Venkatesh/    # Backend tests

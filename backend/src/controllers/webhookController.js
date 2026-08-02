@@ -43,22 +43,29 @@ export async function receive(req, res) {
         console.log(`📊 field="${change.field}" | messages=${messages.length} | statuses=${statuses.length}`);
 
         for (const msg of messages) {
-          const phone    = msg.from;
-          const type     = msg.type;
-          let   text     = "";
-          let   hasMedia = false;
+          const phone = msg.from;
+          const type  = msg.type;
+          let   text  = "";
+          let   media = null;
 
           if (type === "text") {
             text = msg.text?.body || "";
           } else if (type === "image" || type === "document") {
-            hasMedia = true;
-            text     = "[media]";
+            // Meta's payload nests the actual media reference under
+            // msg.image / msg.document — a plain "was there media" boolean
+            // isn't enough to ever download/verify it (mcVerificationService
+            // and the availability-document reader both need the real
+            // id + mime_type), so build the real object botService.js
+            // already expects (see its `media.kind` log line below).
+            const mediaObj = msg[type] || {};
+            media = { id: mediaObj.id, mimeType: mediaObj.mime_type, kind: type };
+            text  = "[media]";
           } else {
             text = `[${type}]`;
           }
 
           console.log(`📩 FROM: ${phone} | TYPE: ${type} | TEXT: "${text}"`);
-          await handleMessage(phone, text, hasMedia);
+          await handleMessage(phone, text, media);
         }
 
         for (const s of statuses) {

@@ -13,6 +13,8 @@ import LeaveRequest from "../models/LeaveRequest.js";
 import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { ambulanceForSlot } from "./rotaService.js";
+import { passesAvailabilityGate } from "./emergencyService.js";
+import Availability from "../models/Availability.js";
 
 // This app's real rosters routinely run staff 40-50h/week (4-5 shifts of
 // 10h) without that alone being an Overtime Breach (a separate 44h
@@ -134,7 +136,15 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
       ? personShifts.some((s) => s.date === date && toMs(date, s.start) < toMs(date, end) && toMs(date, start) < toMs(date, s.end))
       : personShifts.some((s) => s.date === date);
     const alreadyRostered = isRosteredOn(person.id, date);
-    const available = !onLeave && !overlapping && !alreadyRostered;
+    // Part-timers only count as available on a date the Director has
+    // actually approved (same rule emergencyService's broadcast eligibility
+    // uses) — without this, an idle part-timer with no approved availability
+    // would score as a perfect candidate (zero conflicts, zero hours, full
+    // rest) and could get permanently slotted into the Monthly Schedule for
+    // a day they never agreed to work, bypassing the broadcast-accept flow
+    // entirely. Full-timers are unaffected (always true).
+    const partTimeApproved = await passesAvailabilityGate(person, date);
+    const available = !onLeave && !overlapping && !alreadyRostered && partTimeApproved;
     // Real reason a near-miss candidate isn't pickable right now — surfaced
     // by the recommendations endpoint's includeUnavailable fallback below,
     // so a Director sees WHY someone can't be assigned instead of just a
@@ -143,7 +153,8 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
     const unavailableReason = available ? null
       : onLeave ? "On approved leave"
       : alreadyRostered ? "Already rostered on another ambulance that day"
-      : "Already scheduled for an overlapping shift";
+      : overlapping ? "Already scheduled for an overlapping shift"
+      : "Part-time — no approved availability for this date";
 
     const weekShifts = personShifts.filter((s) => s.date >= weekStart && s.date <= weekEnd);
     const weeklyHours = weekShifts.reduce((sum, s) => sum + shiftHours(s), 0) + rosterHoursBetween(person.id, weekStart, weekEnd);
@@ -218,6 +229,13 @@ export async function getStaffAvailability(date) {
     if (person && parseLeaveDates(req.leaveDates).includes(date)) onLeaveToday.add(person.id);
   }
 
+  // Same rule rankCandidates/emergencyService use: a part-timer only counts
+  // as free on a date the Director has actually approved — otherwise they'd
+  // show as "Free" here for literally any date, same misleading gap this
+  // whole fix addresses.
+  const approvedAvailability = await Availability.find({ status: "approved", dates: date }).lean();
+  const partTimeApprovedToday = new Set(approvedAvailability.map((a) => a.staffId));
+
   function workingAmbulance(staffId, role) {
     const doc = rosterByRole[role];
     const row = doc?.roster.find((r) => r.date === date);
@@ -240,6 +258,9 @@ export async function getStaffAvailability(date) {
     const ambulance = workingAmbulance(s.id, s.role);
     if (ambulance) {
       return { staffId: s.id, name: s.name, role: s.role, available: false, detail: `Rostered on ${ambulance}` };
+    }
+    if (s.employmentType === "part-time" && !partTimeApprovedToday.has(s.id)) {
+      return { staffId: s.id, name: s.name, role: s.role, available: false, detail: "Part-time — no approved availability for this date" };
     }
     return { staffId: s.id, name: s.name, role: s.role, available: true, detail: "Free" };
   });

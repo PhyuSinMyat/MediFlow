@@ -13,7 +13,7 @@ import { uploadToCloudinary } from "../services/mediaService.js";
 import { verifyMedicalCertificate } from "../services/mcVerificationService.js";
 import { computeLeaveImpact } from "../services/leaveImpactService.js";
 import { logDecision, impactFromCoverageDrop } from "../services/decisionLogService.js";
-import { computeLowBalanceAlerts, checkLeaveTypeLimit, checkNoOverlappingRequest } from "../services/leaveBalanceService.js";
+import { computeLowBalanceAlerts, checkLeaveTypeLimit, checkNoOverlappingRequest, checkHasShiftOnDates } from "../services/leaveBalanceService.js";
 
 // The instant leave is approved, push it into any Monthly Schedule that's
 // already been generated for the covered dates — staff shouldn't have to
@@ -130,6 +130,9 @@ export async function create(req, res) {
   const overlapCheck = await checkNoOverlappingRequest({ phone: person.phone, parsedDates });
   if (!overlapCheck.allowed) return res.status(400).json({ error: overlapCheck.error });
 
+  const shiftCheck = await checkHasShiftOnDates({ phone: person.phone, parsedDates });
+  if (!shiftCheck.allowed) return res.status(400).json({ error: shiftCheck.error });
+
   if (leaveTypeRecord.requiresDocument && !mcDocumentBase64)
     return res.status(400).json({ error: `A supporting document upload is required for ${leaveType}.` });
 
@@ -213,7 +216,6 @@ async function approveRecord(record, decidedBy) {
     `🎉 *Great news, ${record.fullName}!*\n\n` +
     `Your *${record.leaveType}* for *${record.leaveDates}* has been *approved* ✅\n\n` +
     `We hope you have a restful recovery. Get well soon! 🙏\n\n` +
-    `_Please ensure your shift is covered before your leave._\n\n` +
     `Reference ID: *${record.id}*`
   );
 

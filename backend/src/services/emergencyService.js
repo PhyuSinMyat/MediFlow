@@ -20,7 +20,12 @@ async function isEligiblePartTimer(staffId, date) {
   return Boolean(match);
 }
 
-async function passesAvailabilityGate(staffMember, date) {
+// Exported so recommendationService.js's candidate ranking (used by Conflict
+// Resolution's assign/replace actions, not just emergency broadcasts) can
+// apply the exact same rule — otherwise a Director could pick a part-timer
+// straight off the recommendation list for a date they were never actually
+// approved for, sidestepping the broadcast-accept flow entirely.
+export async function passesAvailabilityGate(staffMember, date) {
   if (staffMember.employmentType !== "part-time") return true;
   return isEligiblePartTimer(staffMember.id, date);
 }
