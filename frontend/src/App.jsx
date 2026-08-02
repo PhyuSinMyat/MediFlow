@@ -2527,6 +2527,7 @@ function PaScheduleTab() {
   const [data,setData]   = useState(null);   // published rota payload from /api/rota/my
   const [errMsg,setErrMsg] = useState(null); // "Schedule not published yet" etc.
   const [sel,setSel]     = useState(null);   // selected day entry
+  const [view,setView]   = useState("calendar"); // "calendar" | "list"
 
   function load(y,m0) {
     setData(null); setErrMsg(null); setSel(null);
@@ -2568,6 +2569,78 @@ function PaScheduleTab() {
     return C.indigo; // work
   };
 
+  // ── Derived views over the loaded month ──
+  const pad = (n) => String(n).padStart(2,"0");
+  const days = data?.days || [];
+  const workDays = days.filter(d => d.status==="work");
+  const counts = {
+    work:  workDays.length,
+    rest:  days.filter(d=>d.status==="rest").length,
+    leave: days.filter(d=>d.status==="leave").length,
+    ph:    days.filter(d=>d.status==="ph").length,
+  };
+  const todayStr = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+  const nextShift = workDays.find(d => d.date >= todayStr) || null; // first upcoming shift this month
+  const isThisMonth = year===now.getFullYear() && month===now.getMonth();
+
+  const prettyDate = (dateStr, opts={weekday:"short",day:"numeric",month:"short"}) =>
+    new Date(dateStr+"T00:00:00").toLocaleDateString("en-SG", opts);
+
+  // Export the month's working shifts as a calendar file (.ics) staff can
+  // import into Google/Apple/Outlook Calendar.
+  function downloadIcs() {
+    if (!workDays.length) { showToast("No shifts to export this month.", "info"); return; }
+    const stamp = (date, time) => `${date.replace(/-/g,"")}T${time.replace(":","")}00`;
+    const dtstamp = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z"); // e.g. 20260802T120000Z
+    const lines = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//EFAR//Schedule//EN","CALSCALE:GREGORIAN"];
+    workDays.forEach(d => {
+      const desc = [
+        d.ambulance ? `Ambulance ${d.ambulance}` : "",
+        d.partner ? `With ${d.partner.name} (${d.partner.role})` : "",
+        d.covering ? "Covering a colleague's leave" : "",
+      ].filter(Boolean).join(", ");
+      lines.push(
+        "BEGIN:VEVENT",
+        `UID:efar-${d.date}-${data.slot||"x"}@efar.com.sg`,
+        `DTSTAMP:${dtstamp}`,
+        `SUMMARY:${d.emergency ? "EFAR Emergency Shift" : "EFAR Shift"}${d.ambulance?` - ${d.ambulance}`:""}`,
+        `DTSTART:${stamp(d.date, d.shift.start)}`,
+        `DTEND:${stamp(d.date, d.shift.end)}`,
+        ...(desc ? [`DESCRIPTION:${desc}`] : []),
+        "END:VEVENT",
+      );
+    });
+    lines.push("END:VCALENDAR");
+    const blob = new Blob([lines.join("\r\n")], { type:"text/calendar;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `efar-schedule-${year}-${pad(month+1)}.ics`;
+    a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  // Clean printable / save-as-PDF view of the month's working shifts.
+  function printSchedule() {
+    if (!workDays.length) { showToast("No shifts to print this month.", "info"); return; }
+    const esc = (s) => String(s).replace(/[&<>]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
+    const rows = workDays.map(d =>
+      `<tr><td>${esc(prettyDate(d.date, {weekday:"short",day:"numeric",month:"short",year:"numeric"}))}</td>`
+      + `<td>${d.shift.start}–${d.shift.end}</td>`
+      + `<td>${esc(d.ambulance||"—")}${d.covering?" <em>(covering)</em>":""}${d.emergency?" 🚨":""}</td>`
+      + `<td>${d.partner?esc(d.partner.name):"—"}</td></tr>`
+    ).join("");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>My EFAR Schedule — ${MONTH_NAMES[month]} ${year}</title>
+      <style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:28px}
+      h1{font-size:18px;margin:0 0 2px}.sub{font-size:12px;color:#666;margin:0 0 12px}
+      table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:5px 8px;text-align:left;font-size:12px}th{background:#eef}</style></head>
+      <body><h1>${esc(data.role||"")} Schedule — ${MONTH_NAMES[month]} ${year}</h1>
+      <div class="sub">${workDays.length} working shift(s) · exported ${new Date().toLocaleDateString("en-SG")}</div>
+      <table><thead><tr><th>Date</th><th>Shift</th><th>Ambulance</th><th>Paired crew</th></tr></thead><tbody>${rows}</tbody></table>
+      <script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`;
+    const w = window.open("", "_blank");
+    if (!w) { showToast("Allow pop-ups to print your schedule.", "error"); return; }
+    w.document.write(html); w.document.close();
+  }
+
   return (
     <>
       <SCard title={`📅 ${MONTH_NAMES[month]} ${year}`} g={G.indigo}
@@ -2576,6 +2649,10 @@ function PaScheduleTab() {
           <div style={{ display:"flex",gap:12,alignItems:"center",marginTop:4 }}>
             <button onClick={prevMonth} style={{ padding:"5px 14px",borderRadius:6,background:C.cardDeep,border:`1px solid ${C.border}`,cursor:"pointer",fontSize:13 }}>‹ Prev</button>
             <button onClick={nextMonth} style={{ padding:"5px 14px",borderRadius:6,background:C.cardDeep,border:`1px solid ${C.border}`,cursor:"pointer",fontSize:13 }}>Next ›</button>
+            {!isThisMonth && (
+              <button onClick={()=>{ setYear(now.getFullYear()); setMonth(now.getMonth()); }}
+                style={{ padding:"5px 12px",borderRadius:6,background:`${C.indigo}0c`,border:`1px solid ${C.indigo}`,color:C.indigo,cursor:"pointer",fontSize:12.5,fontWeight:700 }}>Today</button>
+            )}
             {data && (
               <span style={{ fontSize:11.5,fontWeight:700,color:C.green,background:`${C.green}12`,border:`1px solid ${C.green}40`,borderRadius:12,padding:"3px 11px" }}>
                 ● Published{data.ambulance?` · ${data.ambulance}`:""}
@@ -2603,6 +2680,47 @@ function PaScheduleTab() {
 
         {data && (
           <>
+            {/* Next shift — quick glance at the upcoming working day */}
+            {isThisMonth && (
+              <div style={{ borderRadius:10,border:`1px solid ${C.indigo}30`,background:`${C.indigo}08`,padding:"12px 16px",marginBottom:14,display:"flex",alignItems:"center",gap:14,flexWrap:"wrap" }}>
+                <div style={{ fontSize:22 }}>{nextShift?.emergency ? "🚨" : "🚑"}</div>
+                <div style={{ flex:1,minWidth:180 }}>
+                  <div style={{ fontSize:10.5,fontWeight:700,color:C.muted,letterSpacing:"0.05em" }}>YOUR NEXT SHIFT</div>
+                  {nextShift ? (
+                    <div style={{ fontSize:14,fontWeight:700,color:C.text }}>
+                      {prettyDate(nextShift.date, {weekday:"long",day:"numeric",month:"long"})} · {nextShift.shift.start}–{nextShift.shift.end}
+                      <span style={{ color:C.indigo }}> · {nextShift.ambulance}</span>
+                      {nextShift.covering && <span style={{ color:C.orange,fontWeight:700,fontSize:12 }}> · covering</span>}
+                      {nextShift.partner && <span style={{ color:C.sub,fontWeight:600,fontSize:12.5 }}> · with {nextShift.partner.name}</span>}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize:13.5,fontWeight:600,color:C.sub }}>No more shifts scheduled this month — enjoy the rest!</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Month summary + actions */}
+            <div style={{ display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:14 }}>
+              {[["Working",counts.work,C.indigo],["Rest",counts.rest,C.muted],["Leave",counts.leave,C.green],["Public Hol.",counts.ph,C.teal]].map(([l,v,c])=>(
+                <div key={l} style={{ borderRadius:8,border:`1px solid ${C.border}`,padding:"6px 12px",minWidth:74 }}>
+                  <div style={{ fontSize:17,fontWeight:800,color:c }}>{v}</div>
+                  <div style={{ fontSize:10.5,color:C.muted }}>{l}</div>
+                </div>
+              ))}
+              <div style={{ flex:1 }} />
+              <div style={{ display:"flex",borderRadius:7,overflow:"hidden",border:`1px solid ${C.border}` }}>
+                {[["calendar","📅 Calendar"],["list","📋 List"]].map(([v,label])=>(
+                  <button key={v} onClick={()=>setView(v)}
+                    style={{ padding:"6px 12px",border:"none",background:view===v?C.indigo:"#fff",color:view===v?"#fff":C.sub,fontSize:12,fontWeight:600,cursor:"pointer" }}>{label}</button>
+                ))}
+              </div>
+              <button onClick={downloadIcs} title="Import your shifts into Google / Apple / Outlook Calendar"
+                style={{ padding:"6px 13px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12,fontWeight:600,cursor:"pointer" }}>📅 Add to Calendar</button>
+              <button onClick={printSchedule}
+                style={{ padding:"6px 13px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12,fontWeight:600,cursor:"pointer" }}>🖨 Print</button>
+            </div>
+
             {/* Legend */}
             <div style={{ display:"flex",gap:12,flexWrap:"wrap",marginBottom:16 }}>
               {[["Working Day",C.indigo],["Emergency Shift",C.orange],["Approved Leave",C.green],["Public Holiday",C.teal],["Rest Day","#9ca3af"]].map(([l,c])=>(
@@ -2611,6 +2729,9 @@ function PaScheduleTab() {
                 </span>
               ))}
             </div>
+
+            {/* Calendar view */}
+            {view==="calendar" && (<>
             {/* Day headers */}
             <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:3 }}>
               {DAY_NAMES.map(d=><div key={d} style={{ textAlign:"center",fontSize:11,fontWeight:600,color:C.muted,padding:"4px 0" }}>{d}</div>)}
@@ -2636,7 +2757,7 @@ function PaScheduleTab() {
                         <>
                           {entry.emergency && <div>🚨 Emergency</div>}
                           <div style={{ fontWeight:700 }}>{entry.shift.start}–{entry.shift.end}</div>
-                          <div style={{ color:C.teal,fontWeight:700,fontSize:9 }}>{entry.ambulance}{entry.covering && " (covering)"}</div>
+                          <div style={{ color:C.teal,fontWeight:700,fontSize:9 }}>{entry.ambulance}{entry.covering && " (cover)"}</div>
                           {entry.partner && <div style={{ color:C.sub,fontWeight:600,fontSize:9 }}>{entry.partner.name.split(" ")[0]}</div>}
                         </>
                       )}
@@ -2648,6 +2769,45 @@ function PaScheduleTab() {
                 );
               })}
             </div>
+            </>)}
+
+            {/* List (agenda) view — just the days you're on, in order */}
+            {view==="list" && (
+              <div style={{ display:"flex",flexDirection:"column",gap:6 }}>
+                {days.filter(d=>d.status!=="rest").length===0 && (
+                  <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No working days, leave or public holidays this month.</div>
+                )}
+                {days.filter(d=>d.status!=="rest").map(d=>{
+                  const col = dayColor(d);
+                  const isToday = d.date===todayStr;
+                  return (
+                    <div key={d.date} onClick={()=>{ if(d.status==="work") setSel(d); }}
+                      style={{ display:"flex",alignItems:"center",gap:12,padding:"9px 12px",borderRadius:9,border:`1px solid ${isToday?C.indigo:C.border}`,background:isToday?`${C.indigo}08`:"#fff",cursor:d.status==="work"?"pointer":"default" }}>
+                      <div style={{ width:44,textAlign:"center",flexShrink:0 }}>
+                        <div style={{ fontSize:16,fontWeight:800,color:isToday?C.indigo:C.text }}>{d.date.slice(8)}</div>
+                        <div style={{ fontSize:9.5,color:C.muted,fontWeight:600 }}>{d.day}</div>
+                      </div>
+                      <div style={{ width:4,alignSelf:"stretch",borderRadius:2,background:col }} />
+                      <div style={{ flex:1,minWidth:0 }}>
+                        {d.status==="work" && (
+                          <>
+                            <div style={{ fontSize:13,fontWeight:700,color:C.text }}>
+                              {d.emergency && <span style={{ color:C.orange }}>🚨 </span>}{d.shift.start}–{d.shift.end}
+                              <span style={{ color:C.indigo }}> · {d.ambulance}</span>
+                              {d.covering && <span style={{ fontSize:10.5,fontWeight:700,color:C.orange,background:`${C.orange}15`,borderRadius:10,padding:"1px 7px",marginLeft:6 }}>covering</span>}
+                            </div>
+                            {d.partner && <div style={{ fontSize:11.5,color:C.sub }}>with {d.partner.name} ({d.partner.role})</div>}
+                          </>
+                        )}
+                        {d.status==="leave" && <div style={{ fontSize:13,fontWeight:700,color:C.green }}>✅ Approved Leave</div>}
+                        {d.status==="ph" && <div style={{ fontSize:13,fontWeight:700,color:C.teal }}>🎉 Public Holiday</div>}
+                      </div>
+                      {isToday && <span style={{ fontSize:9,color:C.indigo,fontWeight:800 }}>TODAY</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
       </SCard>
