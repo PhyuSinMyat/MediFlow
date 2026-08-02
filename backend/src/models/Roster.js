@@ -18,6 +18,10 @@ const rosterSchema = new mongoose.Schema({
   status:      { type: String, default: "draft", enum: ["draft", "published"] },
   publishedAt: { type: Date, default: null },
   publishedBy: { type: String, default: "" },
+  // Snapshot of { roster, slotMap } as it was at the moment of publishing, so
+  // the Director can see exactly what changed in the draft since staff last
+  // saw it (draft-vs-published diff). Null until first published.
+  publishedSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
   generatedBy: { type: String, default: "" }, // director user id/email
   generatedAt: { type: Date, default: Date.now },
 });

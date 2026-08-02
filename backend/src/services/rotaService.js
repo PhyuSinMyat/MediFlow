@@ -589,13 +589,24 @@ export async function clearRotaShift({ year, month, role, date, slot }) {
 }
 
 // Publish every rota generated for the month (Driver + Paramedic together).
+// Each doc also captures a publishedSnapshot of what it looks like right now,
+// so later draft edits can be diffed against "what staff last saw".
 export async function publishMonth({ year, month, publishedBy = "" }) {
-  const result = await Roster.updateMany(
-    { year, month },
-    { status: "published", publishedAt: new Date(), publishedBy }
-  );
-  if (result.matchedCount === 0) throw new Error("No rota generated for that month yet");
-  return { published: result.matchedCount };
+  const docs = await Roster.find({ year, month });
+  if (docs.length === 0) throw new Error("No rota generated for that month yet");
+  const now = new Date();
+  for (const doc of docs) {
+    doc.status = "published";
+    doc.publishedAt = now;
+    doc.publishedBy = publishedBy;
+    doc.publishedSnapshot = {
+      roster: JSON.parse(JSON.stringify(doc.roster)),
+      slotMap: JSON.parse(JSON.stringify(doc.slotMap || {})),
+    };
+    doc.markModified("publishedSnapshot");
+    await doc.save();
+  }
+  return { published: docs.length };
 }
 
 // Pull a published month back to draft (Driver + Paramedic together) so staff
