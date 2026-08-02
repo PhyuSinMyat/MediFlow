@@ -1194,20 +1194,9 @@ function DirectorMonthlyTab({ goToConflicts }) {
     if (res.status === "draft") showToast("Edited — schedule is back to DRAFT. Publish again when done.", "info");
   }
 
-  // Reassigning a slot deliberately allows picking someone already holding
-  // another slot this month — Conflict Detection's auto-scan is the safety
-  // net that flags that as a Double Booking, rather than this being blocked
-  // upfront.
-  async function assignSlot(slot, staffId) {
-    if (!staffId) return;
-    const res = await http.put("/api/rota/slot", { year, month, role, slot, staffId });
-    if (res?.error) { showToast(res.error, "error"); return; }
-    setRotas(r=>({ ...r, [role]: res }));
-    showToast("Slot reassigned — schedule is back to DRAFT. Publish again when done.", "info");
-  }
-
-  // One-off shift override for a SINGLE date — unlike assignSlot above, this
-  // never touches any other day. Additive: it doesn't replace whoever's
+  // One-off shift override for a SINGLE date — unlike a slot's regular
+  // recurring assignment, this never touches any other day. Additive: it
+  // doesn't replace whoever's
   // normally in that slot, so assigning someone already working elsewhere
   // that day is exactly how a deliberate same-day double-booking gets
   // recorded (and then caught by Conflict Detection's auto-scan).
@@ -1481,23 +1470,9 @@ function DirectorMonthlyTab({ goToConflicts }) {
                     {slots.map(s=>(
                       <th key={s} style={{ padding:"6px 4px",color:C.sub,fontSize:10.5,minWidth:72 }}>
                         <div style={{ fontWeight:800 }}>{slotLabel(s)}{s==="D9"&&<span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</div>
-                        {editMode ? (
-                          <select
-                            value={rota.slotMap?.[s]?.staffId || ""}
-                            onChange={e=>assignSlot(s, e.target.value)}
-                            title="Reassign which staff member fills this ambulance slot"
-                            style={{ fontSize:10,fontWeight:600,color:C.text,maxWidth:88,border:`1px solid ${C.border}`,borderRadius:4,padding:"2px 1px" }}
-                          >
-                            {!rota.slotMap?.[s] && <option value="">unassigned</option>}
-                            {staffList.filter(p=>p.role===role).map(p=>(
-                              <option key={p.id} value={p.id}>{p.name}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <div style={{ fontWeight:500,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:90 }}>
-                            {rota.slotMap?.[s]?.name || "unassigned"}
-                          </div>
-                        )}
+                        <div style={{ fontWeight:500,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:90 }}>
+                          {rota.slotMap?.[s]?.name || "unassigned"}
+                        </div>
                       </th>
                     ))}
                   </tr>
