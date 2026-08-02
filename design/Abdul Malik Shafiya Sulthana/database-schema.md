@@ -3,13 +3,17 @@
 **Engine:** MongoDB (Atlas, cloud-hosted) via Mongoose ODM.
 **Model in code:** `backend/src/models/Roster.js`.
 
-This documents the **`rosters`** collection — the storage behind the auto-rota
-feature. It's a new collection added for monthly scheduling; the platform's
-other collections (`users`, `staff`, `shifts`, `leaverequests`,
-`emergencybroadcasts`, `sessions`, `sessionhistories`, `metas`) are documented
-in `../Bhargavi Venkatesh/database-schema.md`. This feature **reads** from
-`staff` (to map slots to people) and `leaverequests` (to overlay approved
-leave), but only writes to `rosters`.
+This documents the collections behind the auto-rota feature:
+- **`rosters`** — the saved monthly schedules (main collection).
+- **`holidays`** — cached public holidays per year (auto-fetched).
+- **`metas`** — a shared key/value store; this feature uses the
+  `weekendRestPolicies` key for the flexible rest-day policy history.
+
+The platform's other collections (`users`, `staff`, `shifts`, `leaverequests`,
+`emergencybroadcasts`, `sessions`, `sessionhistories`, and the rest of `metas`)
+are documented in `../Bhargavi Venkatesh/database-schema.md`. This feature
+**reads** from `staff` (to map slots to people) and `leaverequests` (to overlay
+approved leave), and **writes** `rosters`, `holidays`, and the rest-policy `metas` key.
 
 ---
 
@@ -28,8 +32,9 @@ month writes two documents: one for `Driver`, one for `Paramedic`.
 | `summary` | `Mixed` | `required` | Per-slot day counts — see shape below |
 | `slotMap` | `Mixed` | default `{}` | Maps each slot `D1`–`D9` to a real staff member — see below |
 | `status` | `String` | default `"draft"`, enum `["draft","published"]` | Staff can only ever see `published` rotas |
-| `publishedAt` | `Date` | nullable | Set when published, cleared on any edit |
+| `publishedAt` | `Date` | nullable | Set when published, cleared on any edit / unpublish |
 | `publishedBy` | `String` | default `""` | Director id/email who published |
+| `publishedSnapshot` | `Mixed` | nullable | `{ roster, slotMap }` captured at publish time, so later draft edits can be diffed against "what staff last saw" |
 | `generatedBy` | `String` | default `""` | Director id/email who generated |
 | `generatedAt` | `Date` | default now | When (re)generated |
 
@@ -60,6 +65,10 @@ One object per day of the month, in date order:
   - `"PH"` — public holiday (off)
   - `"L"` — on approved leave (off)
   - `""` — rest / off day
+- `subs` *(optional)* — per-day cover overrides: `{ "D3": { "staffId": "S-012", "name": "Daniel Tan" } }`.
+  Written when a leave gap is auto-covered, or by a one-off shift assignment
+  (`PUT /api/rota/shift`). The person in `subs[Dn]` is credited as actually
+  crewing `AMB-0n` that day.
 
 **Slot semantics:** slots `D1`–`D8` rotate weekend duty in pairs by ISO week
 (groups `{D1,D2}`, `{D3,D4}`, `{D5,D6}`, `{D7,D8}` — see
@@ -67,6 +76,10 @@ One object per day of the month, in date order:
 shifts lost to leave (see `applyApprovedLeave` in `rotaService.js`). Slot `Dn`
 crews ambulance `AMB-0n`, and the same slot number across the Driver and
 Paramedic rotas forms one ambulance crew.
+
+**Weekend rest days** are configurable per month (see the `metas` collection
+below): a crew that works a weekend gets surrounding weekdays off, stored as
+day-offsets from the worked Saturday (default Friday-before `-1` + Monday-after `+2`).
 
 ---
 
@@ -99,6 +112,52 @@ keep their generic label in the UI/CSV.
 
 ---
 
+## Collection: `holidays`
+
+Cached public holidays for a whole year, so the rota doesn't depend on a
+hand-maintained file. Populated automatically the first time a year is needed
+(fetched from a public Singapore holiday API; falls back to the bundled
+`holidays.json`), and re-fetchable on demand. Model: `backend/src/models/Holiday.js`.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `year` | `Number` | `required`, unique, indexed | Calendar year, e.g. `2026` |
+| `source` | `String` | default `"api"` | `"api"` (live fetch) or `"fallback"` (bundled JSON) |
+| `holidays` | `[{ date, name }]` | | `date` = `"YYYY-MM-DD"`, `name` = holiday name |
+| `fetchedAt` | `Date` | default now | When the set was fetched/cached |
+
+```json
+{ "year": 2026, "source": "api", "fetchedAt": "…",
+  "holidays": [ { "date": "2026-08-10", "name": "National Day" } ] }
+```
+
+---
+
+## Collection: `metas` — `weekendRestPolicies` key
+
+The shared `metas` key/value store (documented fully in Bhargavi's schema) holds
+the flexible **rest-day policy history** under the key `weekendRestPolicies`. The
+`value` is an array of policies, each effective from a chosen month; generation
+uses the most recent one effective on or before the month being generated.
+
+```json
+{
+  "key": "weekendRestPolicies",
+  "value": [
+    { "effectiveFrom": "2026-09",
+      "offsets": [-1, 2],
+      "labels": ["Friday (before weekend)", "Monday (after weekend)"],
+      "setBy": "director@efar.com.sg", "setAt": "…" }
+  ]
+}
+```
+
+- `offsets` — day-offsets from the worked Saturday (`-1` = Friday before, `+2` =
+  Monday after, …); the worked weekend (`0`, `+1`) is never a rest day.
+- Only **future** months are editable — the current month and earlier are locked.
+
+---
+
 ## Relationships
 
 ```
@@ -118,9 +177,13 @@ was expanded — see the AI log).
 
 ## How a rota is built (data flow)
 
-1. **`generateRoster(year, month)`** — pure logic in `rotaService.js` produces
-   the day grid: weekdays working, weekend groups rotating by ISO week, plus
-   public-holiday allocation (`rotaHolidayService.js`, from `data/holidays.json`).
+1. **`generateRoster(year, month, restOffsets, holidays)`** — pure logic in
+   `rotaService.js` produces the day grid: weekdays working, weekend groups
+   rotating by ISO week, the configurable rest-day offsets applied around each
+   weekend, plus public-holiday allocation. The offsets come from
+   `restPolicyService.getApplicableOffsets` and the holidays from
+   `rotaHolidayService.getHolidaysForMonth` (cached `holidays` collection),
+   both resolved just before generation.
 2. **`buildSlotMap(role)`** — reads `staff` and maps `D1`–`D9`.
 3. **`buildLeaveIndex(year, month)`** — reads approved `leaverequests`, matches
    to staff by normalized phone, parses free-text `leaveDates`

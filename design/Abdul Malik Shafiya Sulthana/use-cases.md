@@ -21,9 +21,9 @@ Roster cell values used throughout: `W` = working, `PH` = public holiday (off),
 **Trigger:** Director opens the Monthly Schedule tab, picks a year and month, and clicks **Generate**.
 
 **Main Flow:**
-1. Director selects a year and month and submits.
+1. Director selects a year and month (optionally adjusting the weekend rest days for that month first — see UC-R09) and submits.
 2. Frontend calls `POST /api/rota/generate` with `{ year, month }`.
-3. Backend runs the rotation logic once and produces **two** draft rotas for the month — one for **Drivers**, one for **Paramedics** — using the same rules (weekday working, weekend group rotation, public-holiday allocation).
+3. Backend runs the rotation logic once and produces **two** draft rotas for the month — one for **Drivers**, one for **Paramedics** — using the same rules: weekday working, weekend group rotation, the **configurable weekend rest-day policy** in force for that month (UC-R09), and **public-holiday allocation from automatically-fetched holidays** (UC-R10).
 4. Each rota's 9 generic slots (D1–D9) are mapped onto real staff of that role, taken from the Staff collection in stable ID order.
 5. Approved leave for that month is overlaid: anyone on leave is marked `L` and cannot hold a shift that day (see UC-R06).
 6. Both rotas are saved with status **draft** and returned to the Director for review.
@@ -31,7 +31,7 @@ Roster cell values used throughout: `W` = working, `PH` = public holiday (off),
 **Edge Cases / Alternative Flows:**
 - Missing or invalid year/month (month outside 1–12) → `400`, "Valid year and month (1-12) are required."
 - Regenerating a month that was already generated **replaces** the existing rotas and resets them to draft (any prior manual edits or publish status are discarded — this is a deliberate upsert).
-- If fewer than 9 staff exist for a role, the unfilled slots keep their generic `D`-label and simply show no name.
+- If fewer than 9 staff exist for a role, the unfilled slots keep their generic `D`-label and simply show no name — this is later surfaced as a **Missing Staff** issue (UC-R12).
 
 ---
 
@@ -75,13 +75,15 @@ Roster cell values used throughout: `W` = working, `PH` = public holiday (off),
 **Trigger:** Director is satisfied with both draft rotas and clicks **Publish**.
 
 **Main Flow:**
-1. Frontend calls `POST /api/rota/publish` with `{ year, month }`.
-2. Backend marks **every** rota for that month (Driver + Paramedic together) as **published**, stamping `publishedAt` and `publishedBy`.
-3. From this point, staff can see their own schedule (UC-R05). The status badge shows PUBLISHED only when the month is published.
+1. Frontend first calls `GET /api/rota/validate` and shows the **Constraint Validation** dialog (UC-R12). Publishing is only offered when every check passes (or the Director explicitly overrides).
+2. On confirm, frontend calls `POST /api/rota/publish` with `{ year, month }`.
+3. Backend re-runs the same validation as a gate. If it fails and `force` is not set, it returns `409` with the failing checks. Otherwise it marks **every** rota for that month (Driver + Paramedic together) as **published**, stamping `publishedAt`/`publishedBy`, and captures a `publishedSnapshot` of each rota (so later draft edits can be diffed against what staff last saw).
+4. From this point, staff can see their own schedule (UC-R05). The status badge shows PUBLISHED only when the month is published.
 
 **Edge Cases:**
 - Publishing a month that was never generated → `400`, "No rota generated for that month yet."
-- Any later cell edit (UC-R03) knocks the month back to draft and requires re-publishing.
+- Validation fails and no override → `409` with `{ error, validation }`; the Director resolves the issues or clicks **Publish Anyway** (logged as an override).
+- Any later cell edit (UC-R03) knocks the month back to draft and requires re-publishing. The **Unpublish** action (UC-R11) does this deliberately.
 
 ---
 
@@ -147,3 +149,85 @@ Roster cell values used throughout: `W` = working, `PH` = public holiday (off),
 - `OPENROUTER_API_KEY` not configured → `500`, "AI query unavailable: OPENROUTER_API_KEY is not set in .env." The rest of the rota feature works without it — AI analysis is purely optional.
 - Month never generated → `404`.
 - Upstream AI/API failure → `500` with the error detail.
+
+---
+
+## UC-R09: Configure Weekend Rest Days (Director)
+
+**Actor:** Operations Director
+**Trigger:** From the Auto-Scheduler (before generating) or the Monthly Schedule edit view, the Director opens the rest-day picker.
+
+**Main Flow:**
+1. A crew that works a weekend (Sat + Sun) gets surrounding weekdays off in return. The picker shows a **12-day strip** — `M T W T F [Sat Sun] M T W T F` — with the weekend pinned as WORK; the Director clicks the days that should be rest days (they turn purple).
+2. Each rest day is stored as an **offset** from the worked Saturday (Friday-before = −1, Monday-after = +2, …). The default is Friday-before + Monday-after — the original rota rule.
+3. Frontend calls `PUT /api/rota/rest-policy` with `{ effectiveFrom: "YYYY-MM", offsets: [...] }`.
+4. The policy is saved with an **effective month**, keeping a history of changes. Generating any month uses the most recent policy effective on or before it (else the default).
+
+**Edge Cases:**
+- The current month (and earlier) is **locked** — its schedule is already live: `PUT` for `effectiveFrom <= current month` → `400`. The UI defaults the picker to the next editable month and greys out locked months.
+- Offsets for the worked weekend (Sat = 0, Sun = +1) or outside the two weeks are ignored on save.
+- Saving a policy does **not** rewrite already-generated months — the Director regenerates the affected month to apply it.
+
+---
+
+## UC-R10: Automatic Public Holidays (System)
+
+**Actor:** System (during generation)
+**Trigger:** A rota is generated for a year whose holidays haven't been cached yet.
+
+**Main Flow:**
+1. The first time a year is needed, the system fetches that year's Singapore public holidays from a public holiday API and caches them in the `holidays` collection (source `"api"`).
+2. Generation reads the cached set and allocates public-holiday days off across the crew groups (flexible Tue/Wed/Thu allocation, plus a standby-slot rule).
+3. The Director can also view/refresh holidays via `GET /api/rota/holidays?year=&refresh=1`.
+
+**Edge Cases:**
+- If the live fetch fails (e.g. offline), the system falls back to the bundled `holidays.json` and caches that (source `"fallback"`), so generation is always deterministic.
+- No hand-maintained holiday list is required in normal operation.
+
+---
+
+## UC-R11: Unpublish a Month (Director)
+
+**Actor:** Operations Director
+**Trigger:** Director needs to pull a published schedule back out of staff view.
+
+**Main Flow:**
+1. On a published month the Publish button is replaced by **Unpublish**.
+2. Frontend calls `POST /api/rota/unpublish` with `{ year, month }`.
+3. Backend flips every rota for that month back to **draft** and clears `publishedAt`/`publishedBy`; staff can no longer see it. The change is logged to the decision history.
+
+**Edge Cases:**
+- No published schedule for the month → `400`, "No published schedule to unpublish for that month."
+
+---
+
+## UC-R12: Constraint Validation & Smart Conflict Detection
+
+**Actor:** System / Operations Director
+**Trigger:** Before publishing (validation), or when the Director clicks **Scan for Conflicts**.
+
+**Main Flow:**
+1. The pre-publish **Constraint Validation Engine** (`GET /api/rota/validate`) re-derives the same hazard classes the conflict scan detects — Driver/Paramedic assigned, leave respected, no duplicate shifts, weekly hours under the limit, ambulance operational — and returns a pass/fail per check with a score.
+2. The **conflict scan** (`POST /api/conflicts/scan`) writes detected issues as Conflict records for the Conflict Intelligence Center: **Missing Staff** (a slot rostered to work with nobody assigned, or an assigned person no longer in the database), **Double Booking** (rostered while on approved leave, or the same person crewing two ambulances), **Understaffed Crew** (an ambulance missing one paired role), and **Overtime Breach**.
+3. Both surfaces use the **same "future days only" scope** — a problem on a day that has already passed is not actionable, so neither the validator nor the scan flags it. This keeps the publish gate and the conflict scan from disagreeing.
+
+**Edge Cases:**
+- Validation fails but the Director chooses **Publish Anyway** → publishes with `force: true`, logged as an override.
+- A leave-caused gap that already has a substitute assigned is still logged by the scan for visibility, but does not block publishing.
+
+---
+
+## UC-R13: Edit Assignments, One-off Shifts & Discard Changes (Director)
+
+**Actor:** Operations Director
+**Trigger:** Director edits the schedule in the Role Grid.
+
+**Main Flow:**
+1. **Reassign a slot for the month** — `PUT /api/rota/slot` `{ …, slot, staffId }` changes who fills an ambulance slot for the whole month.
+2. **One-off shift for a single day** — `PUT /api/rota/shift` `{ …, date, slot, staffId }` adds a cover for just that date (`PUT /api/rota/shift/clear` removes it) without touching any other day.
+3. **Discard changes** — entering edit mode snapshots the schedule; `PUT /api/rota/restore` reverts every edit made in the session, restoring the snapshot exactly (including bringing back a published version if one was edited).
+4. Any edit knocks the month back to **draft**; while a draft, a diff panel shows what changed since it was last published.
+
+**Edge Cases:**
+- Reassigning someone already holding another slot is deliberately allowed — the conflict scan (UC-R12) catches the resulting double-booking rather than blocking it up front.
+- Invalid `slot` (outside `D1`–`D9`), a `date` not in the month, or an unknown `staffId` → `400`/`404` with the specific reason.
