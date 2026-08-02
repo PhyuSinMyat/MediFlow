@@ -23,6 +23,8 @@ router.get("/", rotaController.getRota);
 router.get("/hours", rotaController.hours);
 router.get("/rest-policy", rotaController.getRestPolicy);
 router.put("/rest-policy", rotaController.setRestPolicy);
+router.get("/holidays", rotaController.holidays);
+router.put("/restore", rotaController.restore);
 router.put("/cell", rotaController.editCell);
 router.put(
   "/slot",
@@ -53,6 +55,7 @@ router.put(
 );
 router.get("/validate", rotaController.validate);
 router.post("/publish", rotaController.publish);
+router.post("/unpublish", rotaController.unpublish);
 router.get("/csv", rotaController.downloadCsv);
 router.post("/query-ai", rotaController.queryAi);
 

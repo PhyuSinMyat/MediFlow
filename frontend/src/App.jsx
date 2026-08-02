@@ -948,8 +948,55 @@ function DashboardTab({ goToConflicts }) {
    AUTO SCHEDULER (Ops Director) — generates the monthly rota via /api/rota
    ═══════════════════════════════ */
 const ROTA_MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-// Weekdays a weekend-working crew can be given off (Sat/Sun are always worked).
-const REST_WEEKDAYS = [[1,"Monday"],[2,"Tuesday"],[3,"Wednesday"],[4,"Thursday"],[5,"Friday"]];
+
+// The rest-day picker shows the two weeks around a worked weekend as a 12-day
+// strip, each day carrying its OFFSET from the worked Saturday:
+//   Mon Tue Wed Thu Fri  [Sat Sun]  Mon Tue Wed Thu Fri
+//   -5  -4  -3  -2  -1    0   +1     +2  +3  +4  +5  +6
+// Sat (0) and Sun (+1) are always worked. Clicking any other day toggles it as
+// a rest day (offset). Default rest days = Friday-before (-1) + Monday-after (+2).
+const REST_STRIP = [
+  { off:-5, letter:"M" }, { off:-4, letter:"T" }, { off:-3, letter:"W" }, { off:-2, letter:"T" }, { off:-1, letter:"F" },
+  { off:0, letter:"S", work:true }, { off:1, letter:"S", work:true },
+  { off:2, letter:"M" }, { off:3, letter:"T" }, { off:4, letter:"W" }, { off:5, letter:"T" }, { off:6, letter:"F" },
+];
+const REST_WEEKDAY_NAME = { 1:"Monday", 2:"Tuesday", 3:"Wednesday", 4:"Thursday", 5:"Friday" };
+function offsetLabelClient(off) {
+  const wd = off < 0 ? 6 + off : off - 1;
+  return `${REST_WEEKDAY_NAME[wd] || "Day"} (${off < 0 ? "before" : "after"} weekend)`;
+}
+
+// Visual weekend rest-day picker (the 12-day strip). Selected rest days are
+// purple; the weekend is pinned as WORK and can't be toggled.
+function RestDayPicker({ offsets, onToggle, disabled }) {
+  return (
+    <div>
+      <div style={{ display:"flex",gap:6,marginBottom:5,fontSize:9,color:C.muted,fontWeight:700,letterSpacing:"0.03em" }}>
+        <span style={{ width:38*5+6*4,textAlign:"center" }}>◄ WEEK BEFORE</span>
+        <span style={{ width:38*2+6,textAlign:"center",color:C.indigo }}>WEEKEND</span>
+        <span style={{ width:38*5+6*4,textAlign:"center" }}>WEEK AFTER ►</span>
+      </div>
+      <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
+        {REST_STRIP.map(({ off,letter,work })=>{
+          const selected = offsets.includes(off);
+          const border = work ? C.indigo : selected ? C.purple : C.border;
+          const bg = work ? C.indigo : selected ? C.purple : "#fff";
+          const fg = (work || selected) ? "#fff" : C.sub;
+          return (
+            <div key={off} onClick={()=>{ if(!disabled && !work) onToggle(off); }}
+              title={work ? "Weekend — always worked" : offsetLabelClient(off)}
+              style={{ width:38,height:48,borderRadius:9,border:`1.5px solid ${border}`,background:bg,color:fg,
+                display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",
+                cursor:(disabled||work)?"default":"pointer",opacity:(disabled&&!work)?0.5:1,userSelect:"none",transition:"all 0.1s" }}>
+              <div style={{ fontSize:15,fontWeight:800 }}>{letter}</div>
+              <div style={{ fontSize:7,fontWeight:800,marginTop:1,letterSpacing:"0.02em" }}>{work?"WORK":selected?"OFF":""}</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 // Visible pipeline of what the backend is actually doing during generation —
 // reading staff + approved leave from MongoDB, applying the rotation rules.
@@ -957,8 +1004,8 @@ const GEN_STEPS = [
   "Reading staff database (Drivers & Paramedics)…",
   "Loading approved leave requests from database…",
   "Applying 4-group weekend rotation (ISO weeks)…",
-  "Adding Friday/Monday rest days around weekend shifts…",
-  "Allocating flexible public holidays (Tue/Wed/Thu)…",
+  "Applying the configured weekend rest days…",
+  "Fetching & allocating public holidays automatically…",
   "Applying standby (D9) holiday & leave-cover rules…",
   "Saving draft rota to database…",
 ];
@@ -970,12 +1017,75 @@ function SchedulerTab({ goToMonthly }) {
   const [running,setRunning] = useState(false);
   const [stepIdx,setStepIdx] = useState(-1);
   const [result,setResult]   = useState(null);
+  const [restOffsets,setRestOffsets] = useState([-1,2]);       // rest-day offsets for the chosen month (default Fri-before + Mon-after)
+  const [restApplicable,setRestApplicable] = useState(null);   // saved policy governing that month
+  const [restNextEditable,setRestNextEditable] = useState(null); // "YYYY-MM" — earliest editable month
+
+  const monthKey = `${year}-${String(month).padStart(2,"0")}`;
+  const restLocked = restNextEditable && monthKey < restNextEditable; // current/past months can't change rest days
+
+  // Load the rest-day rule that governs the chosen month, and pre-fill the
+  // picker with it (so it shows the real saved days, or the default).
+  useEffect(() => {
+    http.get(`/api/rota/rest-policy?year=${year}&month=${month}`).then(res=>{
+      if (!res || res.error) return;
+      setRestApplicable(res.applicable || null);
+      setRestNextEditable(res.nextEditableMonth || null);
+      setRestOffsets(res.applicable?.offsets?.length ? res.applicable.offsets : [-1,2]);
+    }).catch(()=>{});
+  }, [year, month]);
+
+  function toggleRestOff(off) {
+    setRestOffsets(prev => (prev.includes(off) ? prev.filter(o=>o!==off) : [...prev, off]).sort((a,b)=>a-b));
+  }
+
+  // Default to the next month that still needs scheduling: start at the current
+  // month and skip forward over any that are already fully published, so once
+  // you've published a month, reopening this tab lands on the next one.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      let y = now.getFullYear(), m = now.getMonth()+1;
+      for (let i = 0; i < 12; i++) {
+        const [d,p] = await Promise.all([
+          http.get(`/api/rota?year=${y}&month=${m}&role=Driver`),
+          http.get(`/api/rota?year=${y}&month=${m}&role=Paramedic`),
+        ]);
+        const published = d && !d.error && p && !p.error && d.status==="published" && p.status==="published";
+        if (!published) break;
+        if (m === 12) { m = 1; y++; } else m++;
+      }
+      if (!cancelled) { setYear(y); setMonth(m); }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   async function generate() {
     setRunning(true); setResult(null); setStepIdx(0);
-    // Animate through the pipeline steps while the request runs
-    const timer = setInterval(()=>setStepIdx(i=>Math.min(i+1, GEN_STEPS.length-1)), 550);
+
+    // If the rest days were changed (and this month is editable), save that
+    // policy first so the generated schedule actually uses it.
+    if (!restLocked && restOffsets.length) {
+      const saved = restApplicable?.offsets || [];
+      const changed = JSON.stringify([...saved].sort((a,b)=>a-b)) !== JSON.stringify([...restOffsets].sort((a,b)=>a-b));
+      if (changed) {
+        const r = await http.put("/api/rota/rest-policy", { effectiveFrom: monthKey, offsets: restOffsets });
+        if (r?.error) { showToast(r.error, "error"); setRunning(false); setStepIdx(-1); return; }
+        setRestApplicable({ offsets: restOffsets });
+      }
+    }
+
+    // Walk through the pipeline steps at a readable pace, and make sure the
+    // full animation plays out even if the server responds almost instantly.
+    const STEP_MS = 950;
+    const started = Date.now();
+    const timer = setInterval(()=>setStepIdx(i=>Math.min(i+1, GEN_STEPS.length-1)), STEP_MS);
     const res = await http.post("/api/rota/generate", { year, month });
+
+    const minDuration = GEN_STEPS.length * STEP_MS;
+    const elapsed = Date.now() - started;
+    if (elapsed < minDuration) await new Promise(r=>setTimeout(r, minDuration - elapsed));
+
     clearInterval(timer);
     setStepIdx(GEN_STEPS.length-1);
     setTimeout(()=>{
@@ -983,7 +1093,7 @@ function SchedulerTab({ goToMonthly }) {
       if (res?.error) { showToast(res.error, "error"); return; }
       setResult(res);
       showToast(`Draft schedule generated for ${ROTA_MONTHS[month-1]} ${year}.`, "success");
-    }, 450);
+    }, 500);
   }
 
   const mappedCount = (rota) => Object.keys(rota?.slotMap||{}).length;
@@ -993,7 +1103,8 @@ function SchedulerTab({ goToMonthly }) {
     <>
       <SCard title="🗓 Generate Monthly Schedule" g={G.indigo}
         sub="Generates the full month for Drivers and Paramedics using the 4-group weekend rotation, public-holiday allocation and approved-leave data — saved as a DRAFT until you publish it.">
-        <div style={{ display:"flex",gap:12,alignItems:"flex-end",flexWrap:"wrap",marginBottom:18 }}>
+        {/* 1 — pick the month + year to schedule */}
+        <div style={{ display:"flex",gap:12,alignItems:"flex-end",flexWrap:"wrap",marginBottom:16 }}>
           <div>
             <div style={{ fontSize:11,fontWeight:600,color:C.muted,marginBottom:4 }}>MONTH</div>
             <select value={month} onChange={e=>setMonth(+e.target.value)} disabled={running}
@@ -1005,11 +1116,34 @@ function SchedulerTab({ goToMonthly }) {
             <div style={{ fontSize:11,fontWeight:600,color:C.muted,marginBottom:4 }}>YEAR</div>
             <select value={year} onChange={e=>setYear(+e.target.value)} disabled={running}
               style={{ padding:"9px 12px",borderRadius:8,border:`1px solid ${C.border}`,fontSize:13,background:"#fff" }}>
-              {[year-1,year,year+1].filter((v,i,a)=>a.indexOf(v)===i).map(y=><option key={y} value={y}>{y}</option>)}
+              {[now.getFullYear(),now.getFullYear()+1].map(y=><option key={y} value={y}>{y}</option>)}
             </select>
           </div>
+        </div>
+
+        {/* 2 — the weekend rest days that will apply to this month */}
+        <div style={{ borderRadius:10,border:`1px solid ${C.border}`,background:C.cardDeep,padding:"14px 16px",marginBottom:16 }}>
+          <div style={{ fontSize:11.5,fontWeight:700,color:C.sub,marginBottom:4 }}>🛌 WEEKEND REST DAYS FOR {ROTA_MONTHS[month-1].toUpperCase()} {year}</div>
+          <div style={{ fontSize:11.5,color:C.muted,marginBottom:12,lineHeight:1.5 }}>
+            A crew works the <strong style={{ color:C.indigo }}>weekend (Sat + Sun)</strong>. Click the days
+            around it to give them off — they turn <strong style={{ color:C.purple }}>purple</strong>. By default
+            it's the Friday before + the Monday after. Change them here before generating, or leave the default.
+          </div>
+          <RestDayPicker offsets={restOffsets} onToggle={toggleRestOff} disabled={running||restLocked} />
+          <div style={{ fontSize:11,color:C.sub,marginTop:9 }}>
+            → Weekend crews work Sat &amp; Sun, then get off: <strong style={{ color:C.purple }}>{restOffsets.length ? restOffsets.map(offsetLabelClient).join(", ") : "no days selected"}</strong>
+          </div>
+          {restLocked && (
+            <div style={{ fontSize:11.5,color:C.muted,marginTop:10 }}>
+              🔒 {ROTA_MONTHS[month-1]} {year} has already started, so its rest days are locked. Pick a future month to change them.
+            </div>
+          )}
+        </div>
+
+        {/* 3 — generate */}
+        <div style={{ marginBottom:18 }}>
           <button onClick={generate} disabled={running}
-            style={{ padding:"10px 26px",borderRadius:8,border:"none",background:running?C.muted:C.indigo,color:"#fff",fontWeight:700,fontSize:13.5,cursor:running?"default":"pointer" }}>
+            style={{ padding:"11px 28px",borderRadius:8,border:"none",background:running?C.muted:C.indigo,color:"#fff",fontWeight:700,fontSize:13.5,cursor:running?"default":"pointer" }}>
             {running ? "Generating…" : "⚡ Generate Schedule"}
           </button>
         </div>
@@ -1076,6 +1210,8 @@ function DirectorMonthlyTab({ goToConflicts }) {
   const [err,setErr]     = useState(null);
   const [selDay,setSelDay] = useState(null);     // "YYYY-MM-DD" selected in the calendar
   const [editMode,setEditMode] = useState(false);
+  const [editSnapshot,setEditSnapshot] = useState(null); // rotas captured when edit mode began, for Discard
+  const [discarding,setDiscarding] = useState(false);
   const [validationOpen,setValidationOpen] = useState(false);
   const [scanning,setScanning] = useState(false);
   const [staffList,setStaffList] = useState([]);
@@ -1087,8 +1223,36 @@ function DirectorMonthlyTab({ goToConflicts }) {
   const [drawerLoading,setDrawerLoading] = useState(false);
   const [drawerResolving,setDrawerResolving] = useState(false);
   const [restOpen,setRestOpen] = useState(false);              // Rest-day policy modal
-  const [restApplicable,setRestApplicable] = useState(null);   // policy currently governing this month
-  const [restDraft,setRestDraft] = useState({ effMonth: now.getMonth()+1, effYear: now.getFullYear(), weekdays:[1] });
+  const [restApplicable,setRestApplicable] = useState(null);   // policy currently governing the viewed month
+  const [restHistory,setRestHistory] = useState([]);           // all saved policies (newest first)
+  const [restNextEditable,setRestNextEditable] = useState(null); // "YYYY-MM" — earliest month a change may take effect
+  const [restDraft,setRestDraft] = useState({ effMonth: now.getMonth()+1, effYear: now.getFullYear(), offsets:[-1,2] });
+  const [hoursOpen,setHoursOpen] = useState(false);   // workload board toggle
+  const [hoursData,setHoursData] = useState(null);
+  const [hoursLoading,setHoursLoading] = useState(false);
+
+  function toggleWorkload() {
+    setHoursOpen(o=>{
+      const next = !o;
+      if (next) {
+        setHoursLoading(true);
+        http.get(`/api/rota/hours?year=${year}&month=${month}`)
+          .then(d=>setHoursData(Array.isArray(d)?d:[]))
+          .catch(()=>setHoursData([]))
+          .finally(()=>setHoursLoading(false));
+      }
+      return next;
+    });
+  }
+  // Refetch the workload figures if the month changes while the board is open.
+  useEffect(() => {
+    if (!hoursOpen) return;
+    setHoursLoading(true);
+    http.get(`/api/rota/hours?year=${year}&month=${month}`)
+      .then(d=>setHoursData(Array.isArray(d)?d:[]))
+      .catch(()=>setHoursData([]))
+      .finally(()=>setHoursLoading(false));
+  }, [year,month]);
 
   useEffect(() => {
     if (!conflictDrawer) { setDrawerRecs([]); return; }
@@ -1156,34 +1320,94 @@ function DirectorMonthlyTab({ goToConflicts }) {
     return () => socket.off("schedule:updated", load);
   }, [year,month]);
 
-  // Which weekend rest-day rule currently governs the month being viewed.
+  // Which weekend rest-day rule currently governs the month being viewed, plus
+  // the full history and the earliest month a change may take effect from.
   function loadRestPolicy() {
     http.get(`/api/rota/rest-policy?year=${year}&month=${month}`)
-      .then(res => { if (res && !res.error) setRestApplicable(res.applicable || null); })
+      .then(res => {
+        if (!res || res.error) return;
+        setRestApplicable(res.applicable || null);
+        setRestHistory(Array.isArray(res.history) ? res.history : []);
+        setRestNextEditable(res.nextEditableMonth || null);
+      })
       .catch(()=>{});
   }
   useEffect(loadRestPolicy, [year,month]);
 
-  // Seed the modal draft from whatever policy is in force (its chosen weekdays).
+  // The rest-day offsets that apply to a given month, mirroring the backend's
+  // getApplicablePolicy: the most recent saved policy effective on or before
+  // that month, else the default (Fri-before + Mon-after). So opening the
+  // picker on, say, September always shows the days actually saved for
+  // September — not random.
+  function offsetsForMonth(effYear, effMonth) {
+    const key = `${effYear}-${String(effMonth).padStart(2,"0")}`;
+    const applicable = restHistory.find(p => p.effectiveFrom <= key); // history is newest-first
+    return applicable?.offsets?.length ? applicable.offsets : [-1,2];
+  }
+
+  // Open the modal defaulting to the next editable month (the current month is
+  // locked once it's started), pre-filled with that month's saved rest days.
   function openRestModal() {
-    setRestDraft({ effMonth: month, effYear: year, weekdays: restApplicable?.weekdays || [1] });
+    let ey = year, em = month;
+    if (restNextEditable) { const [ny,nm] = restNextEditable.split("-").map(Number); ey = ny; em = nm; }
+    setRestDraft({ effMonth: em, effYear: ey, offsets: offsetsForMonth(ey, em) });
     setRestOpen(true);
   }
-  function toggleRestDay(weekday, on) {
-    setRestDraft(d=>{
-      const set = new Set(d.weekdays);
-      if (on) set.add(weekday); else set.delete(weekday);
-      return { ...d, weekdays: [...set].sort((a,b)=>a-b) };
+  // Change the effective month/year and re-fill the picker with that month's
+  // currently-saved rest days.
+  function setRestEff({ effMonth, effYear }) {
+    setRestDraft(d => {
+      const em = effMonth ?? d.effMonth, ey = effYear ?? d.effYear;
+      return { effMonth: em, effYear: ey, offsets: offsetsForMonth(ey, em) };
     });
   }
+  const isRestMonthLocked = (ey, em) => restNextEditable && `${ey}-${String(em).padStart(2,"0")}` < restNextEditable;
+  function toggleRestOffset(off) {
+    setRestDraft(d => ({ ...d, offsets: (d.offsets.includes(off) ? d.offsets.filter(o=>o!==off) : [...d.offsets, off]).sort((a,b)=>a-b) }));
+  }
   async function saveRestPolicy() {
-    if (!restDraft.weekdays.length) { showToast("Pick at least one rest day.","error"); return; }
+    if (!restDraft.offsets.length) { showToast("Pick at least one rest day.","error"); return; }
     const effectiveFrom = `${restDraft.effYear}-${String(restDraft.effMonth).padStart(2,"0")}`;
-    const res = await http.put("/api/rota/rest-policy", { effectiveFrom, weekdays: restDraft.weekdays });
+    const res = await http.put("/api/rota/rest-policy", { effectiveFrom, offsets: restDraft.offsets });
     if (res?.error) { showToast(res.error,"error"); return; }
     showToast(res.message || "Rest-day policy saved.","success");
     setRestOpen(false);
     loadRestPolicy();
+  }
+
+  // Enter/leave edit mode. Entering snapshots the schedule as it is right now
+  // (both roles) so "Discard Changes" can put it back exactly, since every
+  // edit persists to the database immediately.
+  function toggleEditMode() {
+    setEditMode(prev => {
+      if (!prev) setEditSnapshot(rotas ? JSON.parse(JSON.stringify(rotas)) : null);
+      return !prev;
+    });
+  }
+
+  // Discard every edit made since edit mode began, restoring the snapshot.
+  async function discardChanges() {
+    if (!editSnapshot) { setEditMode(false); return; }
+    if (!confirm("Discard all changes made since you started editing? This restores the schedule to how it was when you opened the editor.")) return;
+    setDiscarding(true);
+    try {
+      for (const r of ["Driver","Paramedic"]) {
+        const snap = editSnapshot[r];
+        if (!snap) continue;
+        const res = await http.put("/api/rota/restore", {
+          year, month, role: r, roster: snap.roster, slotMap: snap.slotMap || {}, status: snap.status,
+        });
+        if (res?.error) { showToast(res.error, "error"); setDiscarding(false); return; }
+      }
+      showToast("Changes discarded — schedule restored.", "success");
+      setEditMode(false);
+      setEditSnapshot(null);
+      load();
+    } catch {
+      showToast("Couldn't reach the server — please try again.", "error");
+    } finally {
+      setDiscarding(false);
+    }
   }
 
   async function editCell(date, slot, current) {
@@ -1226,6 +1450,15 @@ function DirectorMonthlyTab({ goToConflicts }) {
     showToast(res.message, res.newConflicts > 0 ? "info" : "success");
   }
 
+  // Pull a published month back to draft so staff can no longer see it.
+  async function unpublish() {
+    if (!confirm("Unpublish this schedule? Staff will no longer be able to see it until you publish it again.")) return;
+    const res = await http.post("/api/rota/unpublish", { year, month });
+    if (res?.error) { showToast(res.error, "error"); return; }
+    showToast(res.message || "Schedule unpublished — hidden from staff.", "success");
+    load();
+  }
+
   async function downloadCsv() {
     const resp = await fetch(`/api/rota/csv?year=${year}&month=${month}&role=${role}`,
       { headers: { Authorization: `Bearer ${http.getToken()}` } });
@@ -1235,6 +1468,53 @@ function DirectorMonthlyTab({ goToConflicts }) {
     a.href = URL.createObjectURL(blob);
     a.download = `rota-${role.toLowerCase()}-${year}-${month}.csv`;
     a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  // Open a clean, printable roster in a new tab and trigger the print dialog
+  // (from which the browser can "Save as PDF"). Built from the loaded rotas so
+  // no extra dependency is needed.
+  function printRoster() {
+    if (!rotas) { showToast("Nothing to print yet.", "error"); return; }
+    const esc = (s) => String(s).replace(/[&<>]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;" }[c]));
+    const CELL = { W:["W","w"], PH:["PH","ph"], L:["L","l"], "":["–","off"] };
+    const roleTables = ["Driver","Paramedic"].map(r=>{
+      const rt = rotas[r];
+      if (!rt) return `<h3>${r}s — no schedule generated</h3>`;
+      const head = Array.from({length:9},(_,i)=>{
+        const s="D"+(i+1), label=(r==="Paramedic"?"P":"D")+(i+1);
+        return `<th>${label}${i===8?" ·SB":""}<div class="nm">${esc(rt.slotMap?.[s]?.name||"—")}</div></th>`;
+      }).join("");
+      const body = rt.roster.map(row=>{
+        const cells = Array.from({length:9},(_,i)=>{ const [txt,cls]=CELL[row["D"+(i+1)]||""]||CELL[""]; return `<td class="${cls}">${txt}</td>`; }).join("");
+        const wknd = (row.day==="Sat"||row.day==="Sun") ? " class='wknd'" : "";
+        return `<tr${wknd}><td class="date">${row.date.slice(8)} ${row.day}</td>${cells}</tr>`;
+      }).join("");
+      return `<h3>${r}s</h3><table><thead><tr><th class="date">Date</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    }).join("");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>EFAR Roster — ${ROTA_MONTHS[month-1]} ${year}</title>
+      <style>
+        *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+        body{ font-family:Arial,Helvetica,sans-serif; color:#111; margin:24px; }
+        h1{ font-size:18px; margin:0 0 2px; } h3{ font-size:13px; margin:18px 0 6px; }
+        .sub{ font-size:11px; color:#666; margin:0 0 8px; }
+        table{ border-collapse:collapse; width:100%; margin-bottom:10px; }
+        th,td{ border:1px solid #ccc; padding:3px 4px; text-align:center; font-size:10px; }
+        th{ background:#f0f0f5; } th.date,td.date{ text-align:left; white-space:nowrap; }
+        .nm{ font-weight:normal; color:#555; font-size:8px; }
+        tr.wknd td{ background:#eef; } td.w{ background:#e0e7ff; font-weight:bold; }
+        td.ph{ background:#ccfbf1; } td.l{ background:#dcfce7; } td.off{ color:#bbb; }
+        .legend{ font-size:10px; color:#666; margin-top:10px; }
+        @media print{ h3{ page-break-after:avoid; } }
+      </style></head><body>
+      <h1>EFAR Monthly Roster — ${ROTA_MONTHS[month-1]} ${year}</h1>
+      <div class="sub">${published?"PUBLISHED":"DRAFT"} · printed ${new Date().toLocaleString("en-SG")}</div>
+      ${roleTables}
+      <div class="legend">W = Working · PH = Public Holiday · L = Approved Leave · – = Rest day · SB = standby (D9/P9)</div>
+      <script>window.onload=function(){setTimeout(function(){window.print();},250);}</script>
+      </body></html>`;
+    const w = window.open("", "_blank");
+    if (!w) { showToast("Allow pop-ups to print the roster.", "error"); return; }
+    w.document.write(html); w.document.close();
   }
 
   const slots = Array.from({length:9},(_,i)=>"D"+(i+1));
@@ -1310,11 +1590,44 @@ function DirectorMonthlyTab({ goToConflicts }) {
     return { crews, onLeave };
   }
 
+  // At-a-glance coverage health for a day: green = every running ambulance has
+  // both a Driver and a Paramedic; amber = a crew is short a role; red = a
+  // staff member is on approved leave with nobody covering. Null = nothing
+  // rostered (weekend off / rest day).
+  const HEALTH = { full:{c:C.green,t:"Fully crewed"}, partial:{c:C.orange,t:"A crew is short a role"}, risk:{c:C.red,t:"Uncovered leave"} };
+  function dayHealth(dateStr) {
+    const { crews, onLeave } = crewsFor(dateStr);
+    if (crews.length === 0) return null;
+    if (onLeave.some(p => !p.covered)) return "risk";
+    if (crews.some(c => !c.standby && (!c.Driver || !c.Paramedic))) return "partial";
+    return "full";
+  }
+
+  // What changed in the draft since it was last published — a plain-object
+  // diff of the current rota against its publishedSnapshot. Cell changes
+  // (a day's W/off/PH/L flipped) and slot reassignments (who fills a slot).
+  function diffRota(r) {
+    const snap = r?.publishedSnapshot;
+    if (!r || !snap) return null;
+    const cellChanges = [], slotChanges = [];
+    const snapByDate = {}; (snap.roster||[]).forEach(row => { snapByDate[row.date] = row; });
+    for (const row of (r.roster||[])) {
+      const old = snapByDate[row.date]; if (!old) continue;
+      for (let n=1;n<=9;n++){ const k="D"+n; if ((row[k]||"") !== (old[k]||"")) cellChanges.push({ date:row.date, slot:k, from:old[k]||"", to:row[k]||"" }); }
+    }
+    for (let n=1;n<=9;n++){
+      const k="D"+n; const a=snap.slotMap?.[k]?.name||"", b=r.slotMap?.[k]?.name||"";
+      if (a !== b) slotChanges.push({ slot:k, from:a||"(unassigned)", to:b||"(unassigned)" });
+    }
+    return { cellChanges, slotChanges };
+  }
+
   const firstDay  = new Date(year,month-1,1).getDay();
   const daysInMo  = new Date(year,month,0).getDate();
   const calCells  = Array(firstDay).fill(null).concat(Array.from({length:daysInMo},(_,i)=>i+1));
   while(calCells.length%7) calCells.push(null);
   const dstr = d => `${year}-${String(month).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
   const inp = { width:"100%",background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:8,padding:"9px 12px",color:C.text,fontSize:13,outline:"none",boxSizing:"border-box" };
 
   return (
@@ -1370,30 +1683,53 @@ function DirectorMonthlyTab({ goToConflicts }) {
                 style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer",opacity:scanning?0.6:1 }}>
                 {scanning?"Scanning…":"🔍 Scan for Conflicts"}
               </button>
-              <button onClick={openRestModal}
-                title={restApplicable?.labels?.length ? `Weekend crews currently rest: ${restApplicable.labels.join(", ")}` : "Set which days weekend crews get off"}
+              <button onClick={printRoster}
                 style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
-                🛌 Rest Days
+                🖨 Print / PDF
+              </button>
+              <button onClick={toggleWorkload}
+                style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${hoursOpen?C.indigo:C.border}`,background:hoursOpen?`${C.indigo}12`:"#fff",color:hoursOpen?C.indigo:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
+                📊 Workload
               </button>
               {view==="grid" && (
                 <>
-                  <button onClick={()=>setEditMode(v=>!v)}
+                  <button onClick={toggleEditMode}
                     style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${editMode?C.indigo:C.border}`,background:editMode?`${C.indigo}12`:"#fff",color:editMode?C.indigo:C.sub,fontSize:12.5,fontWeight:700,cursor:"pointer" }}>
                     {editMode?"✓ Done Editing":"✏️ Edit Schedule"}
                   </button>
+                  {editMode && (
+                    <>
+                      <button onClick={openRestModal}
+                        title={restApplicable?.labels?.length ? `Weekend crews currently rest: ${restApplicable.labels.join(", ")}` : "Set which days weekend crews get off"}
+                        style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
+                        🛌 Rest Days
+                      </button>
+                      <button onClick={discardChanges} disabled={discarding}
+                        style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.red}`,background:`${C.red}10`,color:C.red,fontSize:12.5,fontWeight:700,cursor:discarding?"default":"pointer",opacity:discarding?0.6:1 }}>
+                        {discarding?"Discarding…":"↩ Discard Changes"}
+                      </button>
+                    </>
+                  )}
                   <button onClick={downloadCsv}
                     style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer" }}>
                     ⬇ CSV
                   </button>
                 </>
               )}
-              <button onClick={()=>setValidationOpen(true)} disabled={published}
-                style={{ padding:"7px 20px",borderRadius:7,border:"none",background:published?C.muted:C.green,color:"#fff",fontSize:12.5,fontWeight:700,cursor:published?"default":"pointer" }}>
-                {published?"Published ✓":"🚀 Publish Schedule"}
-              </button>
+              {published ? (
+                <button onClick={unpublish}
+                  style={{ padding:"7px 20px",borderRadius:7,border:`1px solid ${C.orange}`,background:`${C.orange}12`,color:C.orange,fontSize:12.5,fontWeight:700,cursor:"pointer" }}>
+                  ↩ Unpublish
+                </button>
+              ) : (
+                <button onClick={()=>setValidationOpen(true)}
+                  style={{ padding:"7px 20px",borderRadius:7,border:"none",background:C.green,color:"#fff",fontSize:12.5,fontWeight:700,cursor:"pointer" }}>
+                  🚀 Publish Schedule
+                </button>
+              )}
             </div>
 
-            {restApplicable && (
+            {view==="grid" && editMode && restApplicable && (
               <div style={{ fontSize:11.5,color:C.muted,marginBottom:12 }}>
                 🛌 Weekend crews rest on: <strong style={{ color:C.sub }}>{(restApplicable.labels||[]).join(", ")}</strong>
                 {restApplicable.isDefault ? " (default rule)" : ` (custom, from ${restApplicable.effectiveFrom})`}
@@ -1410,7 +1746,13 @@ function DirectorMonthlyTab({ goToConflicts }) {
                   <span style={{ display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.sub }}>
                     <span style={{ width:10,height:10,borderRadius:2,background:C.teal,display:"inline-block" }} />Paramedic
                   </span>
-                  <span style={{ fontSize:11,color:C.muted }}>A1–A9 = AMB-01…AMB-09 (A9 standby) · click a day for the full crew list</span>
+                  <span style={{ width:1,height:12,background:C.border }} />
+                  {[["full","Fully crewed"],["partial","Short a role"],["risk","Uncovered leave"]].map(([k,label])=>(
+                    <span key={k} style={{ display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.sub }}>
+                      <span style={{ width:8,height:8,borderRadius:"50%",background:HEALTH[k].c,display:"inline-block" }} />{label}
+                    </span>
+                  ))}
+                  <span style={{ fontSize:11,color:C.muted }}>· click a day for the full crew list</span>
                 </div>
                 <div style={{ display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:3,marginBottom:3 }}>
                   {DAY_NAMES.map(d=><div key={d} style={{ textAlign:"center",fontSize:11,fontWeight:600,color:C.muted,padding:"4px 0" }}>{d}</div>)}
@@ -1421,10 +1763,15 @@ function DirectorMonthlyTab({ goToConflicts }) {
                     const date = dstr(day);
                     const { crews } = crewsFor(date);
                     const isSel = selDay===date;
+                    const isToday = date===todayStr;
+                    const health = dayHealth(date);
                     return (
                       <div key={date} onClick={()=>setSelDay(isSel?null:date)}
-                        style={{ minHeight:100,borderRadius:8,padding:"5px 6px",background:isSel?`${C.indigo}14`:(crews.length?"#fff":"#f9fafb"),border:`1.5px solid ${isSel?C.indigo:C.border}`,cursor:"pointer",overflow:"hidden" }}>
-                        <div style={{ fontSize:11,fontWeight:700,color:C.text,marginBottom:3 }}>{day}</div>
+                        style={{ minHeight:100,borderRadius:8,padding:"5px 6px",background:isSel?`${C.indigo}14`:(isToday?`${C.indigo}0a`:(crews.length?"#fff":"#f9fafb")),border:`${isToday?2:1.5}px solid ${isSel?C.indigo:(isToday?C.indigo:C.border)}`,cursor:"pointer",overflow:"hidden" }}>
+                        <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:3 }}>
+                          <div style={{ fontSize:11,fontWeight:700,color:isToday?C.indigo:C.text }}>{day}{isToday&&<span style={{ fontSize:8,marginLeft:3,color:C.indigo,fontWeight:800 }}>TODAY</span>}</div>
+                          {health && <span title={HEALTH[health].t} style={{ width:8,height:8,borderRadius:"50%",background:HEALTH[health].c,flexShrink:0 }} />}
+                        </div>
                         {crews.length===0 && <div style={{ fontSize:9.5,color:C.muted }}>No crews rostered</div>}
                         {crews.map(c=>(
                           <div key={c.amb} style={{ display:"flex",gap:4,alignItems:"baseline",whiteSpace:"nowrap",overflow:"hidden",lineHeight:1.55 }}>
@@ -1452,23 +1799,53 @@ function DirectorMonthlyTab({ goToConflicts }) {
               </div>
             )}
 
-            {/* Legend */}
-            <div style={{ display:"flex",gap:14,flexWrap:"wrap",marginBottom:10 }}>
+            {/* Draft-vs-published changes — what staff will see differently once re-published */}
+            {rota.status==="draft" && (()=>{
+              const d = diffRota(rota);
+              if (!d || (!d.cellChanges.length && !d.slotChanges.length)) return null;
+              const total = d.cellChanges.length + d.slotChanges.length;
+              return (
+                <details style={{ marginBottom:12,border:`1px solid ${C.orange}40`,background:`${C.orange}0a`,borderRadius:8,padding:"8px 12px" }}>
+                  <summary style={{ cursor:"pointer",fontSize:12,fontWeight:700,color:"#b45309" }}>
+                    📝 {total} unpublished change{total===1?"":"s"} to {role}s since staff last saw this schedule — re-publish to make them live.
+                  </summary>
+                  <div style={{ marginTop:8,display:"flex",flexDirection:"column",gap:3,fontSize:11.5,color:C.sub }}>
+                    {d.slotChanges.map((c,i)=>(
+                      <div key={"s"+i}>· <strong>{slotLabel(c.slot)}</strong> reassigned: {c.from} → <strong>{c.to}</strong></div>
+                    ))}
+                    {d.cellChanges.slice(0,10).map((c,i)=>(
+                      <div key={"c"+i}>· {c.date.slice(8)} {slotLabel(c.slot)}: {CELL_STYLES[c.from]?.title||"—"} → <strong>{CELL_STYLES[c.to]?.title||"—"}</strong></div>
+                    ))}
+                    {d.cellChanges.length>10 && <div>· +{d.cellChanges.length-10} more day change(s)</div>}
+                  </div>
+                </details>
+              );
+            })()}
+
+            {/* Legend + jump-to-today */}
+            <div style={{ display:"flex",gap:14,flexWrap:"wrap",alignItems:"center",marginBottom:10 }}>
               {Object.entries(CELL_STYLES).map(([k,s])=>(
                 <span key={k||"off"} style={{ display:"flex",alignItems:"center",gap:5,fontSize:11,color:C.sub }}>
                   <span style={{ width:14,height:14,borderRadius:3,background:s.bg,display:"inline-block" }} />{s.title}
                 </span>
               ))}
+              <div style={{ flex:1 }} />
+              {year===now.getFullYear() && month===now.getMonth()+1 && (
+                <button onClick={()=>document.getElementById(`grid-row-${todayStr}`)?.scrollIntoView({ block:"center", behavior:"smooth" })}
+                  style={{ padding:"5px 12px",borderRadius:6,border:`1px solid ${C.indigo}`,background:`${C.indigo}0c`,color:C.indigo,fontSize:11.5,fontWeight:700,cursor:"pointer" }}>
+                  ⤓ Jump to Today
+                </button>
+              )}
             </div>
 
-            {/* Grid */}
-            <div style={{ overflowX:"auto" }}>
+            {/* Grid — scrolls within a fixed height so the header row + date column stay pinned */}
+            <div style={{ overflow:"auto",maxHeight:"62vh",border:`1px solid ${C.border}`,borderRadius:8 }}>
               <table style={{ borderCollapse:"separate",borderSpacing:2,width:"100%",fontSize:11.5 }}>
                 <thead>
                   <tr>
-                    <th style={{ textAlign:"left",padding:"6px 8px",color:C.muted,fontSize:10.5,minWidth:86 }}>DATE</th>
+                    <th style={{ textAlign:"left",padding:"6px 8px",color:C.muted,fontSize:10.5,minWidth:86,position:"sticky",top:0,left:0,zIndex:3,background:"#fff" }}>DATE</th>
                     {slots.map(s=>(
-                      <th key={s} style={{ padding:"6px 4px",color:C.sub,fontSize:10.5,minWidth:72 }}>
+                      <th key={s} style={{ padding:"6px 4px",color:C.sub,fontSize:10.5,minWidth:72,position:"sticky",top:0,zIndex:2,background:"#fff" }}>
                         <div style={{ fontWeight:800 }}>{slotLabel(s)}{s==="D9"&&<span style={{ color:C.muted,fontWeight:500 }}> · standby</span>}</div>
                         <div style={{ fontWeight:500,color:C.muted,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:90 }}>
                           {rota.slotMap?.[s]?.name || "unassigned"}
@@ -1480,10 +1857,11 @@ function DirectorMonthlyTab({ goToConflicts }) {
                 <tbody>
                   {rota.roster.map(row=>{
                     const weekend = row.day==="Sat"||row.day==="Sun";
+                    const rowToday = row.date===todayStr;
                     return (
-                      <tr key={row.date}>
-                        <td style={{ padding:"4px 8px",whiteSpace:"nowrap",color:weekend?C.indigo:C.sub,fontWeight:weekend?700:500,background:weekend?`${C.indigo}08`:"transparent",borderRadius:6 }}>
-                          {row.date.slice(8)} {row.day} <span style={{ color:C.muted,fontSize:9.5 }}>w{row.WOY}</span>
+                      <tr key={row.date} id={`grid-row-${row.date}`}>
+                        <td style={{ padding:"4px 8px",whiteSpace:"nowrap",color:rowToday?C.indigo:(weekend?C.indigo:C.sub),fontWeight:(weekend||rowToday)?700:500,background:rowToday?`${C.indigo}14`:(weekend?`${C.indigo}08`:"#fff"),borderRadius:6,position:"sticky",left:0,zIndex:1 }}>
+                          {row.date.slice(8)} {row.day} <span style={{ color:C.muted,fontSize:9.5 }}>w{row.WOY}</span>{rowToday&&<span style={{ fontSize:8,marginLeft:3,color:C.indigo,fontWeight:800 }}>•</span>}
                         </td>
                         {slots.map(s=>{
                           const v = row[s] ?? "";
@@ -1533,6 +1911,55 @@ function DirectorMonthlyTab({ goToConflicts }) {
           </>
         )}
       </SCard>
+
+      {/* Workload fairness board — real per-staff hours for the month */}
+      {hoursOpen && (
+        <SCard title={`📊 Workload — ${ROTA_MONTHS[month-1]} ${year}`} g={G.indigo}
+          sub="Real hours each staff member is scheduled this month (roster shifts + covers + emergency shifts). Use it to spread load fairly.">
+          {hoursLoading && <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>Loading workload…</div>}
+          {!hoursLoading && (!hoursData || hoursData.length===0) && (
+            <div style={{ textAlign:"center",padding:"24px 0",color:C.muted,fontSize:13 }}>No workload data — generate a schedule first.</div>
+          )}
+          {!hoursLoading && hoursData && hoursData.length>0 && (()=>{
+            const worked = hoursData.filter(s=>s.totalHours>0);
+            const maxH = Math.max(1, ...worked.map(s=>s.totalHours));
+            const avg = worked.length ? worked.reduce((a,s)=>a+s.totalHours,0)/worked.length : 0;
+            return (
+              <>
+                <div style={{ fontSize:11.5,color:C.muted,marginBottom:10 }}>
+                  {worked.length} staff scheduled · avg <strong style={{ color:C.sub }}>{avg.toFixed(1)}h</strong> · bars relative to the busiest person.
+                  Amber = well above average, so consider rebalancing.
+                </div>
+                <div style={{ overflowX:"auto" }}>
+                  <table style={{ width:"100%",borderCollapse:"collapse",fontSize:12.5 }}>
+                    <thead><tr>{["Staff","Role","Days","Extra","Emerg.","Total Hours",""].map(h=><th key={h} style={{ ...TH,textAlign:h==="Staff"||h==="Role"?"left":"right" }}>{h}</th>)}</tr></thead>
+                    <tbody>
+                      {hoursData.map(s=>{
+                        const heavy = s.totalHours > avg*1.25 && s.totalHours>0;
+                        return (
+                          <tr key={s.staffId}>
+                            <td style={{ ...TD,fontWeight:600,color:C.text }}>{s.name}</td>
+                            <td style={{ ...TD,color:C.sub }}><Badge label={s.role} color={s.role==="Driver"?C.indigo:s.role==="Paramedic"?C.teal:C.muted} /></td>
+                            <td style={{ ...TD,textAlign:"right",color:C.sub }}>{s.rosterDays}</td>
+                            <td style={{ ...TD,textAlign:"right",color:C.sub }}>{s.rosterExtraDays||0}</td>
+                            <td style={{ ...TD,textAlign:"right",color:C.sub }}>{s.shiftCount||0}</td>
+                            <td style={{ ...TD,textAlign:"right",fontWeight:700,color:heavy?C.orange:C.text }}>{s.totalHours}h</td>
+                            <td style={{ ...TD,width:120 }}>
+                              <div style={{ height:8,borderRadius:4,background:"#eef",overflow:"hidden" }}>
+                                <div style={{ height:"100%",width:`${Math.round((s.totalHours/maxH)*100)}%`,background:heavy?C.orange:C.indigo }} />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
+        </SCard>
+      )}
 
       {/* Day detail — full crew list for the selected calendar day */}
       {view==="calendar" && selDay && rotas && (()=>{
@@ -1584,34 +2011,36 @@ function DirectorMonthlyTab({ goToConflicts }) {
           <div style={{ background:"#ffffff",border:`1px solid ${C.border}`,borderRadius:14,padding:"28px 32px",width:460,maxWidth:"92vw",boxShadow:shadowMd }}>
             <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:6 }}>🛌 Weekend Rest Days</div>
             <div style={{ fontSize:12.5,color:C.muted,marginBottom:18,lineHeight:1.5 }}>
-              After a crew works a weekend (Sat + Sun), tick the weekdays they get off the
-              following week. The rule applies from the chosen month onwards and stays until
-              you change it again. Regenerate an affected month to apply it.
+              When a crew works a weekend (Sat + Sun), tick the weekdays they get off — by default
+              the <strong>Friday before</strong> and the <strong>Monday after</strong>. The rule
+              applies from the chosen month onwards and stays until you change it again. Only future
+              months can be changed — the current month has already started. Regenerate an affected
+              month to apply it.
             </div>
 
             <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:6 }}>Apply from</label>
             <div style={{ display:"flex",gap:10,marginBottom:18 }}>
-              <select value={restDraft.effMonth} onChange={e=>setRestDraft(d=>({...d,effMonth:+e.target.value}))} style={{ ...inp,flex:2 }}>
-                {ROTA_MONTHS.map((m,i)=><option key={m} value={i+1}>{m}</option>)}
+              <select value={restDraft.effMonth} onChange={e=>setRestEff({ effMonth:+e.target.value })} style={{ ...inp,flex:2 }}>
+                {ROTA_MONTHS.map((m,i)=><option key={m} value={i+1} disabled={isRestMonthLocked(restDraft.effYear, i+1)}>{m}{isRestMonthLocked(restDraft.effYear, i+1)?" (locked)":""}</option>)}
               </select>
-              <select value={restDraft.effYear} onChange={e=>setRestDraft(d=>({...d,effYear:+e.target.value}))} style={{ ...inp,flex:1 }}>
-                {[year-1,year,year+1].filter((v,i,a)=>a.indexOf(v)===i).map(y=><option key={y} value={y}>{y}</option>)}
+              <select value={restDraft.effYear} onChange={e=>setRestEff({ effYear:+e.target.value })} style={{ ...inp,flex:1 }}>
+                {[now.getFullYear(),now.getFullYear()+1].map(y=><option key={y} value={y}>{y}</option>)}
               </select>
             </div>
+            {isRestMonthLocked(restDraft.effYear, restDraft.effMonth) && (
+              <div style={{ fontSize:11.5,color:C.red,marginTop:-10,marginBottom:14 }}>
+                That month has already started — pick a later month.
+              </div>
+            )}
 
-            <div style={{ fontSize:11.5,fontWeight:700,color:C.sub,marginBottom:8 }}>Rest days</div>
-            <div style={{ display:"flex",flexWrap:"wrap",gap:14,marginBottom:16 }}>
-              {REST_WEEKDAYS.map(([wd,label])=>(
-                <label key={wd} style={{ display:"flex",alignItems:"center",gap:7,fontSize:12.5,color:C.text,cursor:"pointer" }}>
-                  <input type="checkbox" checked={restDraft.weekdays.includes(wd)} onChange={e=>toggleRestDay(wd,e.target.checked)} />
-                  {label}
-                </label>
-              ))}
+            <div style={{ fontSize:11.5,fontWeight:700,color:C.sub,marginBottom:8 }}>Rest days — click the days off around the weekend</div>
+            <div style={{ marginBottom:16 }}>
+              <RestDayPicker offsets={restDraft.offsets} onToggle={toggleRestOffset} disabled={isRestMonthLocked(restDraft.effYear, restDraft.effMonth)} />
             </div>
 
             <div style={{ fontSize:11.5,color:C.muted,background:"#f9fafb",border:`1px solid ${C.border}`,borderRadius:8,padding:"8px 12px",marginBottom:18 }}>
               Selected rest days: <strong style={{ color:C.sub }}>{
-                restDraft.weekdays.map(w=>REST_WEEKDAYS.find(([n])=>n===w)[1]).join(", ") || "none — pick at least one"
+                restDraft.offsets.map(offsetLabelClient).join(", ") || "none — pick at least one"
               }</strong>
             </div>
 
@@ -1619,7 +2048,8 @@ function DirectorMonthlyTab({ goToConflicts }) {
               <button onClick={()=>setRestOpen(false)} style={{ padding:"9px 16px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontWeight:700,fontSize:12.5,cursor:"pointer" }}>
                 Cancel
               </button>
-              <button onClick={saveRestPolicy} style={{ padding:"9px 18px",borderRadius:8,background:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:"pointer" }}>
+              <button onClick={saveRestPolicy} disabled={isRestMonthLocked(restDraft.effYear, restDraft.effMonth)}
+                style={{ padding:"9px 18px",borderRadius:8,background:isRestMonthLocked(restDraft.effYear, restDraft.effMonth)?C.muted:C.indigo,color:"#fff",fontWeight:700,fontSize:12.5,border:"none",cursor:isRestMonthLocked(restDraft.effYear, restDraft.effMonth)?"default":"pointer" }}>
                 Save Policy
               </button>
             </div>

@@ -1,64 +1,80 @@
 // services/restPolicyService.js
-// Flexible weekend rest-day policy. The auto-rota gives every crew that works
-// a weekend (Sat + Sun) a set of weekdays off in the week that FOLLOWS the
-// weekend. That set used to be hard-coded; this service lets the Operations
-// Director pick those weekdays (e.g. Monday + Tuesday) from a chosen month
-// onwards, and keeps a history of those changes so an earlier month still
-// generates with whatever policy was in force at the time.
+// Flexible weekend rest-day policy. A crew that works a weekend (Sat + Sun)
+// gets a set of surrounding weekdays off in return. The Operations Director
+// picks those days from a chosen month onwards, and a history of the changes
+// is kept so an earlier month still generates with whatever policy was in
+// force at the time.
 //
-// A policy is stored as day OFFSETS relative to the worked Saturday. The rest
-// days sit in the following week, so:
-//   Monday    (day after Sun) = +2
-//   Tuesday                    = +3
-//   Wednesday                  = +4
-//   Thursday                   = +5
-//   Friday                     = +6
-// i.e. offset = weekday + 1 for weekday numbers Mon=1 … Fri=5.
+// Rest days are stored as day OFFSETS relative to the worked Saturday, which
+// is exactly what the picker shows as a 12-day strip:
+//   Mon Tue Wed Thu Fri  [Sat Sun]  Mon Tue Wed Thu Fri
+//   -5  -4  -3  -2  -1    0   +1     +2  +3  +4  +5  +6
+// Saturday (0) and Sunday (+1) are always worked and can't be rest days. The
+// historic default is the Friday before (-1) + the Monday after (+2).
 
 import Meta from "../models/Meta.js";
 
 const META_KEY = "weekendRestPolicies";
-
-// weekday number: 1=Mon … 5=Fri (Sat/Sun are always worked, never rest picks)
 const WEEKDAY_NAME = { 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday" };
 
-// Default when no custom policy applies: Monday off the week after the weekend.
-export const DEFAULT_REST_WEEKDAYS = [1];
-export const DEFAULT_REST_OFFSETS = DEFAULT_REST_WEEKDAYS.map((w) => w + 1);
-export const DEFAULT_REST_LABELS = DEFAULT_REST_WEEKDAYS.map((w) => WEEKDAY_NAME[w]);
+// Every weekday that can be a rest day, on either side of the weekend.
+export const VALID_REST_OFFSETS = [-5, -4, -3, -2, -1, 2, 3, 4, 5, 6];
 
-// Turn the UI's chosen weekdays ([1..5]) into stored offsets + human labels,
-// de-duplicated and ordered through the week.
-export function weekdaysToPolicy(weekdays = []) {
-  const clean = [...new Set(weekdays.map(Number).filter((w) => WEEKDAY_NAME[w]))].sort((a, b) => a - b);
-  return {
-    weekdays: clean,
-    offsets: clean.map((w) => w + 1),
-    labels: clean.map((w) => WEEKDAY_NAME[w]),
-  };
+// Human label for an offset, e.g. -1 -> "Friday (before weekend)", +2 -> "Monday (after weekend)".
+export function offsetLabel(off) {
+  const weekday = off < 0 ? 6 + off : off - 1; // -1→5(Fri) … -5→1(Mon) · +2→1(Mon) … +6→5(Fri)
+  const side = off < 0 ? "before weekend" : "after weekend";
+  return `${WEEKDAY_NAME[weekday] || "Day"} (${side})`;
 }
 
-// "YYYY-MM" key for comparing effective-from months.
+// Normalize a chosen offset list into stored offsets + labels (deduped,
+// invalid/weekend offsets dropped, ordered chronologically around the weekend).
+export function offsetsToPolicy(offsets = []) {
+  const clean = [...new Set(offsets.map(Number))]
+    .filter((o) => VALID_REST_OFFSETS.includes(o))
+    .sort((a, b) => a - b);
+  return { offsets: clean, labels: clean.map(offsetLabel) };
+}
+
+// Default when no custom policy applies: the ORIGINAL algorithm — the Friday
+// before the weekend (-1) + the Monday after it (+2).
+export const DEFAULT_REST_OFFSETS = [-1, 2];
+export const DEFAULT_REST_LABELS = offsetsToPolicy(DEFAULT_REST_OFFSETS).labels;
+
 function monthKey(year, month) {
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
-// Full history, newest first, straight from the Meta store (empty if never set).
+// The current month (server local) — rest days for it (and any earlier month)
+// are locked, since that month's schedule is already in effect.
+export function currentMonthKey() {
+  const d = new Date();
+  return monthKey(d.getFullYear(), d.getMonth() + 1);
+}
+
+// The earliest month a rest-day change is allowed to take effect from.
+export function nextMonthKey() {
+  const d = new Date();
+  const y = d.getMonth() === 11 ? d.getFullYear() + 1 : d.getFullYear();
+  const m = d.getMonth() === 11 ? 1 : d.getMonth() + 2;
+  return monthKey(y, m);
+}
+
+// Full history, newest first (empty if never set).
 export async function getPolicies() {
   const doc = await Meta.findOne({ key: META_KEY }).lean();
   const list = Array.isArray(doc?.value) ? doc.value : [];
   return [...list].sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1));
 }
 
-// The policy that governs a given month: the most recent one whose
-// effectiveFrom is on or before that month. Falls back to the built-in
-// default when nothing applies (months before the first change, or none set).
+// The policy that governs a given month: the most recent one effective on or
+// before it. Falls back to the built-in default (Friday-before + Monday-after).
 export async function getApplicablePolicy(year, month) {
   const key = monthKey(year, month);
   const policies = await getPolicies(); // newest first
   const applicable = policies.find((p) => p.effectiveFrom <= key);
   if (!applicable) {
-    return { effectiveFrom: null, weekdays: DEFAULT_REST_WEEKDAYS, offsets: DEFAULT_REST_OFFSETS, labels: DEFAULT_REST_LABELS, isDefault: true };
+    return { effectiveFrom: null, offsets: DEFAULT_REST_OFFSETS, labels: DEFAULT_REST_LABELS, isDefault: true };
   }
   return { ...applicable, isDefault: false };
 }
@@ -68,19 +84,21 @@ export async function getApplicableOffsets(year, month) {
   return (await getApplicablePolicy(year, month)).offsets;
 }
 
-// Save/replace the policy effective from a given month. Multiple changes over
-// time all live in the same history array; setting a new one for a month that
-// already has a policy replaces just that entry.
-export async function setPolicy({ effectiveFrom, weekdays, setBy = "" }) {
+// Save/replace the policy effective from a given month. Only future months are
+// editable (the current month's schedule is already live).
+export async function setPolicy({ effectiveFrom, offsets, setBy = "" }) {
   if (!/^\d{4}-\d{2}$/.test(effectiveFrom || "")) {
     throw new Error("effectiveFrom must be a 'YYYY-MM' month.");
   }
-  const { weekdays: clean, offsets, labels } = weekdaysToPolicy(weekdays);
-  if (!offsets.length) throw new Error("Pick at least one rest day.");
+  if (effectiveFrom <= currentMonthKey()) {
+    throw new Error("Rest days can only be changed for a future month — the current month has already started.");
+  }
+  const { offsets: clean, labels } = offsetsToPolicy(offsets);
+  if (!clean.length) throw new Error("Pick at least one rest day.");
 
   const doc = await Meta.findOne({ key: META_KEY });
   const list = Array.isArray(doc?.value) ? doc.value.filter((p) => p.effectiveFrom !== effectiveFrom) : [];
-  list.push({ effectiveFrom, weekdays: clean, offsets, labels, setBy, setAt: new Date().toISOString() });
+  list.push({ effectiveFrom, offsets: clean, labels, setBy, setAt: new Date().toISOString() });
   list.sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : 1));
 
   await Meta.findOneAndUpdate({ key: META_KEY }, { key: META_KEY, value: list }, { upsert: true });
