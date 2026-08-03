@@ -1536,7 +1536,10 @@ function DirectorMonthlyTab({ goToConflicts }) {
     if (c.status === "resolved" || !c.meta?.slot) continue;
     if (c.meta.year !== year || c.meta.month !== month) continue;
     if ((c.meta.role || c.meta.missingRole) !== role) continue;
-    const dates = c.meta.date ? [c.meta.date] : (rota?.roster || []).map(r => r.date);
+    // No meta.date (Missing Staff) only actually applies to days this slot is
+    // rostered to work — marking rest/leave/PH days too would show a
+    // conflict on days nobody was ever scheduled there in the first place.
+    const dates = c.meta.date ? [c.meta.date] : (rota?.roster || []).filter(r => r[c.meta.slot] === "W").map(r => r.date);
     for (const d of dates) {
       const bucket = (conflictsByDateSlot[d] ??= {});
       const existingC = bucket[c.meta.slot];
