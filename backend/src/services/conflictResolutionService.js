@@ -208,9 +208,9 @@ async function resolveDoubleBooking(conflict, action, staffId) {
 
     if (action === "auto_resolve") {
       row[meta.slot] = "L";
-      const blockedNamesByDate = await buildOpenConflictBlocklist(meta.year, meta.month);
+      const blockedStaffIdsByDate = await buildOpenConflictBlocklist(meta.year, meta.month);
       const leaveIndex = await buildLeaveIndex(meta.year, meta.month);
-      const cover = findCoverForLeave(row, doc.slotMap, meta.slot, blockedNamesByDate[meta.date], leaveIndex[meta.date]);
+      const cover = findCoverForLeave(row, doc.slotMap, meta.slot, blockedStaffIdsByDate[meta.date], leaveIndex[meta.date]);
       if (cover) row.subs = { ...(row.subs || {}), [meta.slot]: { staffId: cover.staffId, name: cover.name } };
       doc.markModified("roster");
       doc.summary = calculateFullSummary(doc.roster);

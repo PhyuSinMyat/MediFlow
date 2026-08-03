@@ -60,7 +60,7 @@ describe('getApplicablePolicy — history-aware lookup', () => {
   it('returns the built-in default when no policy has been set', async () => {
     const p = await getApplicablePolicy(2999, 6)
     assert.equal(p.isDefault, true)
-    assert.deepEqual(p.offsets, [-1, 2]) // Friday-before + Monday-after
+    assert.deepEqual(p.offsets, [-2, -1]) // Thursday-before + Friday-before
   })
 
   it('applies the most recent policy effective on or before the month', async () => {

@@ -237,7 +237,7 @@ export async function computeLeaveImpact(record) {
     // recommendation below (see couldBeCoveredIfAssigned) — a read-only
     // check of who's free that day, never written back and never counted
     // as coverage on its own. Real coverage always comes from row.subs.
-    const [blockedNamesByDate, leaveIndexByDate] = await Promise.all([
+    const [blockedStaffIdsByDate, leaveIndexByDate] = await Promise.all([
       buildOpenConflictBlocklist(year, month),
       buildLeaveIndex(year, month),
     ]);
@@ -281,7 +281,7 @@ export async function computeLeaveImpact(record) {
       // but the coverage numbers must not be influenced by.
       const couldBeCoveredIfAssigned = cover
         ? null
-        : !!findCoverForLeave(structuredClone(row), roleRoster.slotMap, slotKey, blockedNamesByDate[date], leaveIndexByDate[date]);
+        : !!findCoverForLeave(structuredClone(row), roleRoster.slotMap, slotKey, blockedStaffIdsByDate[date], leaveIndexByDate[date]);
 
       if (cover) {
         const weekStart = mondayOf(date);

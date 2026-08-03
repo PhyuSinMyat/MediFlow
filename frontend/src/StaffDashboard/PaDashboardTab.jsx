@@ -20,9 +20,10 @@ import { C, G, SCard, Badge, Card, shadow, KPI_ICONS, dateKey } from "../App.jsx
 //   ShiftTimeline share one derived "next shift"/"today's entry"/"upcoming"
 //   computation in PaDashboardTab, so they always stay consistent with
 //   each other.
-// - staff.station has no backing field anywhere in the backend (Staff/User
-//   models — see ParamedicShell in App.jsx) and stays a hardcoded
-//   placeholder until a real field exists to source it from.
+// - There is deliberately no "station"/"location" field anywhere here. The
+//   backend has no such concept, and showing one meant hardcoding the same
+//   fake value ("Bedok Station") for every user. Ambulance + partner already
+//   identify the assignment, and both come from the real published rota.
 
 // Takes the whole entry, not just its `type` — real rota entries (see
 // daysFromRotaMonth below) carry their OWN `time` string per day (a
@@ -108,17 +109,11 @@ function useRealSchedule(staffId) {
 
 /* ── Hand-drawn line icons, same visual language as App.jsx's KPI_ICONS
    (viewBox 0 0 16 16, stroke=currentColor, strokeWidth 1.5) — added here
-   rather than importing more from App.jsx since these two (a location pin,
-   a moon/sun pair) don't exist there yet and are only needed by the Hero
-   and Next Shift Briefing. Replaces the emoji these two sections used to
-   render for status dots/location/shift-type, matching the icon-only
-   (no emoji) style the rest of the KPI-card-driven dashboard already uses. */
-const ICON_PIN = (
-  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M8 14.5s5-4.2 5-8.5a5 5 0 0 0-10 0c0 4.3 5 8.5 5 8.5z" />
-    <circle cx="8" cy="6" r="1.6" />
-  </svg>
-);
+   rather than importing more from App.jsx since the moon/sun pair doesn't
+   exist there yet and is only needed by the Hero and Next Shift Briefing.
+   Replaces the emoji these two sections used to render for status dots and
+   shift-type, matching the icon-only (no emoji) style the rest of the
+   KPI-card-driven dashboard already uses. */
 const ICON_MOON = (
   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
     <path d="M13.5 9.5A5.8 5.8 0 0 1 6.5 2.5a6 6 0 1 0 7 7z" />
@@ -241,10 +236,6 @@ function StaffDashboardHero({ staff, todayEntry }) {
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, color: C.sub, fontWeight: 600, flexWrap: "wrap" }}>
               <span>{staff.role}</span>
-              <span style={{ color: C.border }}>•</span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <span style={{ display: "inline-flex", color: C.muted }}>{ICON_PIN}</span>{staff.station}
-              </span>
             </div>
           </div>
         </div>
@@ -407,7 +398,6 @@ function NextShiftBriefing({ staff, nextDate, nextShift, onReportUnavailable }) 
         <div style={{ fontSize: 10, color: C.muted, textTransform: "uppercase", letterSpacing: "0.07em", fontWeight: 700, marginBottom: 12 }}>Assignment</div>
         <div className="briefing-assignment-grid">
           <BriefingInfoBlock icon={KPI_ICONS.ambulance} tint={C.teal}   value={nextShift.ambulance} label="Ambulance" />
-          <BriefingInfoBlock icon={ICON_PIN}             tint={C.indigo} value={staff.station}       label="Station" />
           <BriefingInfoBlock icon={KPI_ICONS.person}     tint={C.purple} value={nextShift.partner}   label={nextShift.partnerRole || "Partner"} />
         </div>
       </div>
@@ -451,7 +441,6 @@ function NextShiftBriefing({ staff, nextDate, nextShift, onReportUnavailable }) 
                 ["Time", meta.time.replace(" – ", " - ")],
                 ["Duration", `${durationHrs} hours`],
                 ["Ambulance", nextShift.ambulance],
-                ["Station", staff.station],
                 ["Partner", `${nextShift.partner}${nextShift.partnerRole ? " · " + nextShift.partnerRole : ""}`],
                 ["Report Before", reportBefore],
               ].map(([label, val]) => (
@@ -597,7 +586,6 @@ function ShiftTimelineDetailModal({ dateKey, entry, staff, onClose }) {
             ["Time", meta.time.replace(" – ", " - ")],
             ["Duration", `${durationHrs} hours`],
             ["Ambulance", entry.ambulance],
-            ["Location", staff.station],
             ["Partner", `${entry.partner}${entry.partnerRole ? " · " + entry.partnerRole : ""}`],
             ["Report Before", reportBefore],
           ].map(([label, val]) => (

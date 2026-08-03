@@ -6,33 +6,20 @@
 // Driver/Paramedic slot) that gate publishing.
 import Roster from "../models/Roster.js";
 import Staff from "../models/Staff.js";
-import { buildLeaveIndex, ambulanceForSlot } from "./rotaService.js";
+import { buildLeaveIndex } from "./rotaService.js";
+// Shared with rotaConflictService (the Smart Conflict scan) so the two can't
+// answer the same question about the same roster differently — they used to,
+// in two ways: the scan ignored row.subs when deciding whether an ambulance
+// was short a crew member, and it counted a 10h shift per SLOT per day where
+// this file counted one per DAY, producing different weekly hour totals.
+// Both now go through coverFor() and buildWorkedDaysByStaff().
+import {
+  ROSTER_MAX_WEEKLY_HOURS, SLOT_KEYS, STANDBY_SLOT,
+  ambulanceForSlot, slotNumOf, todayLocalStr, coverFor,
+  buildWorkedDaysByStaff, weeklyTotalsByStaff,
+} from "./rosterShiftFacts.js";
 
-const ROSTER_MAX_WEEKLY_HOURS = 50; // matches rotaConflictService.js/leaveImpactService.js
-const ROSTER_SHIFT_HOURS = 10;
 const MAX_FAILURES_SHOWN = 5; // per check — enough to act on without flooding the dialog
-
-function mondayOf(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00`);
-  const day = d.getDay();
-  d.setDate(d.getDate() + ((day === 0 ? -6 : 1) - day));
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${dd}`;
-}
-
-// Same "today" cutoff detectRosterConflicts uses, so the pre-publish validator
-// and the conflict scan agree on scope: only days that HAVEN'T happened yet are
-// actionable. A problem on a past day is nothing the Director can still fix, so
-// neither surface should block publishing on it.
-function todayLocalStr() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${dd}`;
-}
 
 function check(key, label, failures) {
   return {
@@ -73,8 +60,8 @@ export async function validateRosterForPublish(year, month) {
   const paramedicAssignedFailures = [];
   for (const [roleName, doc, failures] of [["Driver", driver, driverAssignedFailures], ["Paramedic", paramedic, paramedicAssignedFailures]]) {
     if (!doc) { failures.push({ detail: `No ${roleName} rota has been generated for this month.` }); continue; }
-    for (let n = 1; n <= 9; n++) {
-      const key = "D" + n;
+    for (const key of SLOT_KEYS) {
+      const n = slotNumOf(key);
       const workedFuture = doc.roster.some((r) => r.date > today && r[key] === "W");
       if (!workedFuture) continue;
       const holder = doc.slotMap?.[key];
@@ -92,15 +79,11 @@ export async function validateRosterForPublish(year, month) {
   const leaveFailures = [];
   const duplicateFailures = [];
   const operationalFailures = [];
-  // staffId -> weekStart -> { count, latest }: full weekly totals (all dates),
-  // but only flagged when the week reaches into the future (latest > today) —
-  // exactly how the scan's Overtime Breach decides whether a week is actionable.
-  const workedByStaffWeek = {};
 
   for (const date of dates) {
     const future = date > today;
-    for (let slot = 1; slot <= 9; slot++) {
-      const key = "D" + slot;
+    for (const key of SLOT_KEYS) {
+      const slot = slotNumOf(key);
       const dCell = rowByDate.Driver[date]?.[key];
       const pCell = rowByDate.Paramedic[date]?.[key];
       const dPerson = driver?.slotMap?.[key];
@@ -117,12 +100,12 @@ export async function validateRosterForPublish(year, month) {
 
       // D9 is the standby seat, not a fixed Driver/Paramedic pairing — same
       // exclusion detectRosterConflicts applies to its Understaffed Crew check.
-      if (slot !== 9 && dPerson && pPerson && future) {
+      if (key !== STANDBY_SLOT && dPerson && pPerson && future) {
         const dWorking = dCell === "W", pWorking = pCell === "W";
         if (dWorking !== pWorking) {
           const missingRole = dWorking ? "Paramedic" : "Driver";
           const missingRow = dWorking ? rowByDate.Paramedic[date] : rowByDate.Driver[date];
-          const cover = missingRow?.subs?.[key];
+          const cover = coverFor(missingRow, key);
           if (!cover) {
             operationalFailures.push({
               ambulance: ambulanceForSlot(slot), date,
@@ -134,25 +117,19 @@ export async function validateRosterForPublish(year, month) {
     }
 
     for (const [roleName, doc, row] of [["Driver", driver, rowByDate.Driver[date]], ["Paramedic", paramedic, rowByDate.Paramedic[date]]]) {
-      if (!doc || !row) continue;
+      if (!doc || !row || !future) continue;
       const workingSlotsByStaff = {};
-      for (let n = 1; n <= 9; n++) {
-        const key = "D" + n;
+      for (const key of SLOT_KEYS) {
         if (row[key] === "W") {
           const person = doc.slotMap?.[key];
           if (person?.staffId) (workingSlotsByStaff[person.staffId] ??= new Set()).add(key);
         }
-        const sub = row.subs?.[key];
+        const sub = coverFor(row, key);
         if (sub?.staffId) (workingSlotsByStaff[sub.staffId] ??= new Set()).add(key);
       }
       for (const [staffId, slotSet] of Object.entries(workingSlotsByStaff)) {
-        const weekStart = mondayOf(date);
-        const w = ((workedByStaffWeek[staffId] ??= {})[weekStart] ??= { count: 0, latest: "" });
-        w.count += 1;
-        if (date > w.latest) w.latest = date;
-
-        if (slotSet.size < 2 || !future) continue;
-        const ambulances = [...slotSet].map((k) => ambulanceForSlot(Number(k.slice(1)))).join(", ");
+        if (slotSet.size < 2) continue;
+        const ambulances = [...slotSet].map((k) => ambulanceForSlot(slotNumOf(k))).join(", ");
         duplicateFailures.push({
           date, detail: `${nameOf[staffId] || staffId} is assigned to ${ambulances} (${roleName}) simultaneously on ${date}.`,
         });
@@ -160,16 +137,27 @@ export async function validateRosterForPublish(year, month) {
     }
   }
 
-  // ── Weekly hours within limit — same ROSTER_SHIFT_HOURS-per-worked-slot
-  // approximation the scan uses, and only flagged for weeks that reach into
-  // the future (a fully-past over-hours week is nothing left to act on).
+  // ── Weekly hours within limit ──────────────────────────────────────────
+  // Built from the SAME helper the Smart Conflict scan's Overtime Breach uses
+  // (one 10h shift per staff member per date, never per slot), so the two can
+  // no longer report different weekly totals for the same roster — this check
+  // used to pass while an Overtime Breach conflict was open on the same week,
+  // and vice versa. Only weeks reaching into the future are flagged; a fully
+  // elapsed over-hours week is nothing left to act on.
+  //
+  // Unlike the scan, this deliberately does NOT load the adjacent months: a
+  // publish decision is about this month's document, and blocking it on hours
+  // that come from a neighbouring month the Director isn't publishing would be
+  // unactionable from this dialog.
+  const weeksByStaff = weeklyTotalsByStaff(buildWorkedDaysByStaff([
+    { role: "Driver", doc: driver }, { role: "Paramedic", doc: paramedic },
+  ]));
   const hoursFailures = [];
-  for (const [staffId, weeks] of Object.entries(workedByStaffWeek)) {
+  for (const [staffId, weeks] of Object.entries(weeksByStaff)) {
     for (const [weekStart, w] of Object.entries(weeks)) {
-      const hours = w.count * ROSTER_SHIFT_HOURS;
-      if (hours > ROSTER_MAX_WEEKLY_HOURS && w.latest > today) {
+      if (w.hours > ROSTER_MAX_WEEKLY_HOURS && w.latest > today) {
         hoursFailures.push({
-          detail: `${nameOf[staffId] || staffId} is scheduled ${hours}h in the week of ${weekStart} — over the ${ROSTER_MAX_WEEKLY_HOURS}h limit.`,
+          detail: `${nameOf[staffId] || staffId} is scheduled ${w.hours}h in the week of ${weekStart} — over the ${ROSTER_MAX_WEEKLY_HOURS}h limit.`,
         });
       }
     }

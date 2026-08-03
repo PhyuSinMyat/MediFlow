@@ -10,6 +10,9 @@ import { getISOWeek, getDayName, getWorkingGroup, getGroupMembers } from "../../
 import { allocatePublicHolidays, allocateStandbyPublicHolidays, getHolidaysForMonth } from "./rotaHolidayService.js";
 import { emitUpdate } from "./realtimeService.js";
 import { DEFAULT_REST_OFFSETS, getApplicableOffsets } from "./restPolicyService.js";
+import {
+  FLEET_SLOTS, SLOT_KEYS, ROSTER_SHIFT_HOURS, ambulanceForSlot, shiftForDate, coverFor,
+} from "./rosterShiftFacts.js";
 
 // ── Pure generation logic (same rules as the assignment spec) ─────────────
 
@@ -120,28 +123,69 @@ import Conflict from "../models/Conflict.js";
 import Shift from "../models/Shift.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 
-// Every working day is the same fixed 10h shift — there is no shift-type
-// rotation (no morning/afternoon/night split).
-export function shiftForDate(dateStr) {
-  return { start: "08:00", end: "18:00" };
-}
-
-// Slot n (D1..D9) crews ambulance AMB-0n. Driver D3 + Paramedic D3 are the
-// paired crew of AMB-03 — that's how the "paired driver/paramedic" lookup works.
-export function ambulanceForSlot(slotNum) {
-  return `AMB-0${slotNum}`;
-}
+// shiftForDate/ambulanceForSlot now live in rosterShiftFacts.js (the leaf
+// module the Smart Conflict scan and the pre-publish validator both read, so
+// they can't drift apart again). Re-exported here so the many existing
+// importers of rotaService keep working unchanged.
+export { shiftForDate, ambulanceForSlot };
 
 // Map slots D1..D9 onto real staff of the given role, in stable id order.
-// If there are fewer than 9 staff with that role, the remaining slots stay
-// unmapped and keep their generic D-label in the UI/CSV.
+// If there are fewer than FLEET_SLOTS staff with that role, the remaining
+// slots stay unmapped and keep their generic D-label in the UI/CSV.
+//
+// Part-timers are deliberately excluded: they have no recurring `pattern` and
+// only work days the Director has approved from their submitted Availability
+// (see models/Availability.js and emergencyService.js), so putting them in a
+// fixed monthly slot would roster them onto days they never offered. They
+// remain fully eligible as one-off cover and for emergency broadcasts.
 async function buildSlotMap(role) {
-  const staff = await Staff.find({ role }).sort({ id: 1 }).lean();
+  const staff = await Staff.find({ role, employmentType: { $ne: "part-time" } }).sort({ id: 1 }).lean();
+  if (staff.length > FLEET_SLOTS) {
+    console.warn(
+      `Rota: ${staff.length} full-time ${role}s exist but only ${FLEET_SLOTS} ambulance slots — ` +
+      `${staff.map((s) => s.id).slice(FLEET_SLOTS).join(", ")} hold no slot this month.`
+    );
+  }
   const slotMap = {};
-  staff.slice(0, 9).forEach((person, idx) => {
+  staff.slice(0, FLEET_SLOTS).forEach((person, idx) => {
     slotMap["D" + (idx + 1)] = { staffId: person.id, name: person.name, phone: person.phone };
   });
   return slotMap;
+}
+
+// Re-derive the slotMap for every SAVED rota from a given month onward and
+// write back any changes. The slotMap is snapshotted onto the Roster document
+// at generation time, so adding, renaming or deleting a staff member used to
+// leave every already-generated month pointing at the old crew until someone
+// regenerated (or ran a one-off migration by hand). Called from
+// staffController whenever the Staff collection changes.
+//
+// Published months are left alone — staff are already looking at them, and
+// silently reshuffling who crews which ambulance underneath them would be
+// worse than the stale name. Those surface as a Missing Staff conflict
+// instead, which the Director resolves deliberately.
+export async function refreshRosterSlotMaps({ fromYear, fromMonth } = {}) {
+  const now = new Date();
+  const y = fromYear ?? now.getFullYear();
+  const m = fromMonth ?? now.getMonth() + 1;
+
+  const drafts = await Roster.find({
+    status: { $ne: "published" },
+    $or: [{ year: { $gt: y } }, { year: y, month: { $gte: m } }],
+  });
+
+  const touched = [];
+  for (const doc of drafts) {
+    const fresh = await buildSlotMap(doc.role);
+    if (JSON.stringify(fresh) === JSON.stringify(doc.slotMap || {})) continue;
+    doc.slotMap = fresh;
+    doc.markModified("slotMap");
+    await doc.save();
+    touched.push({ year: doc.year, month: doc.month, role: doc.role });
+  }
+
+  if (touched.length) emitUpdate("schedule:updated");
+  return touched;
 }
 
 // Build { "YYYY-MM-DD" -> Set(staffId) } of APPROVED leave inside this month,
@@ -166,15 +210,35 @@ export async function buildLeaveIndex(year, month) {
 }
 
 // Staff already tangled up in an open Conflict shouldn't be pulled in as
-// someone else's cover — build { "YYYY-MM-DD" -> Set(staffName) } for a
-// month so callers can skip anyone with an open conflict logged that day.
+// someone else's cover — build { "YYYY-MM-DD" -> Set(staffId) } for a month
+// so callers can skip anyone with an open conflict logged that day.
+//
+// Keyed on staffId, never on the display name. `Conflict.staff` is a free
+// text label that is frequently NOT a person at all ("AMB-04 crew",
+// "AMB-05 Driver slot"), and two staff members can legitimately share a name,
+// so name matching both blocked nobody for unit-labelled conflicts and
+// blocked the wrong person for duplicated names. meta.staffId is used when
+// the detector recorded one; otherwise the name is resolved against the Staff
+// collection, which also naturally ignores the unit labels.
 export async function buildOpenConflictBlocklist(year, month) {
   const prefix = `${year}-${String(month).padStart(2, "0")}-`;
   const open = await Conflict.find({ status: "open" }).lean();
+  const inMonth = open.filter((c) => c.date?.startsWith(prefix));
+  if (!inMonth.length) return {};
+
+  const idByName = {};
+  for (const person of await Staff.find().lean()) {
+    // A duplicated name can't be resolved unambiguously — mark it so and fall
+    // back to blocking every holder of that name, which is the safe direction.
+    (idByName[person.name] ??= []).push(person.id);
+  }
+
   const byDate = {};
-  for (const c of open) {
-    if (!c.date?.startsWith(prefix)) continue;
-    (byDate[c.date] ??= new Set()).add(c.staff);
+  for (const c of inMonth) {
+    const ids = c.meta?.staffId ? [c.meta.staffId] : (idByName[c.staff] || []);
+    if (!ids.length) continue; // a unit label like "AMB-04 crew" blocks nobody
+    const set = (byDate[c.date] ??= new Set());
+    for (const id of ids) set.add(id);
   }
   return byDate;
 }
@@ -190,17 +254,21 @@ export async function buildOpenConflictBlocklist(year, month) {
 // approved in a separate call after this cover was already picked, would
 // otherwise slip through), and has no open conflict logged for them on
 // that date.
-export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedNames, onLeaveToday) {
+export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedStaffIds, onLeaveToday) {
   const leaveSlotNum = Number(leaveSlotKey.slice(1));
-  const order = [9, ...Array.from({ length: 8 }, (_, i) => i + 1)];
+  const order = [FLEET_SLOTS, ...Array.from({ length: FLEET_SLOTS - 1 }, (_, i) => i + 1)];
   for (const n of order) {
     if (n === leaveSlotNum) continue;
     const key = "D" + n;
     const candidate = slotMap[key];
     if (!candidate) continue;
     if (row[key] !== "") continue; // must be genuinely free that day
+    if (coverFor(row, key)) continue; // their own slot already has someone subbed onto it
     if (onLeaveToday?.has(candidate.staffId)) continue; // must not be on leave themselves
-    if (blockedNames?.has(candidate.name)) continue; // must have no open conflict
+    if (blockedStaffIds?.has(candidate.staffId)) continue; // must have no open conflict
+    // Not already covering a different ambulance today — picking them again
+    // would manufacture the very Double Booking the scan then reports.
+    if (Object.values(row.subs || {}).some((s) => s?.staffId === candidate.staffId)) continue;
     return { slot: key, staffId: candidate.staffId, name: candidate.name };
   }
   return null;
@@ -217,16 +285,30 @@ export function findCoverForLeave(row, slotMap, leaveSlotKey, blockedNames, onLe
 // Support drawer's Assign Replacement action (assignRotaShift), so the
 // Operational Impact preview only ever shows 100% once that real assignment
 // has actually happened, never as a simulated guess.
-function applyLeaveToRow(row, slotNum, slotMap, blockedNames, onLeaveToday, { autoAssignCover = true } = {}) {
+function applyLeaveToRow(row, slotNum, slotMap, blockedStaffIds, onLeaveToday, { autoAssignCover = true } = {}) {
   const key = "D" + slotNum;
   const hadShift = row[key] === "W";
   row[key] = "L";
   if (!hadShift || !autoAssignCover) return;
 
-  const cover = findCoverForLeave(row, slotMap, key, blockedNames, onLeaveToday);
+  const cover = findCoverForLeave(row, slotMap, key, blockedStaffIds, onLeaveToday);
   if (cover) {
     row.subs = { ...(row.subs || {}), [key]: { staffId: cover.staffId, name: cover.name } };
   }
+}
+
+// Pull a staff member off every one-off cover they hold on this row. Leave
+// always wins: someone who is on approved leave that day cannot be another
+// ambulance's substitute either, only their own slot's "L" cell. Returns the
+// slot keys that were cleared.
+function stripCovers(row, staffId) {
+  const cleared = [];
+  for (const [key, sub] of Object.entries(row.subs || {})) {
+    if (sub?.staffId !== staffId) continue;
+    delete row.subs[key];
+    cleared.push(key);
+  }
+  return cleared;
 }
 
 // Overlay approved leave onto a generated roster: anyone on approved leave
@@ -237,15 +319,15 @@ function applyLeaveToRow(row, slotNum, slotMap, blockedNames, onLeaveToday, { au
 // schedule-generation time, before the Director has had any chance to
 // review or pick a replacement — a freshly generated month should start
 // fully staffed, not with pre-existing gaps.
-function applyApprovedLeave(roster, slotMap, leaveIndex, blockedNamesByDate = {}) {
+function applyApprovedLeave(roster, slotMap, leaveIndex, blockedStaffIdsByDate = {}) {
   for (const row of roster) {
     const onLeave = leaveIndex[row.date];
     if (!onLeave) continue;
 
-    for (let slot = 1; slot <= 9; slot++) {
+    for (let slot = 1; slot <= FLEET_SLOTS; slot++) {
       const person = slotMap["D" + slot];
       if (!person || !onLeave.has(person.staffId)) continue;
-      applyLeaveToRow(row, slot, slotMap, blockedNamesByDate[row.date], onLeave);
+      applyLeaveToRow(row, slot, slotMap, blockedStaffIdsByDate[row.date], onLeave);
     }
   }
 }
@@ -269,18 +351,25 @@ export async function syncApprovedLeaveIntoRoster({ staffId, role, dates }) {
     const doc = await Roster.findOne({ year, month, role });
     if (!doc) continue; // no schedule generated for this month yet — nothing to sync
 
+    // A slot holder gets their own cell marked "L". Someone with no slot (a
+    // part-timer, or the 10th+ full-timer of a role — see buildSlotMap) has no
+    // cell to mark, but they can still be holding a one-off cover, which the
+    // leave must take them off. Both paths run; neither is a reason to skip
+    // the month, which is what the old early-`continue` did.
     const slotEntry = Object.entries(doc.slotMap || {}).find(([, v]) => v.staffId === staffId);
-    if (!slotEntry) continue;
-    const [slotKey, ] = slotEntry;
-    const slotNum = Number(slotKey.slice(1));
-    const blockedNamesByDate = await buildOpenConflictBlocklist(year, month);
+    const slotKey = slotEntry?.[0] || null;
+    const blockedStaffIdsByDate = await buildOpenConflictBlocklist(year, month);
     const leaveIndex = await buildLeaveIndex(year, month);
 
     let changed = false;
     for (const date of byMonth[key]) {
       const row = doc.roster.find((r) => r.date === date);
-      if (!row || row[slotKey] === "L") continue;
-      applyLeaveToRow(row, slotNum, doc.slotMap, blockedNamesByDate[date], leaveIndex[date], { autoAssignCover: false });
+      if (!row) continue;
+
+      if (stripCovers(row, staffId).length) changed = true;
+
+      if (!slotKey || row[slotKey] === "L") continue;
+      applyLeaveToRow(row, Number(slotKey.slice(1)), doc.slotMap, blockedStaffIdsByDate[date], leaveIndex[date], { autoAssignCover: false });
       changed = true;
     }
     if (!changed) continue;
@@ -358,11 +447,6 @@ export function calculateFullSummary(roster) {
   return summary;
 }
 
-// Every roster "W" day is a fixed 10h shift (see shiftForDate — 08:00-18:00
-// for everyone, no shift-type rotation), so day counts convert to hours
-// directly.
-const ROSTER_SHIFT_HOURS = 10;
-
 // Real per-STAFF hours for a month, across both scheduling systems this app
 // uses — unlike calculateSummary/calculateFullSummary above, which count
 // days per SLOT POSITION regardless of who actually worked it. Critically,
@@ -435,8 +519,8 @@ export async function generateAndSaveRota({ year, month, role, generatedBy = "" 
   const roster = generateRoster(year, month, restOffsets, holidays);
   const slotMap = await buildSlotMap(role);
   const leaveIndex = await buildLeaveIndex(year, month);
-  const blockedNamesByDate = await buildOpenConflictBlocklist(year, month);
-  applyApprovedLeave(roster, slotMap, leaveIndex, blockedNamesByDate);
+  const blockedStaffIdsByDate = await buildOpenConflictBlocklist(year, month);
+  applyApprovedLeave(roster, slotMap, leaveIndex, blockedStaffIdsByDate);
   const summary = calculateFullSummary(roster);
 
   const saved = await Roster.findOneAndUpdate(
