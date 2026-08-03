@@ -127,9 +127,12 @@ export function shiftForDate(dateStr) {
 }
 
 // Slot n (D1..D9) crews ambulance AMB-0n. Driver D3 + Paramedic D3 are the
-// paired crew of AMB-03 — that's how the "paired driver/paramedic" lookup works.
+// paired crew of AMB-03 — that's how the "paired driver/paramedic" lookup
+// works. Zero-padded via padStart (not string concat) so this stays correct
+// if the fleet ever grows past 9 slots — `AMB-0${10}` would otherwise emit
+// the wrong "AMB-010" instead of "AMB-10".
 export function ambulanceForSlot(slotNum) {
-  return `AMB-0${slotNum}`;
+  return `AMB-${String(slotNum).padStart(2, "0")}`;
 }
 
 // Map slots D1..D9 onto real staff of the given role, in stable id order.

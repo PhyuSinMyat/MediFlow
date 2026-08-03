@@ -22,17 +22,7 @@ import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { ambulanceForSlot, shiftForDate, findCoverForLeave, buildLeaveIndex, buildOpenConflictBlocklist } from "./rotaService.js";
 import { rankCandidates } from "./recommendationService.js";
 import { computeLeaveBalance } from "./leaveBalanceService.js";
-
-// Every roster "W" day is a fixed 10h shift (see rotaService.js's
-// shiftForDate) — mirrors ROSTER_SHIFT_HOURS in rotaService.js/rotaConflictService.js.
-const ROSTER_SHIFT_HOURS = 10;
-
-// Deliberately duplicated rather than imported from rotaConflictService.js
-// (which itself avoids importing scheduleService.js's constant for the same
-// reason — no circular import). This app's rosters routinely run staff
-// 40-50h/week by design, so 50h — not the 44h Employment Act figure used for
-// the sparser Shift collection — is the right comparison here too.
-const ROSTER_MAX_WEEKLY_HOURS = 50;
+import { ROSTER_MAX_WEEKLY_HOURS, ROSTER_SHIFT_HOURS } from "./rosterConstants.js";
 
 function normPhone(p) {
   return String(p).replace(/\D/g, "");

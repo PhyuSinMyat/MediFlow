@@ -23,18 +23,9 @@ import Conflict from "../models/Conflict.js";
 import ConflictHistory from "../models/ConflictHistory.js";
 import { buildLeaveIndex, ambulanceForSlot, shiftForDate } from "./rotaService.js";
 import { emitUpdate } from "./realtimeService.js";
+import { ROSTER_MAX_WEEKLY_HOURS, ROSTER_SHIFT_HOURS } from "./rosterConstants.js";
 
 const OFF_LABEL = { "": "resting", PH: "on public holiday", L: "on approved leave" };
-
-// Deliberately separate from scheduleService.js's MAX_WEEKLY_HOURS (44)
-// constant, not imported from there, to avoid a circular import
-// (scheduleService.js already imports detectRosterConflicts from this file).
-// Deliberately higher here: this app's real rosters routinely run staff
-// 40-50h/week (4-5 shifts of 10h) by design, so the same 44h legal threshold
-// used for the sparser Shift collection would flag nearly every staff member
-// every week. Set to flag once a 6th shift (60h) is scheduled in the same week.
-const ROSTER_MAX_WEEKLY_HOURS = 50;
-const ROSTER_SHIFT_HOURS = 10;
 
 function toMs(date, time) {
   const ms = new Date(`${date}T${time}`).getTime();

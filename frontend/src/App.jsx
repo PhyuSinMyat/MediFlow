@@ -237,10 +237,10 @@ function KpiCard({ icon, bg, fg, value, label, sub, badge, trend }) {
   );
 }
 
-// All real-data KPIs — including Schedule Coverage and Overtime Risk, which
-// have no backing calculation yet and come back hardcoded — are read from
-// GET /api/dashboard/summary, so every section that shows them (KPI cards,
-// Schedule Health) stays in sync off one response.
+// All real-data KPIs, including Schedule Coverage and Overtime Risk (both
+// genuinely computed server-side now), are read from GET /api/dashboard/summary,
+// so every section that shows them (KPI cards, Schedule Health) stays in
+// sync off one response.
 
 function relativeTime(ts) {
   if (!ts) return "";
@@ -546,7 +546,7 @@ function personLabel(person) {
 // workflow (picking an available substitute, writing back to the roster) —
 // out of scope for now, so these are placeholders that say so rather than
 // silently doing nothing.
-function AmbulanceCoverageSection({ coverage, lastFetchedAt, onRefresh, refreshing }) {
+function AmbulanceCoverageSection({ coverage, lastFetchedAt, onRefresh, refreshing, goToConflicts }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
 
@@ -642,17 +642,17 @@ function AmbulanceCoverageSection({ coverage, lastFetchedAt, onRefresh, refreshi
                   <td style={TD}><Badge label={meta.label} color={meta.color} /></td>
                   <td style={TD}>
                     {row.status === "missing-driver" ? (
-                      <button onClick={() => showToast("Reassignment tools aren't built yet — coming soon.", "info")}
+                      <button onClick={goToConflicts}
                         style={{ padding:"5px 12px", borderRadius:6, background:C.red, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
                         Assign Replacement
                       </button>
                     ) : row.status === "missing-medic" ? (
-                      <button onClick={() => showToast("Reassignment tools aren't built yet — coming soon.", "info")}
+                      <button onClick={goToConflicts}
                         style={{ padding:"5px 12px", borderRadius:6, background:C.orange, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
                         Resolve
                       </button>
                     ) : row.status === "at-risk" ? (
-                      <button onClick={() => showToast("Conflict review flow isn't built yet — check Conflict Detection for now.", "info")}
+                      <button onClick={goToConflicts}
                         style={{ padding:"5px 12px", borderRadius:6, background:C.orange, color:"#fff", border:"none", fontSize:11.5, fontWeight:700, cursor:"pointer" }}>
                         Review
                       </button>
@@ -687,7 +687,7 @@ const CONFLICT_ALERT_ACTION = {
   Low:    { label:"Review",           bg:C.cardDeep, fg:C.sub, border:C.border },
 };
 
-function ConflictAlertsSection({ conflicts, openConflictsCount, goToConflicts }) {
+function ConflictAlertsSection({ conflicts, openConflictsCount, goToConflicts, onOpenConflict }) {
   return (
     <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, boxShadow:shadow, padding:"16px 18px", marginTop:14 }}>
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", marginBottom:14 }}>
@@ -722,7 +722,7 @@ function ConflictAlertsSection({ conflicts, openConflictsCount, goToConflicts })
                     ))}
                   </div>
                 </div>
-                <button onClick={() => showToast("Conflict resolution isn't built yet — check Conflict Detection for now.", "info")}
+                <button onClick={() => onOpenConflict(c.id)}
                   style={{ padding:"5px 12px", borderRadius:6, border:action.border ? `1px solid ${action.border}` : "none",
                     background:action.bg, color:action.fg || "#fff", fontSize:11, fontWeight:700, cursor:"pointer", whiteSpace:"nowrap", flexShrink:0 }}>
                   {action.label}
@@ -883,7 +883,7 @@ function WorkforceAvailabilitySection({ categories, lastFetchedAt, onRefresh, re
   );
 }
 
-function DashboardTab({ goToConflicts }) {
+function DashboardTab({ goToConflicts, onOpenConflict }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -938,8 +938,8 @@ function DashboardTab({ goToConflicts }) {
         {cards.map((c,i) => <KpiCard key={i} {...c} />)}
       </div>
       <ScheduleHealthSection data={data} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
-      <AmbulanceCoverageSection coverage={data.ambulanceCoverage} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
-      <ConflictAlertsSection conflicts={data.topConflicts} openConflictsCount={data.openConflicts} goToConflicts={goToConflicts} />
+      <AmbulanceCoverageSection coverage={data.ambulanceCoverage} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} goToConflicts={goToConflicts} />
+      <ConflictAlertsSection conflicts={data.topConflicts} openConflictsCount={data.openConflicts} goToConflicts={goToConflicts} onOpenConflict={onOpenConflict} />
       <WorkforceAvailabilitySection categories={data.workforceAvailability} lastFetchedAt={lastFetchedAt} onRefresh={() => load({ isRefresh:true })} refreshing={refreshing} />
     </>
   );
@@ -2451,7 +2451,7 @@ function DashboardShell({ user, onLogout }) {
   const [showSignOut,setShowSignOut]=useState(false);
   const [conflictDeepLinkId, setConflictDeepLinkId] = useState(null);
   const leaveTypeMgmtRef = useRef(null);
-  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab goToConflicts={()=>setTab("conflicts")}/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement ref={leaveTypeMgmtRef}/>,availability:<AvailabilityManagement/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
+  const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")} onOpenConflict={(id)=>{ setConflictDeepLinkId(id); setTab("conflicts"); }}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab goToConflicts={()=>setTab("conflicts")}/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement ref={leaveTypeMgmtRef}/>,availability:<AvailabilityManagement/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",leaveTypes:"Leave Type Management",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
   const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Manage leave categories and configure rules for staff applications.",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
 

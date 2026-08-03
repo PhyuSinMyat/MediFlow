@@ -7,9 +7,8 @@
 import Roster from "../models/Roster.js";
 import Staff from "../models/Staff.js";
 import { buildLeaveIndex, ambulanceForSlot } from "./rotaService.js";
+import { ROSTER_MAX_WEEKLY_HOURS, ROSTER_SHIFT_HOURS } from "./rosterConstants.js";
 
-const ROSTER_MAX_WEEKLY_HOURS = 50; // matches rotaConflictService.js/leaveImpactService.js
-const ROSTER_SHIFT_HOURS = 10;
 const MAX_FAILURES_SHOWN = 5; // per check — enough to act on without flooding the dialog
 
 function mondayOf(dateStr) {
