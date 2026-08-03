@@ -323,33 +323,39 @@ export async function detectRosterConflicts(year, month) {
       const missingPerson = dWorking ? pPerson : dPerson;
       const missingCell = dWorking ? pCell : dCell;
       const missingRow = dWorking ? rowByDate.Paramedic[date] : rowByDate.Driver[date];
-
-      // Still logged even when a substitute already covers the gap, so the
-      // Director keeps full visibility of every leave-caused disruption — but
-      // a covered gap is NOT the same problem as an uncovered one, and the
-      // record now says which it is:
-      //
-      //   • uncovered — Medium, and this is exactly what the pre-publish
-      //     validator blocks on (rosterValidationService's "Ambulance
-      //     operational" check reads the same coverFor() predicate);
-      //   • covered — Low, and NOT reopenable, because a substitute in
-      //     row.subs IS the fix. Marking it reopenable is what trapped the
-      //     Director in a loop: resolveUnderstaffedCrew writes row.subs and
-      //     deliberately leaves the cell alone (the holder really isn't
-      //     working), the detector ignored subs entirely, so the very next
-      //     scan reopened the conflict that had just been resolved.
-      //
-      // The detail text still never names who is covering — that's already
-      // visible in the schedule itself.
+      // The missing role's OWN row may have a one-off sub covering this exact
+      // slot — if so, the ambulance is genuinely fully crewed right now, so
+      // claiming presentPerson is "working alone" would be false. Read through
+      // the shared coverFor() predicate rather than touching row.subs directly,
+      // so rosterValidationService's "Ambulance operational" pre-publish check
+      // answers this question identically (that divergence is exactly why
+      // publishing could pass while the Conflict Center still showed the same
+      // day as a problem).
       const cover = coverFor(missingRow, key);
+
+      // Still logged even when a substitute covers the gap, so the Director
+      // keeps full visibility of every leave-caused disruption — but a covered
+      // gap is not the same problem as an uncovered one, and the record now
+      // says which it is:
+      //
+      //   • uncovered — Medium, and what the pre-publish validator blocks on;
+      //   • covered   — Low, and NOT reopenable, because a substitute in
+      //     row.subs IS the fix.
+      //
+      // That last part closes a resolution loop with no exit:
+      // resolveUnderstaffedCrew writes row.subs and deliberately leaves the
+      // cell alone (the holder really isn't working), so while the detector
+      // ignored subs the very next scan reopened the conflict the Director had
+      // just resolved — the only two actions that stuck were ignore/override,
+      // the two that change nothing.
       const id = `AUTO-UC-${year}-${month}-${key}-${date}`;
       stillValidIds.add(id);
       if (await upsertConflict({
         id, type: "Understaffed Crew", staff: presentPerson.name, ambulance: ambulanceForSlot(slot),
-        shift1: `${ambulanceForSlot(slot)} — ${presentRole} ${presentPerson.name} is rostered to work alone on ${date}`,
-        shift2: cover
-          ? `${missingRole} ${missingPerson.name} is ${OFF_LABEL[missingCell || ""] || "unscheduled"} that day — a replacement has been assigned`
-          : `${missingRole} ${missingPerson.name} is ${OFF_LABEL[missingCell || ""] || "unscheduled"} that day`,
+        shift1: cover
+          ? `${ambulanceForSlot(slot)} — ${presentRole} ${presentPerson.name} is crewed alongside a one-off cover on ${date}`
+          : `${ambulanceForSlot(slot)} — ${presentRole} ${presentPerson.name} is rostered to work alone on ${date}`,
+        shift2: `${missingRole} ${missingPerson.name} is ${OFF_LABEL[missingCell || ""] || "unscheduled"} that day`,
         date, severity: cover ? "Low" : "Medium",
         reopenable: !cover,
         meta: { year, month, slot: key, date, missingRole, presentRole, covered: Boolean(cover) },

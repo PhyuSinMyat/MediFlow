@@ -131,7 +131,7 @@ describe('Understaffed Crew — the scan and the publish gate agree on "covered"
     // as the lower-severity "already dealt with" variant.
     assert.equal(conflict.severity, 'Low')
     assert.equal(conflict.meta.covered, true)
-    assert.match(conflict.shift2, /replacement has been assigned/)
+    assert.match(conflict.shift1, /crewed alongside a one-off cover/)
 
     const result = await validateRosterForPublish(YEAR, MONTH)
     assert.equal(result.checks.find((c) => c.key === 'ambulanceOperational').pass, true)
