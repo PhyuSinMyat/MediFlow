@@ -21,75 +21,21 @@ import Roster from "../models/Roster.js";
 import Staff from "../models/Staff.js";
 import Conflict from "../models/Conflict.js";
 import ConflictHistory from "../models/ConflictHistory.js";
-import { buildLeaveIndex, ambulanceForSlot, shiftForDate } from "./rotaService.js";
+import { buildLeaveIndex } from "./rotaService.js";
 import { emitUpdate } from "./realtimeService.js";
+// Every fact about shift length, weekly limits, slot->ambulance mapping,
+// "is this slot covered", and weekly hour totals comes from the shared leaf
+// module — rosterValidationService.js (the pre-publish gate) reads the exact
+// same helpers, which is what keeps the Smart Conflict scan and the publish
+// validator from disagreeing about the same roster. See the header comment in
+// rosterShiftFacts.js for the two ways they used to drift.
+import {
+  ROSTER_MAX_WEEKLY_HOURS, SLOT_KEYS, STANDBY_SLOT,
+  ambulanceForSlot, slotNumOf, todayLocalStr, coverFor,
+  buildWorkedDaysByStaff, weeklyTotalsByStaff, weekOverlapsMonth,
+} from "./rosterShiftFacts.js";
 
 const OFF_LABEL = { "": "resting", PH: "on public holiday", L: "on approved leave" };
-
-// Deliberately separate from scheduleService.js's MAX_WEEKLY_HOURS (44)
-// constant, not imported from there, to avoid a circular import
-// (scheduleService.js already imports detectRosterConflicts from this file).
-// Deliberately higher here: this app's real rosters routinely run staff
-// 40-50h/week (4-5 shifts of 10h) by design, so the same 44h legal threshold
-// used for the sparser Shift collection would flag nearly every staff member
-// every week. Set to flag once a 6th shift (60h) is scheduled in the same week.
-const ROSTER_MAX_WEEKLY_HOURS = 50;
-const ROSTER_SHIFT_HOURS = 10;
-
-function toMs(date, time) {
-  const ms = new Date(`${date}T${time}`).getTime();
-  return Number.isNaN(ms) ? null : ms;
-}
-
-function mondayOf(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00`);
-  const day = d.getDay();
-  d.setDate(d.getDate() + ((day === 0 ? -6 : 1) - day));
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${dd}`;
-}
-
-// "Today" from local date parts, not toISOString() (same UTC-rollback risk
-// scheduleService.js's own todayLocalStr avoids). Conflicts are only
-// actionable for days that haven't happened yet — a Double Booking or
-// Understaffed Crew dated in the past is nothing the Director can still do
-// anything about, so this scan never surfaces one for today or earlier.
-function todayLocalStr() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${dd}`;
-}
-
-// { staffId -> [{date, slot, role, ambulance, start, end, startMs, endMs}] },
-// sorted chronologically, for every day someone really worked across BOTH
-// roles — mirrors calculateStaffHours's "who really worked this slot" rule:
-// the slotMap holder on a "W" cell, or row.subs's cover instead/in addition.
-function buildWorkedShiftsByStaff(driver, paramedic) {
-  const byStaff = {};
-  for (const [roleName, doc] of [["Driver", driver], ["Paramedic", paramedic]]) {
-    if (!doc) continue;
-    for (const row of doc.roster) {
-      const { start, end } = shiftForDate(row.date);
-      const startMs = toMs(row.date, start);
-      let endMs = toMs(row.date, end);
-      if (startMs !== null && endMs !== null && endMs <= startMs) endMs += 24 * 60 * 60 * 1000; // guard in case a shift ever crosses midnight
-      for (let n = 1; n <= 9; n++) {
-        const key = "D" + n;
-        const holder = doc.slotMap?.[key];
-        const sub = row.subs?.[key];
-        const entry = { date: row.date, slot: key, role: roleName, ambulance: ambulanceForSlot(n), start, end, startMs, endMs };
-        if (row[key] === "W" && holder?.staffId) (byStaff[holder.staffId] ??= []).push(entry);
-        if (sub?.staffId) (byStaff[sub.staffId] ??= []).push({ ...entry });
-      }
-    }
-  }
-  for (const staffId in byStaff) byStaff[staffId].sort((a, b) => a.startMs - b.startMs);
-  return byStaff;
-}
 
 // Resolutions that deliberately leave the schedule untouched — "the
 // Director has seen this and chosen not to act" is a permanent decision,
@@ -98,9 +44,30 @@ function buildWorkedShiftsByStaff(driver, paramedic) {
 // scan finding the same never-changed condition and reopening it instantly.
 const NO_SCHEDULE_CHANGE_ACTIONS = ["ignore", "override"];
 
+// `reopenable: false` marks a record that describes a condition the Director
+// has ALREADY acted on — specifically an Understaffed Crew whose gap now has
+// a substitute in row.subs. The record is still written (the Director keeps
+// full visibility of every leave-caused disruption, even the fixed ones), but
+// it must never flip back to "open" once resolved.
+//
+// Without this, the Conflict Center had a resolution loop with no exit: the
+// only two actions that made an Understaffed Crew stay closed were `ignore`
+// and `override`, the two that change nothing. Assigning a replacement —
+// resolveUnderstaffedCrew writes row.subs but deliberately leaves the cell
+// alone, since the holder genuinely isn't working — counted as a
+// schedule-changing action, so the next scan re-detected the same
+// deterministic id and reopened the conflict the Director had just fixed.
 async function upsertConflict(record) {
+  const { reopenable = true, ...fields } = record;
   const exists = await Conflict.findOne({ id: record.id });
   if (exists) {
+    if (exists.status === "resolved" && !reopenable) {
+      // Still true, but already dealt with — refresh the descriptive fields
+      // and leave it resolved.
+      const { id, ...rest } = fields;
+      await Conflict.findOneAndUpdate({ id }, rest);
+      return false;
+    }
     // The exact same fact (same deterministic id) has been detected again
     // after previously being resolved via an action that actually changed
     // the schedule — the underlying problem has genuinely recurred (e.g. a
@@ -111,7 +78,7 @@ async function upsertConflict(record) {
     if (exists.status === "resolved" && !NO_SCHEDULE_CHANGE_ACTIONS.includes(exists.resolutionAction)) {
       await Conflict.findOneAndUpdate(
         { id: record.id },
-        { ...record, status: "open", resolvedAt: null, resolvedBy: null, resolutionAction: null, detectedAt: new Date() }
+        { ...fields, status: "open", resolvedAt: null, resolvedBy: null, resolutionAction: null, detectedAt: new Date() }
       );
       emitUpdate("conflicts:updated");
       return true;
@@ -121,12 +88,12 @@ async function upsertConflict(record) {
     // meta.workedDays) reaches an existing record on the next scan, instead
     // of staying frozen at whatever it looked like when first detected.
     // status/detectedAt/resolution fields are deliberately left untouched.
-    const { id, ...rest } = record;
+    const { id, ...rest } = fields;
     await Conflict.findOneAndUpdate({ id }, rest);
     return false;
   }
 
-  await Conflict.create({ ...record, status: "open" });
+  await Conflict.create({ ...fields, status: "open" });
   emitUpdate("conflicts:updated");
   return true;
 }
@@ -138,8 +105,21 @@ async function upsertConflict(record) {
 // whoever a cross-ambulance Double Booking originally flagged). Without
 // this, a resolved-by-schedule-change conflict just sits open forever,
 // showing facts that no longer match the real roster.
-async function reconcileStaleConflicts(year, month, stillValidIds) {
-  const openInScope = await Conflict.find({ status: "open", "meta.year": year, "meta.month": month }).lean();
+//
+// `weekStartsInScope` covers the Overtime Breach records separately. Those are
+// keyed by Mon-Sun week, and a week that straddles a month boundary is scanned
+// by BOTH months — so its meta.year/meta.month is whichever scan ran last, and
+// filtering on those fields alone would leave a straddling week's stale
+// conflict permanently unreachable by the month that didn't write it last.
+// Matching on the week itself is stable regardless of which scan is running.
+async function reconcileStaleConflicts(year, month, stillValidIds, weekStartsInScope = new Set()) {
+  const openInScope = await Conflict.find({
+    status: "open",
+    $or: [
+      { "meta.year": year, "meta.month": month },
+      { id: /^AUTO-ROT-/, "meta.weekStart": { $in: [...weekStartsInScope] } },
+    ],
+  }).lean();
   let cleared = 0;
   for (const c of openInScope) {
     if (stillValidIds.has(c.id)) continue;
@@ -172,7 +152,13 @@ async function reconcileStaleConflicts(year, month, stillValidIds) {
 // that whole month is over, so it's compared on (year, month) instead.
 function conflictIsPast(c, today) {
   if (c.type === "Missing Staff") {
-    const y = new Date(today).getFullYear(), m = new Date(today).getMonth() + 1;
+    // Split the "YYYY-MM-DD" string rather than round-tripping it through
+    // `new Date(today)` — that parses a bare date as UTC midnight, so reading
+    // local getters back off it rolls to the previous day (and so the
+    // previous month, on the 1st) in any negative UTC offset. todayLocalStr
+    // deliberately builds this string from local parts; re-parsing it threw
+    // that away.
+    const [y, m] = today.split("-").map(Number);
     return c.meta?.year < y || (c.meta?.year === y && c.meta?.month < m);
   }
   const relevantDate = c.meta?.latestDate || c.meta?.date || c.date;
@@ -200,12 +186,22 @@ async function expirePastConflicts(today) {
   return cleared;
 }
 
+function shiftMonth(year, month, delta) {
+  const d = new Date(year, month - 1 + delta, 1);
+  return { year: d.getFullYear(), month: d.getMonth() + 1 };
+}
+
 export async function detectRosterConflicts(year, month) {
   const [driver, paramedic] = await Promise.all([
     Roster.findOne({ year, month, role: "Driver" }).lean(),
     Roster.findOne({ year, month, role: "Paramedic" }).lean(),
   ]);
   if (!driver && !paramedic) return { scanned: 0, newConflicts: 0, cleared: 0 };
+
+  // Needed by the Overtime Breach pass below, which has to see whole Mon-Sun
+  // weeks rather than just the slice of them that falls inside this month.
+  const prevMonth = shiftMonth(year, month, -1);
+  const nextMonth = shiftMonth(year, month, 1);
 
   const leaveIndex = await buildLeaveIndex(year, month);
   const rowByDate = { Driver: {}, Paramedic: {} };
@@ -242,8 +238,8 @@ export async function detectRosterConflicts(year, month) {
   // but flagged lower severity than a frontline ambulance.
   for (const [roleName, doc] of [["Driver", driver], ["Paramedic", paramedic]]) {
     if (!doc) continue;
-    for (let slot = 1; slot <= 9; slot++) {
-      const key = "D" + slot;
+    for (const key of SLOT_KEYS) {
+      const slot = slotNumOf(key);
       // Does any FUTURE day actually schedule this slot to work?
       const workedFuture = doc.roster.some((r) => r.date > today && r[key] === "W");
       if (!workedFuture) continue;
@@ -263,7 +259,7 @@ export async function detectRosterConflicts(year, month) {
         shift2: slotDeleted
           ? `Its assigned ${roleName}, ${holder.name}, no longer exists in the staff database`
           : `No ${roleName} is assigned to this slot — a crew member is missing`,
-        date: `${monthLabel}-01`, severity: slot === 9 ? "Medium" : "High",
+        date: `${monthLabel}-01`, severity: key === STANDBY_SLOT ? "Medium" : "High",
         meta: { year, month, slot: key, role: roleName },
       })) created++;
     }
@@ -271,8 +267,8 @@ export async function detectRosterConflicts(year, month) {
 
   for (const date of dates) {
     if (date <= today) continue;
-    for (let slot = 1; slot <= 9; slot++) {
-      const key = "D" + slot;
+    for (const key of SLOT_KEYS) {
+      const slot = slotNumOf(key);
       const dCell = rowByDate.Driver[date]?.[key];
       const pCell = rowByDate.Paramedic[date]?.[key];
       const dPerson = driver?.slotMap?.[key];
@@ -301,7 +297,7 @@ export async function detectRosterConflicts(year, month) {
         // day the COVER themselves is on approved leave — findCoverForLeave
         // avoids this automatically, but a manual assignRotaShift can put
         // someone on leave into a slot, and it must still be caught.
-        const cover = row?.subs?.[key];
+        const cover = coverFor(row, key);
         if (cover?.staffId && leaveIndex[date]?.has(cover.staffId)) {
           const id = `AUTO-LCS-${year}-${month}-${key}-${date}-${role}`;
           stillValidIds.add(id);
@@ -317,7 +313,7 @@ export async function detectRosterConflicts(year, month) {
 
       // D9 is the standby seat, not a fixed Driver/Paramedic pairing, so it's
       // excluded from the crew-completeness check below.
-      if (slot === 9 || !dPerson || !pPerson) continue;
+      if (key === STANDBY_SLOT || !dPerson || !pPerson) continue;
       const dWorking = dCell === "W", pWorking = pCell === "W";
       if (dWorking === pWorking) continue;
 
@@ -326,20 +322,37 @@ export async function detectRosterConflicts(year, month) {
       const missingRole = dWorking ? "Paramedic" : "Driver";
       const missingPerson = dWorking ? pPerson : dPerson;
       const missingCell = dWorking ? pCell : dCell;
+      const missingRow = dWorking ? rowByDate.Paramedic[date] : rowByDate.Driver[date];
 
-      // Always logged — even when a substitute already covers the gap — so
-      // the Director has full visibility of every leave-caused disruption,
-      // not just the unresolved ones. The detail text no longer names who's
-      // covering (that's already visible in the schedule itself); it just
-      // states the gap.
+      // Still logged even when a substitute already covers the gap, so the
+      // Director keeps full visibility of every leave-caused disruption — but
+      // a covered gap is NOT the same problem as an uncovered one, and the
+      // record now says which it is:
+      //
+      //   • uncovered — Medium, and this is exactly what the pre-publish
+      //     validator blocks on (rosterValidationService's "Ambulance
+      //     operational" check reads the same coverFor() predicate);
+      //   • covered — Low, and NOT reopenable, because a substitute in
+      //     row.subs IS the fix. Marking it reopenable is what trapped the
+      //     Director in a loop: resolveUnderstaffedCrew writes row.subs and
+      //     deliberately leaves the cell alone (the holder really isn't
+      //     working), the detector ignored subs entirely, so the very next
+      //     scan reopened the conflict that had just been resolved.
+      //
+      // The detail text still never names who is covering — that's already
+      // visible in the schedule itself.
+      const cover = coverFor(missingRow, key);
       const id = `AUTO-UC-${year}-${month}-${key}-${date}`;
       stillValidIds.add(id);
       if (await upsertConflict({
         id, type: "Understaffed Crew", staff: presentPerson.name, ambulance: ambulanceForSlot(slot),
         shift1: `${ambulanceForSlot(slot)} — ${presentRole} ${presentPerson.name} is rostered to work alone on ${date}`,
-        shift2: `${missingRole} ${missingPerson.name} is ${OFF_LABEL[missingCell || ""] || "unscheduled"} that day`,
-        date, severity: "Medium",
-        meta: { year, month, slot: key, date, missingRole, presentRole },
+        shift2: cover
+          ? `${missingRole} ${missingPerson.name} is ${OFF_LABEL[missingCell || ""] || "unscheduled"} that day — a replacement has been assigned`
+          : `${missingRole} ${missingPerson.name} is ${OFF_LABEL[missingCell || ""] || "unscheduled"} that day`,
+        date, severity: cover ? "Low" : "Medium",
+        reopenable: !cover,
+        meta: { year, month, slot: key, date, missingRole, presentRole, covered: Boolean(cover) },
       })) created++;
     }
 
@@ -355,13 +368,13 @@ export async function detectRosterConflicts(year, month) {
     for (const [role, doc, row] of [["Driver", driver, rowByDate.Driver[date]], ["Paramedic", paramedic, rowByDate.Paramedic[date]]]) {
       if (!doc || !row) continue;
       const workingSlotsByStaff = {};
-      for (let slot = 1; slot <= 9; slot++) {
-        const key = "D" + slot;
+      for (const key of SLOT_KEYS) {
+        const slot = slotNumOf(key);
         if (row[key] === "W") {
           const person = doc.slotMap?.[key];
           if (person?.staffId) (workingSlotsByStaff[person.staffId] ??= []).push({ key, slot, name: person.name });
         }
-        const sub = row.subs?.[key];
+        const sub = coverFor(row, key);
         if (sub?.staffId) (workingSlotsByStaff[sub.staffId] ??= []).push({ key, slot, name: sub.name });
       }
       for (const [staffId, entries] of Object.entries(workingSlotsByStaff)) {
@@ -381,30 +394,64 @@ export async function detectRosterConflicts(year, month) {
     }
   }
 
-  // Overtime Breach against the Roster itself — the Shift collection
-  // scheduleService.js checks is sparsely used; almost all real work happens
-  // here, so it needs its own scan using the same "who really worked" rule
-  // as calculateStaffHours.
-  const workedByStaff = buildWorkedShiftsByStaff(driver, paramedic);
-  for (const [staffId, worked] of Object.entries(workedByStaff)) {
-    scanned += worked.length;
+  // ── Overtime Breach ────────────────────────────────────────────────────
+  // Against the Roster itself — the Shift collection scheduleService.js
+  // checks is sparsely used; almost all real work happens here.
+  //
+  // A Mon-Sun week does not respect month boundaries, so scanning only this
+  // month's roster undercounted every week that straddles one: the week of
+  // 29 Jul - 4 Aug came out as 3 days from July's scan and 4 from August's,
+  // and a genuine 6-shift breach in it was invisible to both. Worse, the id
+  // carries only the week (it has to — the week is the fact), so both scans
+  // wrote conflicting hour totals to the same record and it flapped.
+  //
+  // Loading the adjacent months makes every week's total complete and
+  // identical no matter which month triggered the scan; weekOverlapsMonth
+  // then limits what THIS scan is responsible for reporting.
+  const [prevDriver, prevParamedic, nextDriver, nextParamedic] = await Promise.all([
+    Roster.findOne({ year: prevMonth.year, month: prevMonth.month, role: "Driver" }).lean(),
+    Roster.findOne({ year: prevMonth.year, month: prevMonth.month, role: "Paramedic" }).lean(),
+    Roster.findOne({ year: nextMonth.year, month: nextMonth.month, role: "Driver" }).lean(),
+    Roster.findOne({ year: nextMonth.year, month: nextMonth.month, role: "Paramedic" }).lean(),
+  ]);
+
+  // buildWorkedDaysByStaff gives at most ONE entry per staff member per date
+  // — a person can only physically work one 10h shift a day, and a second
+  // slot the same day is a Double Booking already reported above, not 10
+  // extra hours. rosterValidationService's pre-publish hours check reads the
+  // identical helper, so the two can no longer produce different weekly
+  // totals for the same roster.
+  const workedDaysByStaff = buildWorkedDaysByStaff([
+    { role: "Driver", doc: prevDriver }, { role: "Paramedic", doc: prevParamedic },
+    { role: "Driver", doc: driver }, { role: "Paramedic", doc: paramedic },
+    { role: "Driver", doc: nextDriver }, { role: "Paramedic", doc: nextParamedic },
+  ]);
+  const weeksByStaff = weeklyTotalsByStaff(workedDaysByStaff);
+
+  // Every week this scan is responsible for, breaching or not — handed to
+  // reconcileStaleConflicts so a week that has since dropped back under the
+  // limit gets its conflict cleared instead of sitting open with stale hours.
+  const weekStartsInScope = new Set();
+
+  for (const [staffId, weeks] of Object.entries(weeksByStaff)) {
     const staffName = staffList.find((s) => s.id === staffId)?.name || staffId;
     const staffRole = roleOf[staffId];
 
-    const byWeek = {};
-    for (const s of worked) (byWeek[mondayOf(s.date)] ??= []).push(s);
-    for (const [weekStart, weekShifts] of Object.entries(byWeek)) {
-      const totalHours = weekShifts.length * ROSTER_SHIFT_HOURS;
-      if (totalHours <= ROSTER_MAX_WEEKLY_HOURS) continue;
+    for (const [weekStart, week] of Object.entries(weeks)) {
+      if (!weekOverlapsMonth(weekStart, year, month)) continue;
+      weekStartsInScope.add(weekStart);
+      scanned += week.days.length;
 
-      const over = totalHours - ROSTER_MAX_WEEKLY_HOURS;
-      const latest = weekShifts[weekShifts.length - 1];
+      if (week.hours <= ROSTER_MAX_WEEKLY_HOURS) continue;
+      const over = week.hours - ROSTER_MAX_WEEKLY_HOURS;
+      const latest = week.days[week.days.length - 1];
       if (latest.date <= today) continue;
+
       const overtimeId = `AUTO-ROT-${staffId}-${weekStart}`;
       stillValidIds.add(overtimeId);
       if (await upsertConflict({
         id: overtimeId, type: "Overtime Breach", staff: staffName, ambulance: latest.ambulance,
-        shift1: `${totalHours}h scheduled across ${weekShifts.length} shift(s) for the week of ${weekStart} (Monthly Schedule)`,
+        shift1: `${week.hours}h scheduled across ${week.days.length} shift(s) for the week of ${weekStart} (Monthly Schedule)`,
         shift2: `${over}h over the ${ROSTER_MAX_WEEKLY_HOURS}h weekly limit`,
         // Dated to the shift that actually gets reassigned on resolve
         // (latest.date), not weekStart — otherwise the conflict shows up on
@@ -412,18 +459,19 @@ export async function detectRosterConflicts(year, month) {
         // this but nothing changed" when checking that date's crew.
         date: latest.date, severity: over > 24 ? "High" : "Medium",
         meta: {
-          year, month, staffId, role: staffRole, rosterBased: true, weekStart, totalHours, over,
+          year, month, staffId, role: staffRole, rosterBased: true, weekStart,
+          totalHours: week.hours, over,
           latestDate: latest.date, latestSlot: latest.slot, latestRole: latest.role, latestAmbulance: latest.ambulance,
           // Every shift that made up this week's total — lets the Conflict
           // Detail drawer show exactly which day/slot/ambulance the person
           // was actually rostered to, not just the aggregate hour count.
-          workedDays: weekShifts.map((s) => ({ date: s.date, slot: s.slot, role: s.role, ambulance: s.ambulance })),
+          workedDays: week.days.map((s) => ({ date: s.date, slot: s.slot, role: s.role, ambulance: s.ambulance })),
         },
       })) created++;
     }
   }
 
-  const clearedThisMonth = await reconcileStaleConflicts(year, month, stillValidIds);
+  const clearedThisMonth = await reconcileStaleConflicts(year, month, stillValidIds, weekStartsInScope);
   const clearedPastMonths = await expirePastConflicts(today);
   return { scanned, newConflicts: created, cleared: clearedThisMonth + clearedPastMonths };
 }

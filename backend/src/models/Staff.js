@@ -8,6 +8,11 @@ const staffSchema = new mongoose.Schema({
   name:    { type: String, required: true },
   phone:   { type: String, required: true, index: true }, // looked up on every inbound WhatsApp message
   role:    { type: String, required: true },
+  // Who to call for this crew member in an emergency. Shown on the staff
+  // portal's profile page; it used to be hardcoded to "—" in the frontend
+  // because there was nowhere to store it. Optional — an empty string still
+  // renders as "—" rather than inventing a value.
+  emergencyContact: { type: String, default: "" },
   pattern: { type: mongoose.Schema.Types.Mixed, default: null },
   // Part-timers have no recurring `pattern` — they only work days the
   // Director has approved via their submitted Availability (see

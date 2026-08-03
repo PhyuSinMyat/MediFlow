@@ -237,10 +237,11 @@ function KpiCard({ icon, bg, fg, value, label, sub, badge, trend }) {
   );
 }
 
-// All real-data KPIs — including Schedule Coverage and Overtime Risk, which
-// have no backing calculation yet and come back hardcoded — are read from
-// GET /api/dashboard/summary, so every section that shows them (KPI cards,
-// Schedule Health) stays in sync off one response.
+// All KPIs are read from GET /api/dashboard/summary — including Schedule
+// Coverage (the week's average daily working-coverage ratio) and Overtime
+// Risk (the count of open Overtime Breach conflicts), both of which are now
+// really computed there. Every section that shows them (KPI cards, Schedule
+// Health) stays in sync off that one response.
 
 function relativeTime(ts) {
   if (!ts) return "";
@@ -2184,7 +2185,7 @@ function EmployeesTab() {
   const [savingPattern, setSavingPattern] = useState(false);
 
   const [editingInfo, setEditingInfo] = useState(null); // staff object whose basic info is being edited, or null
-  const [infoDraft, setInfoDraft]     = useState({ name:"", phone:"", role:"Paramedic", employmentType:"full-time" });
+  const [infoDraft, setInfoDraft]     = useState({ name:"", phone:"", role:"Paramedic", employmentType:"full-time", emergencyContact:"" });
   const [savingInfo, setSavingInfo]   = useState(false);
 
   function fetchStaff() {
@@ -2230,7 +2231,11 @@ function EmployeesTab() {
 
   function openInfoEditor(person) {
     setEditingInfo(person);
-    setInfoDraft({ name: person.name, phone: person.phone, role: person.role, employmentType: person.employmentType || "full-time" });
+    setInfoDraft({
+      name: person.name, phone: person.phone, role: person.role,
+      employmentType: person.employmentType || "full-time",
+      emergencyContact: person.emergencyContact || "",
+    });
   }
 
   async function saveInfo() {
@@ -2374,12 +2379,18 @@ function EmployeesTab() {
                 <option>Paramedic</option><option>EMT</option><option>Driver</option>
               </select>
             </div>
-            <div style={{ marginBottom:4 }}>
+            <div style={{ marginBottom:12 }}>
               <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Employment Type</label>
               <select value={infoDraft.employmentType} onChange={e=>setInfoDraft(d=>({...d,employmentType:e.target.value}))} style={{ ...inp,width:"100%" }}>
                 <option value="full-time">Full-Time</option>
                 <option value="part-time">Part-Time</option>
               </select>
+            </div>
+            {/* Feeds the staff portal's profile page. Blank is fine — the
+                portal renders "—" rather than a made-up default. */}
+            <div style={{ marginBottom:4 }}>
+              <label style={{ fontSize:11.5,color:C.sub,display:"block",marginBottom:5 }}>Emergency Contact</label>
+              <input value={infoDraft.emergencyContact} onChange={e=>setInfoDraft(d=>({...d,emergencyContact:e.target.value}))} placeholder="e.g. Siti Rahimah (spouse) 9123 4567" style={{ ...inp,width:"100%",boxSizing:"border-box" }} />
             </div>
             <div style={{ display:"flex",gap:10,marginTop:20,justifyContent:"flex-end" }}>
               <button onClick={()=>setEditingInfo(null)} style={{ padding:"9px 20px",borderRadius:8,background:"transparent",border:`1px solid ${C.border}`,color:C.sub,fontSize:13,cursor:"pointer" }}>Cancel</button>
@@ -2405,7 +2416,7 @@ function DashboardShell({ user, onLogout }) {
   const leaveTypeMgmtRef = useRef(null);
   const content = { dashboard:<DashboardTab goToConflicts={()=>setTab("conflicts")}/>,scheduler:<SchedulerTab goToMonthly={()=>setTab("monthly")}/>,monthly:<DirectorMonthlyTab goToConflicts={()=>setTab("conflicts")}/>,leave:<LeaveTab/>,leaveTypes:<LeaveTypeManagement ref={leaveTypeMgmtRef}/>,availability:<AvailabilityManagement/>,conflicts:<ConflictCenter initialSelectedId={conflictDeepLinkId} onDeepLinkConsumed={()=>setConflictDeepLinkId(null)}/>,employees:<EmployeesTab/> };
   const titles  = { dashboard:"Workforce Dashboard",scheduler:"Auto Scheduler",monthly:"Monthly Schedule",leave:"Leave & Emergency",leaveTypes:"Leave Type Management",conflicts:"Conflict Intelligence Center",employees:"Employee Database" };
-  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"AI-powered shift scheduling based on availability and demand",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Manage leave categories and configure rules for staff applications.",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, certifications and employment records" };
+  const subs    = { dashboard:"Real-time ambulance manpower visibility and roster coverage",scheduler:"Generate a month's rota from the working-day rules, rest-day policy and public holidays",monthly:"Review the generated rota, make edits, and publish it to staff",leave:"Manage leave applications and broadcast emergency shift coverage via WhatsApp",leaveTypes:"Manage leave categories and configure rules for staff applications.",conflicts:"Monitor, analyse and resolve workforce scheduling conflicts before they impact operations.",employees:"Staff profiles, contact details and employment records" };
 
   return (
     <div style={{ display:"flex",height:"100vh",background:C.bg,fontFamily:"'Inter','Segoe UI',sans-serif",color:C.text,overflow:"hidden" }} onClick={()=>setShowSignOut(false)}>
@@ -2503,24 +2514,6 @@ const DAY_NAMES   = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
 
 export function dateKey(y,m,d){ return `${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`; }
-
-const CREW_PAIRS = [
-  [{ name:"Marcus Ho",      role:"Driver"    }, { name:"Priya Nair",     role:"Paramedic" }],
-  [{ name:"Wei Jian",       role:"EMT"       }, { name:"Siti Rahimah",   role:"Paramedic" }],
-  [{ name:"Jamal Hassan",   role:"Driver"    }, { name:"Mei Lin",        role:"EMT"       }],
-  [{ name:"Ryan Chong",     role:"Paramedic" }, { name:"Fatimah Zahra",  role:"Driver"    }],
-  [{ name:"Lim Kah Wai",   role:"EMT"       }, { name:"Deepa Krishnan", role:"Paramedic" }],
-];
-
-function getDayCrews(dateStr, myAmbulance) {
-  const d   = new Date(dateStr + "T00:00:00");
-  const dow = d.getDay();
-  if (dow === 0 || dow === 6) return [];
-  const others = ["AMB-01","AMB-02","AMB-03"].filter(a => a !== myAmbulance);
-  const seed   = d.getDate() + d.getMonth() * 7;
-  return others.map((amb, i) => ({ ambulance: amb, members: CREW_PAIRS[(seed + i * 2) % CREW_PAIRS.length] }));
-}
-
 
 /* ── Paramedic: Monthly Schedule tab ── */
 function PaScheduleTab() {
@@ -2888,7 +2881,6 @@ function PaProfileTab({ staff }) {
           <div style={{ fontSize:22,fontWeight:800,color:C.text,marginBottom:4 }}>{staff.name}</div>
           <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
             <Badge label={staff.role} color={C.indigo} />
-            <Badge label={staff.station} color={C.teal} />
             <Badge label="Active" color={C.green} />
           </div>
         </div>
@@ -2904,7 +2896,6 @@ function PaProfileTab({ staff }) {
             ["Email Address",  staff.email],
             ["Phone Number",   staff.phone],
             ["Role",           staff.role],
-            ["Assigned Station",staff.station],
             ["Emergency Contact",staff.emergencyContact,"full"],
           ].map(([label,val,span])=>(
             <div key={label} style={{ gridColumn:span==="full"?"1/-1":"auto",padding:"14px 0",borderBottom:`1px solid ${C.border}`,display:"flex",flexDirection:"column",gap:4 }}>
@@ -2992,16 +2983,17 @@ function ParamedicShell({ user, onLogout }) {
     setTab("leave");
   }
 
-  // Real identity comes from the logged-in account + their Staff record;
-  // station/emergency contact aren't stored in the DB yet, so keep defaults.
+  // Every field comes from the logged-in account plus their Staff record.
+  // There is deliberately no "station" — the backend has no such concept, and
+  // the only way to show one was to hardcode the same value for every user.
+  // An unset field renders as "—" rather than inventing a value.
   const staff = {
     name:  user?.name  || staffRec?.name || "Staff Member",
     role:  user?.role  || staffRec?.role || "Staff",
     email: user?.email || "—",
     employeeId: user?.staffId || "—",
     phone: staffRec?.phone ? String(staffRec.phone) : "",
-    station: "Bedok Station",
-    emergencyContact: "—",
+    emergencyContact: staffRec?.emergencyContact || "—",
   };
 
   function renderContent() {
@@ -3023,7 +3015,7 @@ function ParamedicShell({ user, onLogout }) {
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round"><line x1="7" y1="1" x2="7" y2="13"/><line x1="1" y1="7" x2="13" y2="7"/></svg>
           </div>
           <div style={{ fontSize:13,fontWeight:700,color:"#ffffff",lineHeight:1.2 }}>{staff.name}</div>
-          <div style={{ fontSize:10.5,color:"rgba(255,255,255,0.4)",marginTop:2 }}>{staff.role} · {staff.station}</div>
+          <div style={{ fontSize:10.5,color:"rgba(255,255,255,0.4)",marginTop:2 }}>{staff.role}</div>
         </div>
         <nav style={{ flex:1,padding:"10px 8px" }}>
           {PA_TABS.map(t=>(
