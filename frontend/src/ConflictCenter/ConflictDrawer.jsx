@@ -16,20 +16,29 @@ import { defaultAssignAction } from "./conflictUiUtils.js";
 export default function ConflictDrawer({ conflict, allConflicts, onClose, onChanged }) {
   const open = Boolean(conflict);
   const [selectedStaffId, setSelectedStaffId] = useState(null);
+  // Which of an Overtime Breach's several worked days (conflict.meta.
+  // workedDays) to reassign — only meaningful for that type; every other
+  // conflict ignores it. Defaults to the same latestDate the backend
+  // already falls back to when nothing's been explicitly picked.
+  const [selectedDate, setSelectedDate] = useState(null);
   const [dismissedIds, setDismissedIds] = useState([]);
   const { candidates: allCandidates, loading: candidatesLoading } = useConflictRecommendations(conflict?.id);
   const candidates = allCandidates.filter((c) => !dismissedIds.includes(c.staffId));
   const { resolve, reopen, busyId } = useConflictActions(() => { onChanged?.(); });
 
-  useEffect(() => { setSelectedStaffId(null); setDismissedIds([]); }, [conflict?.id]);
+  useEffect(() => {
+    setSelectedStaffId(null);
+    setDismissedIds([]);
+    setSelectedDate(conflict?.meta?.latestDate || null);
+  }, [conflict?.id]);
 
   async function handleResolve(id, action, staffId) {
-    const res = await resolve(id, action, staffId);
+    const res = await resolve(id, action, staffId, selectedDate);
     if (res) onClose();
   }
   async function handleAssign(staffId) {
     setSelectedStaffId(staffId);
-    const res = await resolve(conflict.id, defaultAssignAction(conflict), staffId);
+    const res = await resolve(conflict.id, defaultAssignAction(conflict), staffId, selectedDate);
     if (res) onClose();
   }
   async function handleReopen(id) {
@@ -60,6 +69,7 @@ export default function ConflictDrawer({ conflict, allConflicts, onClose, onChan
             <SmartRecommendations
               conflict={conflict} candidates={candidates} allConflicts={allConflicts} loading={candidatesLoading}
               selectedStaffId={selectedStaffId} onSelect={setSelectedStaffId}
+              selectedDate={selectedDate} onSelectDate={setSelectedDate}
               onApply={handleAssign} onDismiss={handleDismiss} busy={busyId === conflict.id}
             />
             <ResolutionSimulator conflict={conflict} allConflicts={allConflicts} selectedStaffId={selectedStaffId} />

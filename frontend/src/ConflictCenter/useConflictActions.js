@@ -30,8 +30,12 @@ export function useConflictActions(onDone) {
       if (!res?.error) showToast(res.message, "success");
       return res;
     }),
-    resolve: (id, action, staffId) => run(id, async () => {
-      const res = await http.post(`/api/conflicts/${id}/resolve`, { action, staffId });
+    // `date` (optional) — which of an Overtime Breach's several worked days
+    // to reassign, when the Director picked a specific one instead of the
+    // default latest day. Every other conflict type/action just ignores it
+    // server-side.
+    resolve: (id, action, staffId, date) => run(id, async () => {
+      const res = await http.post(`/api/conflicts/${id}/resolve`, { action, staffId, date });
       if (!res?.error) showToast(res.message || "Conflict resolved.", "success");
       return res;
     }),

@@ -116,6 +116,13 @@ async function upsertConflict(record) {
       emitUpdate("conflicts:updated");
       return true;
     }
+    // Still open — refresh the descriptive fields (shift1/shift2/meta/etc.)
+    // so a backend change to what gets computed for this same fact (e.g.
+    // meta.workedDays) reaches an existing record on the next scan, instead
+    // of staying frozen at whatever it looked like when first detected.
+    // status/detectedAt/resolution fields are deliberately left untouched.
+    const { id, ...rest } = record;
+    await Conflict.findOneAndUpdate({ id }, rest);
     return false;
   }
 
@@ -144,6 +151,47 @@ async function reconcileStaleConflicts(year, month, stillValidIds) {
       conflictId: c.id, type: c.type, staff: c.staff,
       detectedAt: c.detectedAt, resolvedAt: new Date(), resolvedBy: "system (auto)",
       originalAssignment: c.staff, newAssignment: "Schedule changed since this was detected — condition no longer applies (auto-cleared on rescan)",
+      actionTaken: "auto_resolve",
+    });
+    cleared++;
+  }
+  if (cleared) emitUpdate("conflicts:updated");
+  return cleared;
+}
+
+// reconcileStaleConflicts above only ever looks at the (year, month) this
+// particular scan was called for — an open conflict from a month nobody's
+// rescanned since (e.g. last month's Overtime Breach, once that week has
+// fully elapsed) never gets revisited by it and sits open forever, even
+// though it's no longer actionable by the same "date <= today" rule this
+// file already applies to every NEW detection. This sweeps every
+// auto-detected conflict (id starts with "AUTO-"), regardless of which
+// month it belongs to, and closes out anything whose relevant date has
+// already passed. Missing Staff has no single incident date (it's a
+// month-wide fact) — a month/year strictly before the current one means
+// that whole month is over, so it's compared on (year, month) instead.
+function conflictIsPast(c, today) {
+  if (c.type === "Missing Staff") {
+    const y = new Date(today).getFullYear(), m = new Date(today).getMonth() + 1;
+    return c.meta?.year < y || (c.meta?.year === y && c.meta?.month < m);
+  }
+  const relevantDate = c.meta?.latestDate || c.meta?.date || c.date;
+  return Boolean(relevantDate) && relevantDate <= today;
+}
+
+async function expirePastConflicts(today) {
+  const openAuto = await Conflict.find({ status: "open", id: /^AUTO-/ }).lean();
+  let cleared = 0;
+  for (const c of openAuto) {
+    if (!conflictIsPast(c, today)) continue;
+    await Conflict.findOneAndUpdate(
+      { id: c.id },
+      { status: "resolved", resolvedAt: new Date(), resolvedBy: "system (auto)", resolutionAction: "auto_resolve" }
+    );
+    await ConflictHistory.create({
+      conflictId: c.id, type: c.type, staff: c.staff,
+      detectedAt: c.detectedAt, resolvedAt: new Date(), resolvedBy: "system (auto)",
+      originalAssignment: c.staff, newAssignment: "The date this conflict applied to has passed — no longer actionable (auto-cleared).",
       actionTaken: "auto_resolve",
     });
     cleared++;
@@ -366,13 +414,18 @@ export async function detectRosterConflicts(year, month) {
         meta: {
           year, month, staffId, role: staffRole, rosterBased: true, weekStart, totalHours, over,
           latestDate: latest.date, latestSlot: latest.slot, latestRole: latest.role, latestAmbulance: latest.ambulance,
+          // Every shift that made up this week's total — lets the Conflict
+          // Detail drawer show exactly which day/slot/ambulance the person
+          // was actually rostered to, not just the aggregate hour count.
+          workedDays: weekShifts.map((s) => ({ date: s.date, slot: s.slot, role: s.role, ambulance: s.ambulance })),
         },
       })) created++;
     }
   }
 
-  const cleared = await reconcileStaleConflicts(year, month, stillValidIds);
-  return { scanned, newConflicts: created, cleared };
+  const clearedThisMonth = await reconcileStaleConflicts(year, month, stillValidIds);
+  const clearedPastMonths = await expirePastConflicts(today);
+  return { scanned, newConflicts: created, cleared: clearedThisMonth + clearedPastMonths };
 }
 
 // Resolution logic for detected conflicts now lives in

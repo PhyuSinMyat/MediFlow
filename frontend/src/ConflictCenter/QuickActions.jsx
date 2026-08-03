@@ -32,12 +32,24 @@ const ACTION_META = {
 
 export default function QuickActions({ conflict, selectedStaffId, busyId, onResolve, onReopen }) {
   const [allowed, setAllowed] = useState([]);
+  // Which action button was actually clicked — busyId alone only says "this
+  // CONFLICT has something in flight", not which of its several buttons
+  // triggered it, so every button greyed out identically with no way to
+  // tell which one you'd pressed.
+  const [clickedAction, setClickedAction] = useState(null);
 
   useEffect(() => {
     http.get(`/api/conflicts/${conflict.id}/actions`).then((res) => setAllowed(res?.actions || []));
   }, [conflict.id]);
 
   const busy = busyId === conflict.id;
+
+  async function handleClick(action, staffId) {
+    if (busy) return; // one resolution in flight per conflict at a time
+    setClickedAction(action);
+    await onResolve(conflict.id, action, staffId);
+    setClickedAction(null);
+  }
 
   return (
     <Card variant="outlined">
@@ -53,11 +65,13 @@ export default function QuickActions({ conflict, selectedStaffId, busyId, onReso
           ) : (
             allowed.filter((a) => a !== "view_details" && a !== "edit_shift").map((action) => {
               const meta = ACTION_META[action] || { label: action.replace(/_/g, " "), icon: <BoltIcon fontSize="small" />, needsStaff: false };
-              const disabled = busy || (meta.needsStaff && !selectedStaffId);
+              const isClicked = busy && clickedAction === action;
+              const disabled = isClicked || (meta.needsStaff && !selectedStaffId);
               const button = (
                 <Button
                   key={action} fullWidth variant="outlined" startIcon={meta.icon} disabled={disabled}
-                  onClick={() => onResolve(conflict.id, action, meta.needsStaff ? selectedStaffId : undefined)}
+                  onClick={() => handleClick(action, meta.needsStaff ? selectedStaffId : undefined)}
+                  sx={isClicked ? { bgcolor: "action.disabledBackground", color: "text.disabled", borderColor: "action.disabled" } : undefined}
                 >
                   {meta.label}
                 </Button>
