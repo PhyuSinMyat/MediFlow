@@ -36,9 +36,18 @@ export function offsetsToPolicy(offsets = []) {
   return { offsets: clean, labels: clean.map(offsetLabel) };
 }
 
-// Default when no custom policy applies: the ORIGINAL algorithm — the Friday
-// before the weekend (-1) + the Monday after it (+2).
-export const DEFAULT_REST_OFFSETS = [-1, 2];
+// Default when no custom policy applies. The ORIGINAL algorithm used the
+// Friday before (-1) + the Monday after (+2) — but "+2" falls in the
+// FOLLOWING week (Monday always starts a new week relative to that
+// Saturday), so it never actually reduced the week the crew worked the
+// weekend in: baseline is already Mon-Fri "W" for everyone, so removing
+// only the Friday left Mon-Thu + Sat + Sun = 6 working days (60h) that
+// week — a structural Overtime Breach (ROSTER_MAX_WEEKLY_HOURS=50 in
+// rotaConflictService.js) every single time a crew rotated onto weekend
+// duty. Both offsets now fall BEFORE the same Saturday (Thu + Fri off),
+// so that week nets Mon-Wed + Sat + Sun = 5 working days (50h), matching
+// every other week instead of structurally breaching the cap.
+export const DEFAULT_REST_OFFSETS = [-2, -1];
 export const DEFAULT_REST_LABELS = offsetsToPolicy(DEFAULT_REST_OFFSETS).labels;
 
 function monthKey(year, month) {
