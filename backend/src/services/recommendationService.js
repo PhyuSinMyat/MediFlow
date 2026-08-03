@@ -178,6 +178,9 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
 
     scored.push({
       staffId: person.id, name: person.name, role: person.role,
+      // Not used in scoring — carried through so the UI's candidate detail
+      // popover can show a full employee profile without a second lookup.
+      phone: person.phone, employmentType: person.employmentType || "full-time",
       score: Math.round(Math.min(100, score)),
       available, unavailableReason, weeklyHours: Math.round(weeklyHours * 10) / 10,
       restHours: restHours === Infinity ? null : Math.round(restHours * 10) / 10,

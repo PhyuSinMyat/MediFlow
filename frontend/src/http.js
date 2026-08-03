@@ -35,7 +35,10 @@ async function parseResponse(res) {
   if (!res.ok) {
     return { error: (data && data.error) || `Request failed (${res.status})` };
   }
-  return data;
+  // A 2xx with an empty/non-JSON body (e.g. an intermediary returning a bare
+  // 200) must never surface as null — every caller assumes it can safely
+  // read a property off the result right after checking res?.error.
+  return data ?? {};
 }
 
 async function get(path) {

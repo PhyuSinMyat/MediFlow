@@ -142,14 +142,21 @@ export async function scan(req, res) {
   const scanned = shiftResult.scanned + rosterResult.scanned;
   const newConflicts = shiftResult.newConflicts + rosterResult.newConflicts;
   const cleared = rosterResult.cleared || 0;
+  // "No NEW conflicts" only ever meant nothing was created THIS scan — it said
+  // nothing about conflicts that were already open from an earlier scan, which
+  // read as a false "all clear" (e.g. Publish Validation still blocking with
+  // issues right after a "no new conflicts" toast). Always state the real
+  // current total instead of leaving it silently implied.
+  const openTotal = await Conflict.countDocuments({ status: "open" });
 
   const parts = [];
   if (newConflicts > 0) parts.push(`${newConflicts} new conflict(s) found (${shiftResult.newConflicts} from shifts, ${rosterResult.newConflicts} from the ${month}/${year} monthly schedule)`);
   if (cleared > 0) parts.push(`${cleared} stale conflict(s) auto-cleared — the schedule changed since they were detected`);
+  parts.push(openTotal > 0 ? `${openTotal} conflict(s) still open` : "no conflicts currently open");
 
   res.json({
-    message: parts.length ? `Scan complete — ${parts.join("; ")}.` : `Scan complete — no new conflicts found across ${scanned} record(s).`,
-    scanned, newConflicts, cleared,
+    message: `Scan complete — ${parts.join("; ")} (${scanned} record(s) scanned).`,
+    scanned, newConflicts, cleared, openTotal,
   });
 }
 
@@ -333,7 +340,7 @@ function outcomeSuffix(outcome) {
 // mutation for the given action (see conflictResolutionService.js), logs it
 // to ConflictHistory, and marks the conflict resolved.
 export async function resolve(req, res) {
-  const { action, staffId } = req.body || {};
+  const { action, staffId, date } = req.body || {};
   if (!action) return res.status(400).json({ error: "action is required" });
 
   const conflict = await Conflict.findOne({ id: req.params.id }).lean();
@@ -346,7 +353,7 @@ export async function resolve(req, res) {
 
   try {
     const resolvedBy = req.user?.email || req.user?.sub || "";
-    const result = await resolveConflict(conflict, action, { staffId, resolvedBy });
+    const result = await resolveConflict(conflict, action, { staffId, resolvedBy, date });
 
     let updated = conflict;
     if (!result.skipHistory) {

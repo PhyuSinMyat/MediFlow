@@ -160,7 +160,7 @@ export async function validateRosterForPublish(year, month) {
     }
   }
 
-  // ── Weekly hours below limit — same ROSTER_SHIFT_HOURS-per-worked-slot
+  // ── Weekly hours within limit — same ROSTER_SHIFT_HOURS-per-worked-slot
   // approximation the scan uses, and only flagged for weeks that reach into
   // the future (a fully-past over-hours week is nothing left to act on).
   const hoursFailures = [];
@@ -180,7 +180,7 @@ export async function validateRosterForPublish(year, month) {
     check("paramedicAssigned", "Paramedic assigned", paramedicAssignedFailures),
     check("leaveRespected", "Leave respected", leaveFailures),
     check("noDuplicateShifts", "No duplicate shifts", duplicateFailures),
-    check("weeklyHoursBelowLimit", "Weekly hours below limit", hoursFailures),
+    check("weeklyHoursWithinLimit", "Weekly hours within limit", hoursFailures),
     check("ambulanceOperational", "Ambulance operational", operationalFailures),
   ];
 

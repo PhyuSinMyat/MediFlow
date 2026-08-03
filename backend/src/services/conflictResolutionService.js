@@ -275,7 +275,7 @@ async function resolveDoubleBooking(conflict, action, staffId) {
 }
 
 // ── Overtime Breach ──────────────────────────────────────────────────────
-async function resolveOvertimeBreach(conflict, action, staffId) {
+async function resolveOvertimeBreach(conflict, action, staffId, date) {
   const meta = conflict.meta;
 
   if (meta.patternBased) {
@@ -285,28 +285,38 @@ async function resolveOvertimeBreach(conflict, action, staffId) {
   // Roster-based (Monthly Schedule) — move the week's latest worked slot,
   // not a Shift document, via the shared roster-reassignment helper.
   if (meta.rosterBased) {
+    // `date` (from the Director picking a specific day off meta.workedDays
+    // in the UI) lets any of the week's worked days be reassigned, not just
+    // the latest one — falls back to latestDate/latestSlot when nothing was
+    // picked, so every other caller (auto_balance, older clients) still
+    // gets the same behavior as before this existed.
+    const chosen = date && meta.workedDays?.find((d) => d.date === date);
+    const targetDate = chosen?.date || meta.latestDate;
+    const targetSlot = chosen?.slot || meta.latestSlot;
+    const targetRole = chosen?.role || meta.latestRole;
+
     if (action === "auto_balance") {
       const candidates = await rankCandidates({
-        role: meta.latestRole, date: meta.latestDate, excludeStaffIds: [meta.staffId],
+        role: targetRole, date: targetDate, excludeStaffIds: [meta.staffId],
       });
       const top = candidates[0];
       if (!top) throw new Error("No qualified staff member has capacity to take this shift right now.");
       const person = await reassignRosterSlotDay({
-        year: meta.year, month: meta.month, role: meta.latestRole, date: meta.latestDate, slot: meta.latestSlot,
+        year: meta.year, month: meta.month, role: targetRole, date: targetDate, slot: targetSlot,
         awayStaffId: meta.staffId, toStaffId: top.staffId,
       });
       return {
         scheduleFixed: true, originalAssignment: `${conflict.staff} — ${meta.totalHours}h/week`,
-        newAssignment: `${person.name} takes the ${meta.latestDate} shift instead (${top.score}% match)`,
+        newAssignment: `${person.name} takes the ${targetDate} shift instead (${top.score}% match)`,
       };
     }
     if (action === "assign_replacement") {
       if (!staffId) throw new Error("Pick a staff member for this action.");
       const person = await reassignRosterSlotDay({
-        year: meta.year, month: meta.month, role: meta.latestRole, date: meta.latestDate, slot: meta.latestSlot,
+        year: meta.year, month: meta.month, role: targetRole, date: targetDate, slot: targetSlot,
         awayStaffId: meta.staffId, toStaffId: staffId,
       });
-      return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: person.name };
+      return { scheduleFixed: true, originalAssignment: conflict.staff, newAssignment: `${person.name} (${targetDate})` };
     }
     throw new Error(`"${action}" isn't supported for this Overtime Breach.`);
   }
@@ -401,7 +411,7 @@ async function resolveMissingStaff(conflict, action, staffId) {
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────
-export async function resolveConflict(conflict, action, { staffId, resolvedBy } = {}) {
+export async function resolveConflict(conflict, action, { staffId, resolvedBy, date } = {}) {
   if (action === "view_details" || action === "edit_shift") {
     return { scheduleFixed: false, message: "Informational only — no schedule change.", skipHistory: true };
   }
@@ -423,7 +433,7 @@ export async function resolveConflict(conflict, action, { staffId, resolvedBy } 
   let result;
   switch (conflict.type) {
     case "Double Booking":     result = await resolveDoubleBooking(conflict, action, staffId); break;
-    case "Overtime Breach":    result = await resolveOvertimeBreach(conflict, action, staffId); break;
+    case "Overtime Breach":    result = await resolveOvertimeBreach(conflict, action, staffId, date); break;
     case "Understaffed Crew":  result = await resolveUnderstaffedCrew(conflict, action, staffId); break;
     case "Missing Staff":      result = await resolveMissingStaff(conflict, action, staffId); break;
     default: throw new Error(`Unknown conflict type "${conflict.type}".`);

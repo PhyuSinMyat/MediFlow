@@ -23,6 +23,18 @@ export default function ConflictSummary({ conflict }) {
             <Row label="Resolved" value={`${conflict.resolutionAction?.replace(/_/g, " ") || "—"} by ${conflict.resolvedBy || "system"}`} />
           )}
         </Stack>
+
+        {conflict.type === "Overtime Breach" && conflict.meta?.workedDays?.length > 0 && (
+          <Stack spacing={0.75} mt={2}>
+            <Typography variant="caption" color="text.secondary">Worked days this week</Typography>
+            {conflict.meta.workedDays.map((d, i) => (
+              <Stack key={i} direction="row" sx={{ justifyContent: "space-between" }}>
+                <Typography variant="body2" fontSize={12.5}>{d.date}</Typography>
+                <Typography variant="body2" fontSize={12.5} color="text.secondary">{d.ambulance} · {d.role}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        )}
       </CardContent>
     </Card>
   );

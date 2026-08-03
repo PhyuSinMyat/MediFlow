@@ -24,130 +24,11 @@ import { C, G, SCard, Badge, Card, shadow, KPI_ICONS, dateKey } from "../App.jsx
 //   models — see ParamedicShell in App.jsx) and stays a hardcoded
 //   placeholder until a real field exists to source it from.
 
-const SCHEDULE = {
-  // ── June ──────────────────────────────────────────────────────────────────
-  "2026-06-01":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-03":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-04":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-06":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-06-08":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-10":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-06-11":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-06-13":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-06-15":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-16":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-06-18":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-06-21":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-22":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-23":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-06-25":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-06-27":{ type:"leave_pending", leaveType:"Medical Leave" },
-  "2026-06-28":{ type:"leave_pending", leaveType:"Medical Leave" },
-  "2026-06-29":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-
-  // ── July ──────────────────────────────────────────────────────────────────
-  // Wk Jun30-Jul4  (Wed-Fri shifts)
-  "2026-07-01":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-02":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-03":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul6-10
-  "2026-07-06":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-07":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-08":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-09":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-10":{ type:"work", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul13-17
-  "2026-07-13":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-14":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-15":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-16":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-07-17":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  // Weekend
-  "2026-07-18":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul20-24
-  "2026-07-20":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-21":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-22":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-23":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-24":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Jul27-31
-  "2026-07-27":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-07-28":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-07-29":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-07-30":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-07-31":{ type:"work", ambulance:"AMB-02", partner:"Reza Malik",  partnerRole:"Driver"    },
-
-  // ── August ────────────────────────────────────────────────────────────────
-  // Wk Aug3-7
-  "2026-08-03":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-04":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-05":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-06":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-07":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // National Day public holiday
-  "2026-08-09":{ type:"leave_approved", leaveType:"National Day" },
-  // Wk Aug10-14
-  "2026-08-10":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-11":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-12":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-13":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-14":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Aug17-21
-  "2026-08-17":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-18":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-19":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-20":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-21":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Leave block
-  "2026-08-22":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-08-23":{ type:"leave_approved", leaveType:"Annual Leave" },
-  // Wk Aug24-28
-  "2026-08-24":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-08-25":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-08-26":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-08-27":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-08-28":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Aug31
-  "2026-08-31":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-
-  // ── September ─────────────────────────────────────────────────────────────
-  // Wk Sep1-5
-  "2026-09-01":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-02":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-03":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-09-04":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  // Wk Sep7-11
-  "2026-09-07":{ type:"work", ambulance:"AMB-03", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-08":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-09":{ type:"work", ambulance:"AMB-02", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-10":{ type:"work", ambulance:"AMB-03", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-09-11":{ type:"work", ambulance:"AMB-01", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Sep14-18
-  "2026-09-14":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-15":{ type:"work", ambulance:"AMB-03", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-16":{ type:"work", ambulance:"AMB-01", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-17":{ type:"leave_approved", leaveType:"Annual Leave" },
-  "2026-09-18":{ type:"work", ambulance:"AMB-02", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  // Weekend
-  "2026-09-19":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  // Wk Sep21-25
-  "2026-09-21":{ type:"work", ambulance:"AMB-01", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-22":{ type:"work", ambulance:"AMB-02", partner:"Daniel Tan",  partnerRole:"Driver"    },
-  "2026-09-23":{ type:"work", ambulance:"AMB-03", partner:"Sarah Lim",   partnerRole:"EMT"       },
-  "2026-09-24":{ type:"work", ambulance:"AMB-01", partner:"Nur Aisyah",  partnerRole:"Paramedic" },
-  "2026-09-25":{ type:"leave_approved", leaveType:"Annual Leave" },
-  // Wk Sep28-30
-  "2026-09-28":{ type:"work", ambulance:"AMB-02", partner:"Kumar Raj",   partnerRole:"Paramedic" },
-  "2026-09-29":{ type:"work", ambulance:"AMB-03", partner:"Reza Malik",  partnerRole:"Driver"    },
-  "2026-09-30":{ type:"work", ambulance:"AMB-01", partner:"Daniel Tan",  partnerRole:"Driver"    },
-};
-
-// Takes the whole SCHEDULE-shaped entry, not just its `type` — real rota
-// entries (see daysFromRotaMonth below) carry their OWN `time` string per
-// day (a published roster's shift times aren't a fixed function of type
-// the way the old all-mock data assumed), so `entry.time` wins when
-// present; the hardcoded "08:00 – 18:00" only remains as a fallback for
-// the mock SCHEDULE entries below, which never set `.time` themselves.
+// Takes the whole entry, not just its `type` — real rota entries (see
+// daysFromRotaMonth below) carry their OWN `time` string per day (a
+// published roster's shift times aren't fixed), so `entry.time` wins when
+// present; "08:00 – 18:00" is only a fallback for the rare case a "work"
+// entry has no time attached.
 function shiftMeta(entry) {
   const type = entry?.type;
   if(type==="work")          return { label:"Shift",         time: entry.time || "08:00 – 18:00", color:C.indigo  };
@@ -157,14 +38,13 @@ function shiftMeta(entry) {
 }
 
 /* ── Real Monthly Schedule data (GET /api/rota/my) ──
-   Transforms one month's published-rota response into the same
-   date-keyed, SCHEDULE-shaped map the rest of this file already knows how
-   to read: { "YYYY-MM-DD": { type, time, ambulance, partner, partnerRole } }.
-   "ph" (public holiday) and "rest" days deliberately produce no entry —
-   same "no entry = day off" convention the SCHEDULE mock uses. Real rota
-   leave is always already-approved (see rotaService.getMyMonth — "L" cells
-   only ever come from LeaveRequest.status==="approved"), so it only ever
-   maps to "leave_approved", never "leave_pending". */
+   Transforms one month's published-rota response into the date-keyed map
+   the rest of this file reads: { "YYYY-MM-DD": { type, time, ambulance,
+   partner, partnerRole } }. "ph" (public holiday) and "rest" days
+   deliberately produce no entry — no entry means day off. Real rota leave
+   is always already-approved (see rotaService.getMyMonth — "L" cells only
+   ever come from LeaveRequest.status==="approved"), so it only ever maps
+   to "leave_approved", never "leave_pending". */
 function daysFromRotaMonth(monthData) {
   const out = {};
   if (!monthData || monthData.error) return out;
@@ -193,9 +73,9 @@ function daysFromRotaMonth(monthData) {
 // Fetches the current month's published rota, and — only if it has no more
 // upcoming work days left — the next month too, so "next shift" can still
 // find one across a month boundary. Returns null while the first fetch is
-// in flight (PaDashboardTab shows a loading state for that), or a
-// SCHEDULE-shaped map once resolved (possibly empty, e.g. "not published
-// yet" — every consumer already has an honest empty-state for that).
+// in flight (PaDashboardTab shows a loading state for that), or the
+// date-keyed map once resolved (possibly empty, e.g. "not published yet" —
+// every consumer already has an honest empty-state for that).
 function useRealSchedule(staffId) {
   const [schedule, setSchedule] = useState(null);
 
@@ -270,7 +150,7 @@ function StatusDot({ color }) {
 }
 
 /* ── Paramedic Dashboard: hero area helpers ──
-   Pure presentation logic layered on top of the existing SCHEDULE/shiftMeta
+   Pure presentation logic layered on top of the real schedule/shiftMeta
    data — nothing here changes how shifts/leave are fetched or computed. */
 // Same "Good morning/afternoon/evening" bucketing as StaffLeave/
 // StaffLeaveTab.jsx's timeGreeting() — duplicated locally rather than
@@ -283,9 +163,9 @@ function heroGreeting() {
   return "Good evening";
 }
 
-// Derives today's duty badge from whatever SCHEDULE already has for today +
-// the current time of day — five states the Director-side StatusPill
-// palette already covers (green/blue/purple/grey/red).
+// Derives today's duty badge from today's real schedule entry + the current
+// time of day — five states the Director-side StatusPill palette already
+// covers (green/blue/purple/grey/red).
 function dutyStatusFor(todayEntry) {
   if (!todayEntry) return { label: "Available for Duty", color: C.green, icon: "🟢" };
   if (todayEntry.type === "leave_approved") return { label: "On Leave", color: C.purple, icon: "🟣" };
@@ -382,7 +262,7 @@ function StaffDashboardHero({ staff, todayEntry }) {
 }
 
 /* ── Paramedic Dashboard: Next Shift Briefing helpers ──
-   Pure presentation logic derived from the same SCHEDULE/shiftMeta data
+   Pure presentation logic derived from the same real schedule/shiftMeta data
    PaDashboardTab already reads — no schedule/assignment data or API calls
    are added or changed. */
 // A function, not a module-scope object literal — this file imports C/G
@@ -451,9 +331,9 @@ function BriefingInfoBlock({ icon, tint, value, label }) {
 // hero area. Desktop: 3 columns (Shift Timing | Assignment | Status +
 // Actions); mobile: same DOM order stacked vertically via the media query
 // in the injected <style> below, matching the requested Timing -> Assignment
-// -> Status -> Actions order. All fields come from the existing SCHEDULE
-// entry already computed by PaDashboardTab (nextShift/nextDate) plus the
-// existing staff prop — no new data source.
+// -> Status -> Actions order. All fields come from the real schedule entry
+// already computed by PaDashboardTab (nextShift/nextDate) plus the existing
+// staff prop — no new data source.
 function NextShiftBriefing({ staff, nextDate, nextShift, onReportUnavailable }) {
   const [showDetails, setShowDetails] = useState(false);
 
@@ -471,7 +351,7 @@ function NextShiftBriefing({ staff, nextDate, nextShift, onReportUnavailable }) 
   const typeLabel   = shiftTypeLabel(meta.time);
   const durationHrs = shiftDurationHours(meta.time);
   const reportBefore = minusMinutes(startStr, 15);
-  const status = shiftStatusMeta().confirmed; // SCHEDULE only ever represents an already-published roster entry
+  const status = shiftStatusMeta().confirmed; // realSchedule only ever represents an already-published roster entry
   const dateLabel = new Date(nextDate + "T00:00:00").toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
 
   return (

@@ -28,6 +28,28 @@ initRealtime(httpServer, ALLOWED_ORIGINS);
 
 mountRoutes(app);
 
+// Catches anything that reaches next(err) — Express 4 forwards a
+// synchronous throw in a route handler here automatically, turning it into
+// clean JSON instead of Express's default HTML error page.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  console.error("❌ Unhandled route error:", err?.message || err);
+  res.status(500).json({ error: "Something went wrong. Please try again." });
+});
+
+// Express 4 does NOT forward a rejected promise from an async route handler
+// to the middleware above — it becomes an unhandled rejection with no
+// req/res to respond to. This can't send a client a response, but it stops
+// a transient failure (e.g. the MongoDB Atlas connection blips seen during
+// development) from surfacing only as a silently hung request with nothing
+// in the logs explaining why.
+process.on("unhandledRejection", (err) => {
+  console.error("❌ Unhandled promise rejection:", err?.message || err);
+});
+process.on("uncaughtException", (err) => {
+  console.error("❌ Uncaught exception:", err?.message || err);
+});
+
 await connectDB();
 await seedIfEmpty();
 await expireStaleOpenBroadcasts();
