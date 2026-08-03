@@ -954,7 +954,10 @@ const ROTA_MONTHS = ["January","February","March","April","May","June","July","A
 //   Mon Tue Wed Thu Fri  [Sat Sun]  Mon Tue Wed Thu Fri
 //   -5  -4  -3  -2  -1    0   +1     +2  +3  +4  +5  +6
 // Sat (0) and Sun (+1) are always worked. Clicking any other day toggles it as
-// a rest day (offset). Default rest days = Friday-before (-1) + Monday-after (+2).
+// a rest day (offset). Default rest days = Thursday + Friday before the
+// weekend (-2, -1) — both fall in the SAME week as the worked Sat/Sun, so
+// that week nets 5 working days (50h) instead of structurally breaching
+// the weekly hour cap (see restPolicyService.js's DEFAULT_REST_OFFSETS).
 const REST_STRIP = [
   { off:-5, letter:"M" }, { off:-4, letter:"T" }, { off:-3, letter:"W" }, { off:-2, letter:"T" }, { off:-1, letter:"F" },
   { off:0, letter:"S", work:true }, { off:1, letter:"S", work:true },
@@ -1017,7 +1020,7 @@ function SchedulerTab({ goToMonthly }) {
   const [running,setRunning] = useState(false);
   const [stepIdx,setStepIdx] = useState(-1);
   const [result,setResult]   = useState(null);
-  const [restOffsets,setRestOffsets] = useState([-1,2]);       // rest-day offsets for the chosen month (default Fri-before + Mon-after)
+  const [restOffsets,setRestOffsets] = useState([-2,-1]);      // rest-day offsets for the chosen month (default Thu+Fri before the weekend — see restPolicyService.js's DEFAULT_REST_OFFSETS)
   const [restApplicable,setRestApplicable] = useState(null);   // saved policy governing that month
   const [restNextEditable,setRestNextEditable] = useState(null); // "YYYY-MM" — earliest editable month
 
@@ -1031,7 +1034,7 @@ function SchedulerTab({ goToMonthly }) {
       if (!res || res.error) return;
       setRestApplicable(res.applicable || null);
       setRestNextEditable(res.nextEditableMonth || null);
-      setRestOffsets(res.applicable?.offsets?.length ? res.applicable.offsets : [-1,2]);
+      setRestOffsets(res.applicable?.offsets?.length ? res.applicable.offsets : [-2,-1]);
     }).catch(()=>{});
   }, [year, month]);
 
@@ -1127,7 +1130,7 @@ function SchedulerTab({ goToMonthly }) {
           <div style={{ fontSize:11.5,color:C.muted,marginBottom:12,lineHeight:1.5 }}>
             A crew works the <strong style={{ color:C.indigo }}>weekend (Sat + Sun)</strong>. Click the days
             around it to give them off — they turn <strong style={{ color:C.purple }}>purple</strong>. By default
-            it's the Friday before + the Monday after. Change them here before generating, or leave the default.
+            it's the Thursday + Friday before the weekend. Change them here before generating, or leave the default.
           </div>
           <RestDayPicker offsets={restOffsets} onToggle={toggleRestOff} disabled={running||restLocked} />
           <div style={{ fontSize:11,color:C.sub,marginTop:9 }}>
@@ -1226,7 +1229,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
   const [restApplicable,setRestApplicable] = useState(null);   // policy currently governing the viewed month
   const [restHistory,setRestHistory] = useState([]);           // all saved policies (newest first)
   const [restNextEditable,setRestNextEditable] = useState(null); // "YYYY-MM" — earliest month a change may take effect
-  const [restDraft,setRestDraft] = useState({ effMonth: now.getMonth()+1, effYear: now.getFullYear(), offsets:[-1,2] });
+  const [restDraft,setRestDraft] = useState({ effMonth: now.getMonth()+1, effYear: now.getFullYear(), offsets:[-2,-1] });
   const [hoursOpen,setHoursOpen] = useState(false);   // workload board toggle
   const [hoursData,setHoursData] = useState(null);
   const [hoursLoading,setHoursLoading] = useState(false);
@@ -1342,7 +1345,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
   function offsetsForMonth(effYear, effMonth) {
     const key = `${effYear}-${String(effMonth).padStart(2,"0")}`;
     const applicable = restHistory.find(p => p.effectiveFrom <= key); // history is newest-first
-    return applicable?.offsets?.length ? applicable.offsets : [-1,2];
+    return applicable?.offsets?.length ? applicable.offsets : [-2,-1];
   }
 
   // Open the modal defaulting to the next editable month (the current month is
@@ -1447,7 +1450,16 @@ function DirectorMonthlyTab({ goToConflicts }) {
     const res = await http.post("/api/conflicts/scan", { year, month });
     setScanning(false);
     if (res?.error) { showToast(res.error, "error"); return; }
-    showToast(res.message, res.newConflicts > 0 ? "info" : "success");
+    // "success" (green) only when the scan confirms nothing is actually
+    // open — a message like "17 conflict(s) still open" is real, unresolved
+    // work regardless of whether any of them are NEW this scan, so it needs
+    // the same red "error" toast a genuine problem gets, not a green one.
+    showToast(res.message, res.openTotal > 0 ? "error" : "success");
+    // Confirming ALREADY-open conflicts (not new, not cleared) fires no
+    // "conflicts:updated" socket event — nothing else would ever refresh
+    // `conflicts`, so the DRAFT/PUBLISHED banner above could keep showing
+    // stale green even when the scan just confirmed real open conflicts.
+    loadConflicts();
   }
 
   // Pull a published month back to draft so staff can no longer see it.
@@ -1551,6 +1563,20 @@ function DirectorMonthlyTab({ goToConflicts }) {
   const byDate = { Driver:{}, Paramedic:{} };
   ["Driver","Paramedic"].forEach(r=>{ (rotas?.[r]?.roster||[]).forEach(row=>{ byDate[r][row.date]=row; }); });
 
+  // Which (date, slot) pairs still have a genuinely OPEN Understaffed Crew
+  // conflict, and which role it's missing — merges both roles' conflicts
+  // (unlike conflictsByDateSlot above, which is filtered to whichever role
+  // the Role Grid is currently showing). A cover assigned for the gap
+  // doesn't clear this on its own — the ambulance still shows unstaffed on
+  // the calendar until the Director actually resolves the conflict through
+  // Conflict Detection, not just because a one-off sub happens to exist.
+  const openUnderstaffedMissingRole = {};
+  for (const c of conflicts) {
+    if (c.status !== "open" || c.type !== "Understaffed Crew") continue;
+    if (c.meta?.year !== year || c.meta?.month !== month) continue;
+    openUnderstaffedMissingRole[`${c.meta.date}|${c.meta.slot}`] = c.meta.missingRole;
+  }
+
   // Everyone rostered on a date: crews per ambulance (slot n = AMB-0n pairs the
   // Driver and Paramedic of the same slot), plus anyone on approved leave.
   // If leave left a slot short, row.subs records who's covering it instead —
@@ -1562,6 +1588,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
       const slot = "D"+n;
       const entry = { amb:`AMB-0${n}`, slot, standby:n===9 };
       let working = false;
+      const stillOpenMissingRole = openUnderstaffedMissingRole[`${dateStr}|${slot}`];
       for (const r of ["Driver","Paramedic"]) {
         const row = byDate[r][dateStr];
         const v = row?.[slot];
@@ -1580,12 +1607,15 @@ function DirectorMonthlyTab({ goToConflicts }) {
         // A cover can fill a slot left empty either by approved leave ("L")
         // or just a normal rest day ("") — e.g. the Understaffed Crew
         // auto-fix assigns a cover even when the gap wasn't a leave day.
-        // Shown as the cover's plain name (no "(covering)" suffix) — an
-        // earlier version hid the name behind a bare "-", which made a real
-        // assignment look like nothing had happened; the schedule needs to
-        // show WHO is actually crewing the ambulance, just without the
-        // wordy annotation.
-        else if ((v==="L" || v==="") && cover) { entry[r] = cover.name; working = true; }
+        // But if THIS role still has a genuinely open Understaffed Crew
+        // conflict for this exact day, the gap hasn't actually been
+        // resolved yet — show it as unstaffed ("—") rather than the
+        // cover's name, so the calendar doesn't quietly look fine for
+        // something the Director hasn't actually acted on.
+        else if ((v==="L" || v==="") && cover) {
+          if (stillOpenMissingRole === r) { entry[r] = "—"; }
+          else { entry[r] = cover.name; working = true; }
+        }
         if (v==="L" && name) onLeave.push({ name, role:r, covered: Boolean(cover) });
       }
       if (working) crews.push(entry);
@@ -1677,10 +1707,27 @@ function DirectorMonthlyTab({ goToConflicts }) {
           <>
             {/* Status + actions */}
             <div style={{ display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:14 }}>
-              <span style={{ padding:"4px 12px",borderRadius:14,fontSize:11.5,fontWeight:800,letterSpacing:"0.04em",
-                background:published?`${C.green}15`:"#fef3c7",color:published?C.green:"#d97706",border:`1px solid ${published?C.green+"50":"#fcd34d"}` }}>
-                {published?"● PUBLISHED — visible to staff":"● DRAFT — hidden from staff"}
-              </span>
+              {(() => {
+                const monthConflictCount = conflicts.filter(c => c.status === "open" && c.meta?.year === year && c.meta?.month === month).length;
+                // Only the PUBLISHED (green) state flips to red on a conflict —
+                // staff can already see this schedule, so it's the one that
+                // actually needs the alert. DRAFT (amber) stays amber: a
+                // conflict there is expected/normal to still be fixing before
+                // publish, not a "this went live wrong" situation.
+                const alert = published && monthConflictCount > 0;
+                const bannerColor = alert ? C.red : (published ? C.green : "#d97706");
+                const bannerBg = alert ? `${C.red}15` : (published ? `${C.green}15` : "#fef3c7");
+                const bannerBorder = alert ? `${C.red}50` : (published ? `${C.green}50` : "#fcd34d");
+                const label = alert
+                  ? `● PUBLISHED — ${monthConflictCount} conflict${monthConflictCount === 1 ? "" : "s"} need attention`
+                  : (published ? "● PUBLISHED — visible to staff" : "● DRAFT — hidden from staff");
+                return (
+                  <span style={{ padding:"4px 12px",borderRadius:14,fontSize:11.5,fontWeight:800,letterSpacing:"0.04em",
+                    background:bannerBg,color:bannerColor,border:`1px solid ${bannerBorder}` }}>
+                    {label}
+                  </span>
+                );
+              })()}
               <div style={{ flex:1 }} />
               <button onClick={scanForConflicts} disabled={scanning}
                 style={{ padding:"7px 16px",borderRadius:7,border:`1px solid ${C.border}`,background:"#fff",color:C.sub,fontSize:12.5,fontWeight:600,cursor:"pointer",opacity:scanning?0.6:1 }}>
@@ -2015,7 +2062,8 @@ function DirectorMonthlyTab({ goToConflicts }) {
             <div style={{ fontSize:16,fontWeight:700,color:C.text,marginBottom:6 }}>🛌 Weekend Rest Days</div>
             <div style={{ fontSize:12.5,color:C.muted,marginBottom:18,lineHeight:1.5 }}>
               When a crew works a weekend (Sat + Sun), tick the weekdays they get off — by default
-              the <strong>Friday before</strong> and the <strong>Monday after</strong>. The rule
+              the <strong>Thursday</strong> and <strong>Friday before</strong> it, so that week still
+              stays at 5 working days instead of 6. The rule
               applies from the chosen month onwards and stays until you change it again. Only future
               months can be changed — the current month has already started. Regenerate an affected
               month to apply it.

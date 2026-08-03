@@ -1,7 +1,6 @@
 import bcrypt from "bcryptjs";
 import Staff from "../models/Staff.js";
 import User from "../models/User.js";
-import Conflict from "../models/Conflict.js";
 import LeaveType from "../models/LeaveType.js";
 import { LEAVE_TYPES } from "../../utils/leaveFieldRules.js";
 
@@ -93,15 +92,6 @@ export async function seedIfEmpty() {
       },
     ]);
     console.log("🌱 Seeded 2 demo login accounts (director@efar.com.sg / kumar.raj@efar.com.sg)");
-  }
-
-  if ((await Conflict.countDocuments()) === 0) {
-    await Conflict.insertMany([
-      { id: "C-001", type: "Double Booking",     staff: "Nur Aisyah",  shift1: "AMB-01 08:00–20:00", shift2: "AMB-03 07:00–19:00", date: "2026-05-25", severity: "High" },
-      { id: "C-002", type: "Overtime Breach",    staff: "Kumar Raj",   shift1: "AMB-02 07:00–19:00", shift2: "Extended +2hrs",     date: "2026-05-25", severity: "Medium" },
-      { id: "C-004", type: "Understaffed Crew",  staff: "AMB-04 crew", shift1: "06:00–18:00",        shift2: "Missing medic",      date: "2026-05-25", severity: "Medium" },
-    ]);
-    console.log("🌱 Seeded 3 sample conflicts into an empty database");
   }
 
   // The original 4 hardcoded leave types, seeded once as Released+Enabled so

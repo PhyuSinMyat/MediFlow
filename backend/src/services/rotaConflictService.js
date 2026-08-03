@@ -326,20 +326,26 @@ export async function detectRosterConflicts(year, month) {
       const missingRole = dWorking ? "Paramedic" : "Driver";
       const missingPerson = dWorking ? pPerson : dPerson;
       const missingCell = dWorking ? pCell : dCell;
+      // The missing role's OWN row may have a one-off sub covering this
+      // exact slot (row.subs, same mechanism findCoverForLeave already
+      // uses) — if so, the ambulance is genuinely fully crewed right now,
+      // so claiming presentPerson is "working alone" would be false.
+      const missingRow = dWorking ? rowByDate.Paramedic[date] : rowByDate.Driver[date];
+      const coveredBy = missingRow?.subs?.[key];
 
       // Always logged — even when a substitute already covers the gap — so
       // the Director has full visibility of every leave-caused disruption,
-      // not just the unresolved ones. The detail text no longer names who's
-      // covering (that's already visible in the schedule itself); it just
-      // states the gap.
+      // not just the unresolved ones.
       const id = `AUTO-UC-${year}-${month}-${key}-${date}`;
       stillValidIds.add(id);
       if (await upsertConflict({
         id, type: "Understaffed Crew", staff: presentPerson.name, ambulance: ambulanceForSlot(slot),
-        shift1: `${ambulanceForSlot(slot)} — ${presentRole} ${presentPerson.name} is rostered to work alone on ${date}`,
+        shift1: coveredBy
+          ? `${ambulanceForSlot(slot)} — ${presentRole} ${presentPerson.name} is crewed alongside a one-off cover on ${date}`
+          : `${ambulanceForSlot(slot)} — ${presentRole} ${presentPerson.name} is rostered to work alone on ${date}`,
         shift2: `${missingRole} ${missingPerson.name} is ${OFF_LABEL[missingCell || ""] || "unscheduled"} that day`,
-        date, severity: "Medium",
-        meta: { year, month, slot: key, date, missingRole, presentRole },
+        date, severity: coveredBy ? "Low" : "Medium",
+        meta: { year, month, slot: key, date, missingRole, presentRole, covered: Boolean(coveredBy) },
       })) created++;
     }
 
