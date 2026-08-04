@@ -7,9 +7,10 @@
 
 Two kinds of suites:
 - **Pure** (`rota-generation.test.js`) — deterministic logic, no database.
-- **DB-backed** (`rest-policy.test.js`, `roster-validation.test.js`) — run against an
-  in-memory MongoDB (`mongodb-memory-server`); `MONGODB_URI` is cleared so the
-  real Atlas database is never touched.
+- **DB-backed** (`rest-policy.test.js`, `roster-validation.test.js`,
+  `smart-conflict-alignment.test.js`) — run against an in-memory MongoDB
+  (`mongodb-memory-server`); `MONGODB_URI` is cleared so the real Atlas
+  database is never touched.
 
 ---
 
@@ -99,3 +100,52 @@ Two kinds of suites:
 | 1 | Understaffed ambulance on a **future** day | `ambulanceOperational` fails, `readyToPublish: false` |
 | 2 | Same issue on a **past** day | check **passes**, `readyToPublish: true` — matches the conflict scan (past days aren't actionable) |
 | 3 | No schedule generated for the month | `readyToPublish: false` with a `blockedReason` |
+
+---
+
+## `smart-conflict-alignment.test.js` — Smart Conflict scan ↔ publish gate (17 cases, DB-backed)
+
+The Monthly Schedule has two independent readers of the same roster —
+`rotaConflictService.detectRosterConflicts` (the Smart Conflict scan) and
+`rosterValidationService.validateRosterForPublish` (the publish gate). They used
+to answer the same questions differently, which is what made the Conflict Center
+behave erratically. Both now read the shared `rosterShiftFacts.js` helpers.
+
+### Understaffed Crew — the two readers agree on "covered"
+| # | Test | Expected outcome |
+|---|------|------------------|
+| 1 | Gap with **no** substitute | conflict is `Medium`, `meta.covered: false`, and `ambulanceOperational` blocks publishing |
+| 2 | Gap **with** a substitute in `row.subs` | conflict is `Low`, `meta.covered: true`, detail says a replacement was assigned, and publishing is no longer blocked |
+| 3 | Resolve via **Assign Candidate**, then rescan | stays `resolved` — never reopens, never duplicates. Previously the detector ignored `subs`, so the next scan reopened the conflict that had just been fixed |
+| 4 | Cover later stripped out of the roster | reopens as `Medium` / `covered: false` — a genuine recurrence still surfaces |
+
+### Overtime hours — one 10h shift per staff member per DATE
+| # | Test | Expected outcome |
+|---|------|------------------|
+| 5 | Person on two slots the same day | one chargeable entry (`10h`), duplicate slot recorded on `alsoSlots` |
+| 6 | Slot holder also subbed onto their own slot | not double-counted |
+| 7 | A whole week double-booked (Mon–Fri, 2 slots/day) | 5 × Double Booking, **0** Overtime Breach — per-slot counting used to call this 100h |
+| 8 | 6-shift week (Mon–Sat) | scan reports `60h`; the publish gate's `weeklyHoursWithinLimit` reports the **same** `60h`, not `120h` |
+
+### Overtime Breach — a Mon–Sun week spanning two months
+Fixture week: **29 Apr – 5 May 2999** — 2 shifts in April, 4 in May, 60h total.
+
+| # | Test | Expected outcome |
+|---|------|------------------|
+| 9 | `weekOverlapsMonth` | claims the week for both April and May, not June |
+| 10 | Scan from **April** (holds only 2 of 6 shifts) | full `60h` detected — the scan loads the adjacent months |
+| 11 | Scan from April **then** May | exactly **one** record at `60h`, not two flapping totals |
+| 12 | Drop a shift to 50h, rescan from **May** | cleared, even though April is the month that first wrote it |
+
+### `buildOpenConflictBlocklist` — identity, not display name
+| # | Test | Expected outcome |
+|---|------|------------------|
+| 13 | Conflict naming a real staff member | that person's `staffId` is blocked |
+| 14 | Conflict with a unit label (`"AMB-04 crew"`) | blocks nobody, instead of adding a string that matches no one while looking populated |
+| 15 | Duplicated staff names + `meta.staffId` | the unambiguous id wins over the shared name |
+
+### `coverFor` — the shared predicate
+| # | Test | Expected outcome |
+|---|------|------------------|
+| 16 | Slot with a substitute | returns the cover record |
+| 17 | Empty slot / missing `subs` / missing row | returns `null` in all three cases |

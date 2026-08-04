@@ -10,6 +10,9 @@ const staffFields = {
   phone: { required: true, type: "string", minLength: 8 },
   role:  { required: true, enum: ["Paramedic", "Driver", "EMT"] },
   employmentType: { required: false, enum: ["full-time", "part-time"] },
+  // Optional profile detail shown on the staff portal. Blank is a valid
+  // answer (the UI renders "—"), so it is never required.
+  emergencyContact: { required: false, type: "string" },
 };
 
 // Both portals read the staff directory (the Director manages it; staff

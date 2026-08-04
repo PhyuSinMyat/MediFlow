@@ -24,7 +24,9 @@ erDiagram
         string  name
         string  phone              "indexed"
         string  role               "Paramedic | Driver | EMT"
+        string  emergencyContact   "optional, default empty"
         object  pattern            "recurring weekly template, nullable"
+        string  employmentType     "full-time | part-time, indexed"
     }
 
     SHIFT {
@@ -46,13 +48,18 @@ erDiagram
         string  role
         string  leaveDates
         string  ambulance
-        string  leaveType          "Medical | Annual | Emergency | Unpaid"
-        string  mcDocument         "placeholder text, no file storage"
+        string  leaveType          "plain string snapshot, not FK -> LEAVE_TYPE"
+        string  mcDocument         "Cloudinary URL, or placeholder if upload failed"
+        object  mcVerification     "{status: verified|flagged|unverified|not-applicable, reason}"
         string  status             "pending | approved | rejected"
+        string  coverageStatus     "not_applicable | pending | arranged"
         date    submittedAt
         date    approvedAt
         date    rejectedAt
+        date    coverageArrangedAt
         string  reason
+        bool    archived           "soft delete, indexed"
+        date    archivedAt
     }
 
     EMERGENCY_BROADCAST {
@@ -62,18 +69,23 @@ erDiagram
         string  end
         string  ambulance
         string  role               "eligibility filter"
-        array   candidates     FK  "-> STAFF.id, many"
+        array   candidates     FK  "-> STAFF.id, many, indexed"
         array   responses          "embedded {staffId FK, status, sentAt, respondedAt}"
         string  status             "open | filled | expired"
         string  claimedBy      FK  "-> STAFF.id, nullable"
         date    createdAt
         date    filledAt
+        int     rosterYear         "soft link -> ROSTER, set only when this broadcast"
+        int     rosterMonth        "came from an Understaffed Crew 'Broadcast Shift'"
+        string  rosterRole         "resolution, so accepting it can write the winner"
+        string  rosterSlot         "straight into that exact Roster slot"
     }
 
     SESSION {
         string  phone          UK  "soft link -> STAFF.phone"
         int     step
         object  data
+        string  flow               "leave | availability"
     }
 
     SESSION_HISTORY {
@@ -89,13 +101,118 @@ erDiagram
         object  value
     }
 
+    AVAILABILITY {
+        string  id             UK
+        string  staffId        FK  "-> STAFF.id, indexed"
+        string  phone              "soft link -> STAFF.phone, indexed"
+        string  fullName
+        string  role
+        array   dates              "fully-expanded YYYY-MM-DD strings"
+        string  status             "pending | approved | rejected, indexed"
+        date    submittedAt
+        date    decidedAt
+        string  decidedBy
+        string  reason             "rejection reason"
+    }
+
+    CONFLICT {
+        string  id             UK
+        string  type               "Double Booking | Overtime Breach | Understaffed Crew | Missing Staff"
+        string  staff              "a staff name, or a unit label e.g. 'AMB-04 crew'"
+        string  ambulance          "AMB-0N, where the conflict has one"
+        string  shift1
+        string  shift2
+        string  date
+        string  severity           "High | Medium | Low"
+        string  status             "open | resolved, indexed"
+        string  resolutionAction   "auto_resolve | assign_replacement | swap_staff | ..."
+        string  resolvedBy
+        date    detectedAt
+        date    resolvedAt
+        object  meta               "pointer back into the Roster/Shift record this came from"
+    }
+
+    CONFLICT_HISTORY {
+        string  conflictId     FK  "-> CONFLICT.id, indexed"
+        string  type
+        string  staff
+        date    detectedAt
+        date    resolvedAt
+        string  resolvedBy
+        string  originalAssignment
+        string  newAssignment
+        string  actionTaken
+        number  readinessBefore    "nullable"
+        number  readinessAfter     "nullable"
+        number  relatedConflictsBefore "nullable"
+        number  relatedConflictsAfter  "nullable"
+    }
+
+    DECISION_LOG {
+        string  id             UK
+        string  decisionType       "leave_approved | conflict_resolved | schedule_published | ..."
+        string  decidedBy
+        string  decidedByRole      "Operations Director | Staff | System"
+        date    timestamp          "indexed"
+        string  affectedEmployee
+        string  staffType          "Driver | Paramedic, nullable"
+        string  affectedAmbulance
+        string  reason
+        string  operationalImpact  "Low | Medium | High | null"
+        string  status             "real outcome label, e.g. Approved | Resolved"
+        object  before
+        object  after
+        string  sourceType         "polymorphic soft link -> LeaveRequest | Conflict | Roster | EmergencyBroadcast"
+        string  sourceId
+    }
+
+    HOLIDAY {
+        int     year            UK  "indexed"
+        string  source              "api | fallback"
+        array   holidays            "embedded {date, name}"
+        date    fetchedAt
+    }
+
+    LEAVE_TYPE {
+        string  id             UK
+        string  name           UK
+        string  description
+        number  maxDays            "nullable = unlimited/not tracked"
+        bool    requiresDocument
+        string  releaseStatus      "Draft | Released"
+        string  enabledStatus      "Enabled | Disabled"
+        date    deletedAt          "soft delete"
+    }
+
+    ROSTER {
+        int     year
+        int     month
+        string  role               "Driver | Paramedic | ..."
+        array   roster             "one row per day, {date, day, WOY, D1..D9}"
+        object  summary
+        object  slotMap             "{D1: {staffId, name}, ...} soft-links into STAFF, unstructured"
+        string  status             "draft | published"
+        date    publishedAt
+        string  publishedBy
+        object  publishedSnapshot   "nullable"
+        string  generatedBy
+        date    generatedAt
+    }
+
     USER              }o--|| STAFF  : "optionally linked to"
     STAFF             ||--o{ SHIFT  : "is assigned"
-    STAFF             ||--o{ EMERGENCY_BROADCAST : "is a candidate for"
+    STAFF             }o--o{ EMERGENCY_BROADCAST : "is a candidate for (many-to-many)"
     LEAVE_REQUEST      }o..o| STAFF : "submitted by (soft link on phone)"
     SESSION            }o..o| STAFF : "belongs to (soft link on phone)"
     SESSION_HISTORY    }o..o| STAFF : "archived from (soft link on phone)"
+    AVAILABILITY       }o..o| STAFF : "submitted by (soft link on staffId AND phone)"
+    CONFLICT_HISTORY   }o--|| CONFLICT : "permanent record of"
+    EMERGENCY_BROADCAST}o..o| ROSTER : "writes an accepted winner into (soft link, only when Broadcast-Shift-originated)"
 ```
+
+`LEAVE_TYPE` is deliberately **not** linked to `LEAVE_REQUEST` — a `LeaveRequest.leaveType` is a plain string snapshot of the type's name at submission time, never a live reference back to `LEAVE_TYPE.id`, so a type later renamed or deleted doesn't retroactively change any existing request (see `LeaveType.js`'s own header comment).
+
+`DECISION_LOG.sourceType`/`sourceId` is a polymorphic soft link (not drawn as a relationship line above, since Mermaid ER diagrams can't express "FK into one of four different collections depending on a sibling field") — it points into whichever of `LEAVE_REQUEST`, `CONFLICT`, `ROSTER`, or `EMERGENCY_BROADCAST` the `sourceType` string names.
 
 ## Export Instructions
 

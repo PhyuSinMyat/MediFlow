@@ -6,46 +6,122 @@
 
 ```
 frontend/src/
-├── App.jsx       — Root component; houses all pages and shells (login,
-│                   Operations Director dashboard, Paramedic/Driver portal)
-├── http.js       — Centralised API fetch helper: attaches the stored JWT as
-│                   an Authorization header on every request, and broadcasts
-│                   a global "auth:unauthorized" event on any 401 so the app
-│                   can drop back to the login screen
-├── main.jsx      — React entry point (ReactDOM.createRoot)
-└── index.css     — Global reset and base styles
+├── App.jsx                 — Root component: login screen, routing between the
+│                             Operations Director dashboard (DashboardShell) and
+│                             the Paramedic/Driver portal (ParamedicShell), and the
+│                             Director's Monthly Schedule tab (DirectorMonthlyTab)
+├── http.js                 — Centralised API fetch helper: attaches the stored
+│                             JWT as an Authorization header on every request, and
+│                             broadcasts a global "auth:unauthorized" event on any
+│                             401 so the app can drop back to the login screen
+├── theme.js                — Shared MUI theme
+├── toast.js                — Shared toast/snackbar helper
+├── main.jsx                — React entry point (ReactDOM.createRoot)
+├── index.css                — Global reset and base styles
+├── ConflictCenter/          — Conflict Intelligence Center: table, KPI row, trend
+│                             chart, timeline, per-conflict drawer, Smart
+│                             Recommendations, Root Cause/Operational Impact panels,
+│                             Recurring Risk panel, Resolution Precedent/Simulator,
+│                             "Log a Conflict" and "Resolve All" dialogs
+├── MonthlySchedule/         — Pre-publish Constraint Validation Engine dialog
+│                             (the grid itself lives in App.jsx's DirectorMonthlyTab)
+├── LeaveManagement/         — Director's Leave & Emergency tab: request table,
+│                             Leave Decision Support (coverage comparison, risk
+│                             assessment, replacement suggestions, workflow
+│                             timeline), low-balance alerts, emergency replacement
+├── LeaveTypeManagement/     — Leave type catalog admin (create/edit/disable/
+│                             delete, KPIs, activity log)
+├── AvailabilityManagement/  — Director's review queue for part-time staff
+│                             availability submissions
+├── DecisionHistory/         — Enterprise Decision Log viewer (filters, timeline)
+├── GlobalSearch/            — Cross-module staff/leave/conflict/roster search
+├── StaffDashboard/          — Paramedic/Driver portal's own Dashboard tab
+└── StaffLeave/              — Paramedic/Driver portal's own Apply-for-Leave tab
 ```
 
-> The current implementation uses a single-file architecture, intentional
-> for a rapid prototype. A production split would separate pages,
-> components, hooks, and utilities into sub-folders.
+> `App.jsx` still holds the login screen, both portal shells, and the
+> Director's Monthly Schedule grid directly — an earlier "single-file"
+> description of this codebase is now stale everywhere else: every other
+> major feature area (Conflict Detection, Leave Management, Leave Types,
+> Availability, Decision History, Search) has since been split into its own
+> folder under `frontend/src/`, each with its own components and hooks.
 
 ### Backend (`backend/src/`)
 
 ```
 backend/src/
-├── index.js            — Express server: REST routes, Socket.IO setup,
-│                         WhatsApp webhook handler, leave-request bot logic,
-│                         weekly schedule release, shift reminder scan
-├── db.js               — MongoDB connection (Mongoose)
-├── migrate.js           — One-off script: loads the old data.json (from
-│                         before the MongoDB migration) into the database
+├── index.js                — Express bootstrap: CORS, Socket.IO attach, error
+│                             handlers, DB connect + seed, background jobs start
+├── db.js                    — MongoDB connection (Mongoose)
+├── migrate.js               — One-off script: loads the pre-MongoDB data.json
+│                             into the database
+├── config/
+│   └── env.js                — Centralised env var loading (PORT, JWT_SECRET,
+│                             WhatsApp tokens, Mongo URI, etc.)
+├── routes/                  — One file per resource (authRoutes, staffRoutes,
+│                             leaveRoutes, leaveTypeRoutes, shiftRoutes,
+│                             availabilityRoutes, emergencyRoutes, rotaRoutes,
+│                             conflictRoutes, dashboardRoutes, decisionRoutes,
+│                             searchRoutes, scheduleRoutes, sessionRoutes,
+│                             debugRoutes, healthRoutes, webhookRoutes),
+│                             mounted together in routes/index.js
+├── controllers/             — HTTP layer per resource, mirroring routes/ 1:1
+│                             (authController, staffController, leaveController,
+│                             leaveTypeController, shiftController,
+│                             availabilityController, emergencyController,
+│                             rotaController, conflictController,
+│                             dashboardController, decisionController,
+│                             searchController, scheduleController,
+│                             debugController, healthController,
+│                             webhookController)
 ├── middleware/
-│   └── auth.js          — JWT signing + requireAuth middleware
-└── models/
-    ├── User.js           — Login credentials (bcrypt-hashed)
-    ├── Staff.js          — Operational staff directory
-    ├── Shift.js          — Individual scheduled shifts
-    ├── LeaveRequest.js    — Leave applications
-    ├── EmergencyBroadcast.js — Urgent shift-coverage broadcasts
-    ├── Session.js         — Current in-progress WhatsApp bot conversation
-    ├── SessionHistory.js  — Permanent archive of past bot sessions
-    └── Meta.js            — Generic single-value settings store
+│   ├── auth.js               — JWT signing + requireAuth middleware
+│   ├── authorize.js          — requireRole(...portals) — role-based access
+│   │                          control on top of requireAuth
+│   └── validate.js           — Dependency-free request-body validation
+│                             (validateBody({ field: { required, type, enum,
+│                             minLength, pattern } }))
+├── services/                 — Business logic, one concern per file:
+│   │                          botService/whatsappService (WhatsApp bot +
+│   │                          outbound messaging), scheduleService (weekly
+│   │                          Shift release + Shift-based conflict scan),
+│   │                          emergencyService (broadcast lifecycle),
+│   │                          rotaService/rosterShiftFacts/rosterValidationService
+│   │                          (Monthly Schedule generation, editing, the shared
+│   │                          shift-fact leaf module, and the pre-publish
+│   │                          Constraint Validation Engine), rotaConflictService
+│   │                          (Roster-based conflict detection),
+│   │                          conflictResolutionService/conflictPriorityService/
+│   │                          conflictInsightService/conflictRiskService/
+│   │                          conflictSlaService (the enterprise resolution
+│   │                          workflow, prioritisation, root-cause/impact,
+│   │                          recurring-risk, and SLA-aging logic),
+│   │                          recommendationService (Smart Recommendation
+│   │                          Engine), leaveImpactService/leaveBalanceService
+│   │                          (Leave Decision Support), mcVerificationService
+│   │                          (AI-assisted MC document checks),
+│   │                          availabilityVerificationService, mediaService
+│   │                          (WhatsApp media download for MC uploads),
+│   │                          flowCryptoService (WhatsApp Flow encryption),
+│   │                          restPolicyService (weekend rest-day policy),
+│   │                          rotaHolidayService (public holiday cache),
+│   │                          rotaAiService (optional AI rota query),
+│   │                          decisionLogService (cross-module audit log),
+│   │                          searchService (Global Search), realtimeService
+│   │                          (Socket.IO)
+│   └── ...
+├── data/
+│   └── seed.js                — Seeds demo accounts/staff on first run
+│                             (empty-collection check only — never overwrites
+│                             real data)
+└── models/                   — Mongoose schemas: User, Staff, Shift,
+                                LeaveRequest, LeaveType, EmergencyBroadcast,
+                                Session, SessionHistory, Meta, Roster,
+                                Availability, Conflict, ConflictHistory,
+                                DecisionLog, Holiday — see
+                                `Bhargavi Venkatesh/database-schema.md` for the
+                                full field-level reference
 ```
-
-> `index.js` remains a single large file for the route handlers themselves —
-> a production split would separate `routes/`, and pull the bot-conversation
-> logic (`STEPS`, `handleMessage`) into its own module.
 
 ## Third-Party Services
 
@@ -53,14 +129,28 @@ backend/src/
 |---------|---------|
 | Meta WhatsApp Business API | Inbound and outbound WhatsApp messages for the leave-request bot, weekly schedule delivery, and emergency broadcasts |
 | ngrok | Exposes the local Express server as a public HTTPS endpoint for Meta webhook verification during development |
-| Socket.IO | Real-time push from backend to the Director's dashboard — an `emergency:updated` event fires on every broadcast/response change so the Emergency Replacement list updates live without polling |
+| Socket.IO | Real-time push from backend to the Director's dashboard — a `conflicts:updated`/`emergency:updated` event fires on every relevant change so the Conflict table and Emergency Replacement list update live without polling |
 | MongoDB Atlas | Cloud-hosted database (see Data Layer below) |
+| OpenRouter | Optional GenAI provider for `POST /api/rota/query-ai` — see below |
+| Cloudinary | Object storage for uploaded MC documents (see `mediaService.js`) |
 
 ## Generative AI Services
 
-None integrated into the running application. AI (Claude Code) was used
-during development — see `Bhargavi Venkatesh/ai-logs/` for session logs and
-`ai-reflection.md` for the accompanying reflection.
+**Integrated into the running application:** `POST /api/rota/query-ai`
+(`backend/src/services/rotaAiService.js`) sends a generated month's roster
+data to an LLM via OpenRouter's OpenAI-compatible REST endpoint and answers a
+free-text question about it (e.g. "who's working the most nights?"). Requires
+`OPENROUTER_API_KEY`; the endpoint returns an explicit error if it isn't set,
+rather than silently failing. `mcVerificationService.js` also uses AI-assisted
+checks on uploaded medical certificates (see "Automated MC Verification" in
+`Bhargavi Venkatesh/use-cases.md`). An earlier version of this document
+claimed no GenAI was integrated — that was true only of an earlier snapshot
+of the codebase.
+
+Separately, AI (Claude Code) was used during development itself — see
+`Bhargavi Venkatesh/ai-logs/` for session logs and `ai-reflection.md` for the
+accompanying reflection. That is a development-process use, distinct from
+the two runtime integrations above.
 
 ## Data Layer
 
@@ -70,22 +160,32 @@ and `er-diagram.md` for the relationship diagram. An earlier version of this
 document specified Neon (serverless Postgres) — that was never implemented;
 the actual, running database is MongoDB.
 
-**Known gap:** leave requests reference an `mcDocument` field, but there is
-no file-storage integration (e.g. Cloudinary/S3) — the WhatsApp bot records
-only a placeholder string (`"[Document uploaded]"` or `"N/A"`), not an actual
-file URL. A real implementation would need to download the media from Meta's
-Graph API and upload it to object storage.
+**File storage:** implemented via Cloudinary — `mediaService.js` downloads
+the uploaded MC photo/PDF from Meta's Graph API and uploads it to Cloudinary,
+storing the resulting URL in `LeaveRequest.mcDocument`. If that upload fails
+(e.g. Cloudinary misconfigured, network error), the record falls back to a
+placeholder string rather than blocking the leave application entirely. An
+earlier version of this document described this as unimplemented — that gap
+has since been closed.
 
 ## Authentication & Authorization
 
-JWT-based, implemented in `backend/src/middleware/auth.js`:
+JWT-based authentication (`backend/src/middleware/auth.js`) layered with
+role-based authorization (`backend/src/middleware/authorize.js`):
 - `POST /api/auth/login` verifies email + bcrypt-hashed password, issues an
   8-hour JWT carrying `{ sub, email, name, portal, role, staffId }`.
+  `PUT /api/auth/password` lets the logged-in user change their own password.
 - Every other `/api/*` and `/debug/*` route is behind `requireAuth`
   middleware — no token, no access (`401`). `GET /webhook`, `POST /webhook`,
-  `GET /healthz`, and `GET /` are the only routes reachable without a token
-  (the WhatsApp webhook must be publicly reachable by Meta; `/healthz` is a
-  monitoring endpoint).
+  `POST /webhook/flows`, `GET /healthz`, and `GET /` are the only routes
+  reachable without a token (the WhatsApp webhook and Flow data-exchange
+  endpoint must be publicly reachable by Meta; `/healthz` is a monitoring
+  endpoint).
+- On top of `requireAuth`, many routes add `requireRole("director")` (from
+  `authorize.js`) — e.g. staff/leave-type management, availability decisions,
+  emergency broadcasting, and every Monthly Schedule / Conflict Detection
+  write — so a staff-portal token can authenticate but still gets `403` on
+  Director-only actions.
 - The frontend stores the token in `localStorage`, attaches it to every API
   call via `http.js`, and restores a session on page load by calling
   `GET /api/auth/me`. Any `401` response anywhere in the app force-logs-out
@@ -95,10 +195,14 @@ JWT-based, implemented in `backend/src/middleware/auth.js`:
 
 | Layer | Service | Notes |
 |-------|---------|-------|
-| Frontend | Render (static site) | Hosts the static React build |
+| Frontend | Render (web service) | Runs a small Node wrapper (`frontend/serve.mjs`) serving the built `dist/` via `serve` — a Web Service rather than a static site, so it can resolve Render's dynamically-assigned `$PORT` portably (a plain static site config couldn't) |
 | Backend | Render (web service) | Runs the Node/Express + Socket.IO server |
 | Database | MongoDB Atlas | Free-tier cluster |
-| File Storage | *(not implemented — see Known Gap above)* | |
+| File Storage | Cloudinary | MC document uploads (see Data Layer above) |
+
+Both services deploy together from a single Render Blueprint
+(`render.yaml` at the repo root) — see [`../deployment.md`](../deployment.md)
+for the full setup steps and required environment variables.
 
 See [`../deployment.md`](../deployment.md) for the exact setup steps, public
 URLs (once live), and required environment variables.

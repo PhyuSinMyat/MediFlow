@@ -82,14 +82,44 @@ describe('generateRoster — shape & weekday working', () => {
   })
 })
 
-describe('generateRoster — default weekend rest (Friday before + Monday after)', () => {
+describe('generateRoster — default weekend rest (Thursday + Friday before)', () => {
   // 11-12 Jul 2026 is a Sat/Sun worked by group 4 (slots D7, D8).
-  it('the weekend crew works Sat+Sun and rests the Friday before + Monday after', () => {
-    const roster = generateRoster(2026, 7) // default offsets [-1, +2]
+  //
+  // The default used to be Friday-before (-1) + Monday-after (+2), but "+2"
+  // lands in the FOLLOWING Mon-Sun week, so it never reduced the week the crew
+  // actually worked the weekend in: Mon-Thu + Sat + Sun = 6 working days (60h),
+  // a structural Overtime Breach every time a crew rotated onto weekend duty
+  // (ROSTER_MAX_WEEKLY_HOURS is 50). Both offsets now fall before the same
+  // Saturday, so that week nets 5 working days like every other week.
+  it('the weekend crew works Sat+Sun and rests the Thursday + Friday before', () => {
+    const roster = generateRoster(2026, 7) // default offsets [-2, -1]
     assert.equal(row(roster, '2026-07-11').D7, 'W')  // Saturday — working
     assert.equal(row(roster, '2026-07-12').D7, 'W')  // Sunday — working
+    assert.equal(row(roster, '2026-07-09').D7, '')   // Thursday before — rest
     assert.equal(row(roster, '2026-07-10').D7, '')   // Friday before — rest
-    assert.equal(row(roster, '2026-07-13').D7, '')   // Monday after — rest
+    assert.equal(row(roster, '2026-07-13').D7, 'W')  // Monday after — back to work
+  })
+
+  // The whole point of the offset change: nobody is scheduled more than anyone
+  // else. Guards against a future policy tweak silently reintroducing a 60h
+  // week for whichever group happens to be on weekend duty.
+  it('every slot gets the SAME number of working days in every full week', () => {
+    const roster = generateRoster(2026, 7)
+    const weeks = {}
+    for (const r of roster) {
+      const d = new Date(r.date + 'T00:00:00')
+      const day = d.getDay()
+      d.setDate(d.getDate() + ((day === 0 ? -6 : 1) - day))
+      const key = d.toISOString().slice(0, 10)
+      for (let n = 1; n <= 9; n++) {
+        if (r['D' + n] === 'W') ((weeks[key] ??= {})['D' + n] ??= 0, weeks[key]['D' + n]++)
+      }
+    }
+    for (const [weekStart, slots] of Object.entries(weeks)) {
+      const counts = Array.from({ length: 9 }, (_, i) => slots['D' + (i + 1)] || 0)
+      assert.equal(new Set(counts).size, 1, `week of ${weekStart} is uneven: ${counts.join(',')}`)
+      assert.ok(counts[0] * 10 <= 50, `week of ${weekStart} schedules ${counts[0] * 10}h, over the 50h cap`)
+    }
   })
 
   it('a custom policy (Mon+Tue after) shifts the rest days accordingly', () => {
@@ -159,8 +189,10 @@ describe('rotaLeaveDates — parseLeaveDates', () => {
 })
 
 describe('restPolicyService — rest-day offset helpers (pure)', () => {
-  it('the default is Friday-before (-1) + Monday-after (+2)', () => {
-    assert.deepEqual(DEFAULT_REST_OFFSETS, [-1, 2])
+  it('the default is Thursday-before (-2) + Friday-before (-1)', () => {
+    // Both before the same Saturday, so the weekend week nets 5 working days
+    // (50h) instead of the 6 (60h) the old [-1, 2] default produced.
+    assert.deepEqual(DEFAULT_REST_OFFSETS, [-2, -1])
   })
 
   it('offsetLabel names the weekday and which side of the weekend it is', () => {

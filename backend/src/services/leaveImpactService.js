@@ -22,7 +22,7 @@ import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { ambulanceForSlot, shiftForDate, findCoverForLeave, buildLeaveIndex, buildOpenConflictBlocklist } from "./rotaService.js";
 import { rankCandidates } from "./recommendationService.js";
 import { computeLeaveBalance } from "./leaveBalanceService.js";
-import { ROSTER_MAX_WEEKLY_HOURS, ROSTER_SHIFT_HOURS } from "./rosterConstants.js";
+import { ROSTER_MAX_WEEKLY_HOURS, ROSTER_SHIFT_HOURS } from "./rosterShiftFacts.js";
 
 function normPhone(p) {
   return String(p).replace(/\D/g, "");
@@ -227,7 +227,7 @@ export async function computeLeaveImpact(record) {
     // recommendation below (see couldBeCoveredIfAssigned) — a read-only
     // check of who's free that day, never written back and never counted
     // as coverage on its own. Real coverage always comes from row.subs.
-    const [blockedNamesByDate, leaveIndexByDate] = await Promise.all([
+    const [blockedStaffIdsByDate, leaveIndexByDate] = await Promise.all([
       buildOpenConflictBlocklist(year, month),
       buildLeaveIndex(year, month),
     ]);
@@ -271,7 +271,7 @@ export async function computeLeaveImpact(record) {
       // but the coverage numbers must not be influenced by.
       const couldBeCoveredIfAssigned = cover
         ? null
-        : !!findCoverForLeave(structuredClone(row), roleRoster.slotMap, slotKey, blockedNamesByDate[date], leaveIndexByDate[date]);
+        : !!findCoverForLeave(structuredClone(row), roleRoster.slotMap, slotKey, blockedStaffIdsByDate[date], leaveIndexByDate[date]);
 
       if (cover) {
         const weekStart = mondayOf(date);

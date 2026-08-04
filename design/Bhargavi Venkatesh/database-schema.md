@@ -296,6 +296,33 @@ Conflict Detection tab.
 **Indexes:** unique index on `id`; index on `status` (filtered constantly by
 the dashboard and the resolve/reopen flows).
 
+### `meta` shape by type
+
+`meta` is unstructured (`Mixed`) and its fields vary by which detector wrote
+it — `conflictResolutionService.js`/`conflictController.js` branch on `type`
+to know which of these to read.
+
+| Type | Key `meta` fields |
+|------|--------------------|
+| **Double Booking** (Shift-based) | `staffId`, `role`, `keepShiftId`/`removeShiftId`, `removeDate`/`removeStart`/`removeEnd`/`removeAmbulance` — the earlier of the two clashing shifts is kept, the later one is the one a resolve removes |
+| **Double Booking** (leave-clash, Roster-based) | `year`, `month`, `slot`, `date`, `role` |
+| **Double Booking** (cross-ambulance, Roster-based) | `year`, `month`, `role`, `date`, `staffId`, `keepSlot`, `removeSlots[]` |
+| **Missing Staff** | `year`, `month`, `slot`, `role` |
+| **Understaffed Crew** | `year`, `month`, `slot`, `date`, `missingRole`, `presentRole`, `covered` (`true` once a `row.subs` cover exists for the gap — see below) |
+| **Overtime Breach** (Shift-based) | `staffId`, `role`, `weekStart`, `totalHours`, `over`, `shiftIds[]`, `latestShiftId`/`latestDate`/`latestAmbulance` |
+| **Overtime Breach** (pattern-based) | `staffId`, `role`, `weekStart`, `totalHours`, `over`, `patternBased: true` |
+| **Overtime Breach** (Roster-based) | `year`, `month`, `staffId`, `role`, `rosterBased: true`, `weekStart`, `totalHours`, `over`, `latestDate`/`latestSlot`/`latestRole`/`latestAmbulance`, `workedDays[]` — one `{ date, slot, role, ambulance }` per day making up that week's total, so the Conflict Detail drawer's "Reassign which day?" picker (see `use-cases.md`) can target a specific day instead of only the latest one |
+
+`meta.covered` (Understaffed Crew only) drives a **write-time-only**
+`reopenable` flag — never itself persisted on the document — passed to the
+upsert in `rotaConflictService.js`: once a Director's `assign_replacement`
+resolution writes a `row.subs` cover for the gap, the next scan detects
+`covered: true` and refreshes the same record's descriptive fields *without*
+reopening it, even though the underlying roster cell is still technically
+short-staffed. This is what lets "Assign Replacement" actually stick — every
+other resolution path (`ignore`/`override` aside) previously reopened on the
+very next 15-minute scan.
+
 ---
 
 ## Collection: `conflicthistories`
@@ -316,6 +343,82 @@ reopened).
 | `actionTaken` | `String` | `required` | e.g. `auto_resolve`, `assign_replacement`, `manual_edit` |
 
 **Indexes:** index on `conflictId`.
+
+---
+
+## Collection: `leavetypes`
+
+The admin-configurable leave type catalog (Annual Leave, Medical Leave,
+etc.) — the runtime source of truth for the web portal. The WhatsApp bot's
+leave-type step is a separate hardcoded whitelist that does **not** read
+from this collection (a known gap, not solved here).
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | `LT-<timestamp>` |
+| `name` | `String` | `required, unique` | e.g. `"Annual Leave"` |
+| `description` | `String` | default `""` | |
+| `maxDays` | `Number` | nullable | `null` = unlimited / not tracked |
+| `requiresDocument` | `Boolean` | default `false` | e.g. MC upload required for Medical Leave |
+| `releaseStatus` | `String` | enum, default `"Draft"` | `Draft` (admin-only) \| `Released` (visible to staff) — independent of `enabledStatus` |
+| `enabledStatus` | `String` | enum, default `"Enabled"` | `Enabled` \| `Disabled` (temporarily unavailable for new requests) |
+| `deletedAt` | `Date` | nullable | Soft delete — hides the type everywhere, document never physically removed since `LeaveRequest.leaveType` is a plain string snapshot, not a live reference |
+| `createdAt` / `updatedAt` | `Date` | (`timestamps: true`) | |
+
+Staff visibility rule: `releaseStatus === "Released" && enabledStatus ===
+"Enabled" && deletedAt === null`. The Director portal sees every
+non-deleted row regardless of the two statuses.
+
+---
+
+## Collection: `decisionlogs`
+
+One immutable audit row per operational decision, spanning every module
+(Leave, Conflict Detection, Monthly Schedule, Emergency Broadcast) — the
+cross-module counterpart to `conflicthistories`, which only ever covers
+conflicts. Written once, never updated, via `decisionLogService.logDecision`.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `id` | `String` | `required, unique` | |
+| `decisionType` | `String` | `required`, enum, indexed | `leave_approved` \| `leave_rejected` \| `leave_coverage_arranged` \| `replacement_assigned` \| `conflict_resolved` \| `schedule_published` \| `schedule_optimised` \| `manual_shift_swap` \| `emergency_assignment` |
+| `decidedBy` | `String` | default `""` | Director email/name, staff name, or `"System"` |
+| `decidedByRole` | `String` | default `""` | `Operations Director` \| `Staff` \| `System` |
+| `timestamp` | `Date` | default now, indexed | |
+| `affectedEmployee` | `String` | default `""` | |
+| `staffType` | `String` | nullable | `Driver` / `Paramedic`, when known |
+| `affectedAmbulance` | `String` | default `""` | |
+| `reason` | `String` | default `""` | |
+| `operationalImpact` | `String` | nullable, enum | `Low` \| `Medium` \| `High` \| `null` |
+| `status` | `String` | default `""` | Real outcome label, e.g. `"Approved"`, `"Resolved"`, `"Published"` |
+| `before` / `after` | `Mixed` | nullable | Snapshot of the affected record's state |
+| `sourceType` | `String` | default `""` | `LeaveRequest` \| `Conflict` \| `Roster` \| `EmergencyBroadcast` — polymorphic soft link |
+| `sourceId` | `String` | default `""` | |
+
+**Indexes:** index on `decisionType`; index on `timestamp` (the Decision
+History list is paginated and sorted by this).
+
+---
+
+## Collection: `holidays`
+
+Cached public-holiday set for a whole year, so the auto-rota generator
+doesn't depend on anyone hand-maintaining a JSON file. Populated
+automatically the first time a year is needed, fetched from a public
+Singapore public-holiday API, falling back to a bundled `holidays.json`
+only if that fetch fails.
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `_id` | `ObjectId` | Primary key (auto) | Mongo-generated document ID |
+| `year` | `Number` | `required, unique`, indexed | |
+| `source` | `String` | default `"api"` | `"api"` (fetched live) or `"fallback"` (bundled file) — lets a refresh replace a stale fallback |
+| `holidays` | `[{ date, name }]` | default `[]` | `date` is `"YYYY-MM-DD"` |
+| `fetchedAt` | `Date` | default now | |
+
+**Indexes:** unique index on `year`.
 
 ---
 
