@@ -93,7 +93,9 @@ The five features below are the ones most beneficial to EFAR as a business, in o
 - If Medical Leave is selected and no document is uploaded (and the user hasn't typed "skip"), the bot re-prompts: "MC is required for Medical Leave."
 - If the user sends an unrecognised value at any step (e.g. an invalid role), the bot re-asks the same question with a validation message.
 - If a session goes stale (the step index no longer matches a known question — e.g. after a code change), the bot tells the user their session expired and to type "leave" again; the abandoned session is archived (not deleted) with reason `expired`.
-- **Emergency shortcut:** typing `ACCEPT` or `DECLINE` works at any time, even mid-leave-application, to respond to an open emergency broadcast (see UC-10).
+- **Emergency shortcut:** typing `ACCEPT` or `DECLINE` works at any time, even mid-leave-application, to respond to an open emergency broadcast (see UC-08).
+- Sending "availability" (part-time staff only) starts a separate flow — see UC-10.
+- Sending "calendar" shows a read-only month grid of the sender's own submitted availability.
 
 ---
 
@@ -164,11 +166,16 @@ The five features below are the ones most beneficial to EFAR as a business, in o
 2. Director searches/filters the list by any visible field.
 3. For a `pending` request, Director clicks **Approve** → `POST /api/leave/approve/:id` → applicant is notified via WhatsApp.
 4. Alternatively, Director clicks **Reject**, enters a reason, confirms → `POST /api/leave/reject/:id` → applicant is notified via WhatsApp with the reason; any of their in-progress bot sessions is archived.
-5. Director can permanently delete any request (regardless of status) via **Delete** → `DELETE /api/leave/:id`.
+5. Director can archive (soft-delete) any request via **Delete** → `DELETE /api/leave/:id` — hidden from the default list but never physically removed, since these are HR/medical records; `?includeArchived=true` still shows it.
+6. Before deciding, Director can open **Leave Impact** on a pending request (`GET /api/leave/:id/impact`) to see coverage before/after and a ranked list of replacement candidates, plus a deterministic Approve/Reject recommendation — nothing here is persisted, it's recomputed fresh each time.
+7. Director can select multiple pending requests and **Bulk Approve**/**Bulk Reject** them in one action (`POST /api/leave/bulk-approve` / `bulk-reject`) — each record still runs the exact same per-record logic and WhatsApp notification as the single-request flow.
+8. For an approved request, Director marks its replacement coverage as arranged via **Mark Coverage Arranged** (`POST /api/leave/:id/coverage`) — a deliberate manual confirmation, separate from whatever automatic roster sync already ran on approval.
+9. Staff can also submit leave directly from the web portal (not just WhatsApp) via `POST /api/leave` — same validation rules (no overlap, must have a shift on those dates, 3-day notice for Annual Leave, leave-type limits) as the bot flow.
 
 **Edge Cases:**
 - Approving/rejecting a request that's no longer `pending` (already decided) → `400 Already approved` / `Already rejected`.
 - Acting on a request `id` that doesn't exist (e.g. already deleted in another tab) → `404 Not found`.
+- Director also sees a **Low-Balance Alerts** list (`GET /api/leave/low-balance-alerts`) — every staff member at or under the Annual Leave low-balance threshold for the year.
 
 ---
 
@@ -207,3 +214,68 @@ The five features below are the ones most beneficial to EFAR as a business, in o
 **Edge Cases:**
 - Adding a staff member without name/phone/role → `400`, required-field error.
 - Editing/deleting an `id` that no longer exists → `404 Staff not found`.
+
+---
+
+## UC-10: Submit Availability (Part-Time Staff, WhatsApp Bot)
+
+**Actor:** Part-time Staff
+**Trigger:** User sends "availability" to the EFAR Operations Bot on WhatsApp.
+
+**Main Flow:**
+1. If a WhatsApp Flow is configured (`AVAILABILITY_FLOW_ID` env var set), the bot sends an interactive message containing a **Flow** button, which opens Meta's native calendar picker — an in-chat form the user fills without typing anything. The exchange with the backend is end-to-end encrypted (see `POST /webhook/flows`, `flowCryptoService.js`).
+2. If no Flow is configured, the bot falls back to a text-based date-strip prompt: it lists the current month's remaining days and the user types the ones they can work, comma-separated (e.g. "12,13,17,20").
+3. Either way, the submission is saved as a `pending` `Availability` record and the Director is notified.
+4. The system also nudges every part-time staff member automatically once a week if they haven't yet submitted availability for the upcoming period.
+5. Director reviews pending submissions and clicks **Approve** (`POST /api/availability/approve/:id`) or **Reject** with a reason (`POST /api/availability/reject/:id`) — the staff member is notified via WhatsApp either way.
+
+**Edge Cases / Alternative Flows:**
+- Sending "calendar" instead shows a read-only month grid of the sender's own already-submitted availability (approved/pending/rejected, colour-coded) — it doesn't start a new submission.
+- If the Flow's private key isn't configured correctly, `POST /webhook/flows` returns an encrypted error response rather than a plain `500`, and the bot falls back to the text prompt on the next "availability" message.
+- A submission overlapping a date the staff member is already rostered to work is still accepted — availability describes when a part-timer *can* work, not a request to change an existing assignment.
+
+---
+
+## UC-11: Manage the Monthly Schedule / Auto-Rota (Director)
+
+**Actor:** Operations Director
+**Trigger:** User opens the "Monthly Schedule" tab.
+
+**Main Flow:**
+1. Director picks a year/month and clicks **Generate** (`POST /api/rota/generate`) — the system produces a DRAFT day-by-day grid of 9 ambulance slots (`D1`-`D9`, `D9` standby) for both Drivers and Paramedics, automatically applying already-approved leave. Regenerating a month replaces its draft and un-publishes it if it was live.
+2. Director reviews the grid; each ambulance's crew (paired Driver + Paramedic) is shown per day, with **Working / Off / Public Holiday / Leave** cell states.
+3. Director clicks a cell to cycle its value (`PUT /api/rota/cell`), or reassigns who fills a slot for the whole month (`PUT /api/rota/slot`), or adds a single-day one-off shift on top of the normal holder without touching any other day (`PUT /api/rota/shift`) — any of these knocks a published month back to draft.
+4. If a slot is genuinely short-staffed that day (no cover assigned), the calendar shows a dash ("—") rather than silently displaying nobody, so an uncovered gap is never confused with a normal rest day; once a Director resolves it with a replacement, that cover's name appears instead.
+5. Before publishing, Director runs **Validate** (`GET /api/rota/validate`) — the Constraint Validation Engine checks driver/paramedic assignment completeness, leave conflicts, duplicate shifts, weekly hour limits, and ambulance availability.
+6. Director clicks **Publish** (`POST /api/rota/publish`) — blocked with a `409` unless every check passes, or the Director explicitly overrides with `force: true` (the override itself is recorded in the Decision Log). Only a published month is visible to staff via `GET /api/rota/my`.
+7. If a published month later needs correcting privately before staff should see the fix, Director can **Unpublish** it first (`POST /api/rota/unpublish`).
+8. Director can view real per-staff worked hours for the month (`GET /api/rota/hours` — credits whoever actually covered a slot, not just its nominal holder), download the month as CSV, or ask a free-text question about the schedule via an optional AI query (`POST /api/rota/query-ai`, unavailable if no AI key is configured).
+9. Director can configure the weekend rest-day policy (`GET`/`PUT /api/rota/rest-policy`) — which surrounding weekdays a weekend-working crew gets off — effective from a chosen future month onward; already-generated months aren't retroactively rewritten.
+
+**Edge Cases / Alternative Flows:**
+- The banner at the top of the tab turns red (from its normal state) whenever the published schedule for the shown month has open conflicts, and states the count — it isn't a generic "always green when published" indicator.
+- Clicking **Scan for Conflicts** re-runs detection immediately (also happens automatically every 15 minutes and after any schedule-changing action) and shows a toast — coloured red if any conflict is still open afterward, not just if this specific scan found something new.
+- A slow day that legitimately doesn't need all 9 ambulances running shows those ambulances as "not scheduled," distinct from a partial crew (one role missing) which is flagged as an actual Understaffed Crew gap.
+
+---
+
+## UC-12: Detect and Resolve Scheduling Conflicts (Director)
+
+**Actor:** Operations Director
+**Trigger:** User opens the "Conflict Detection" tab (the Conflict Intelligence Center), or a conflict is auto-detected by the periodic background scan.
+
+**Main Flow:**
+1. System continuously scans both the weekly-pattern `Shift` collection and the current Monthly Schedule for four hazard types — **Double Booking**, **Missing Staff**, **Understaffed Crew**, **Overtime Breach** — every 15 minutes and immediately after any schedule-changing action. Scanning is idempotent: it never duplicates an already-open conflict or reopens one already resolved by a schedule-changing action.
+2. Director sees KPI tiles (active/critical conflict counts, resolved-today, average resolution time, upcoming high-risk shifts, SLA breaches — `GET /api/conflicts/kpis`) and a table of every conflict with its type, severity, status, priority rank, root cause, and SLA aging state.
+3. Director opens a conflict's detail drawer to see **Smart Recommendations** — ranked replacement candidates by real availability, weekly hours, rest since last shift, and past emergency-broadcast responses (`GET /api/conflicts/:id/recommendations`). Each candidate has an info icon opening a popover with their role, employment type, phone, availability, hours this week, and suitability score.
+4. For an Overtime Breach conflict spanning multiple worked days that week, Director first picks **which day** to reassign from a dropdown (`meta.workedDays`) before applying a recommendation — the resolution targets that specific day's shift, not just the latest one.
+5. Director clicks a resolution action appropriate to the conflict's type (**Assign Replacement**, **Swap Staff**, **Auto-Resolve**, **Broadcast Shift**, **Ignore**, etc. — `GET /api/conflicts/:id/actions` lists which apply) → `POST /api/conflicts/:id/resolve` — this reassigns/cancels the real underlying Shift or Roster record (not just a status flip), logs a permanent `ConflictHistory` entry, and shows the measurable outcome (readiness/coverage before→after, related conflicts cleared) in the confirmation toast.
+6. Director can check **Resolution Precedents** (`GET /api/conflicts/:id/precedents`) — how the same staff member/conflict type was resolved the last few times — before deciding.
+7. Director can also log a conflict manually (for a real issue the automated scan hasn't caught, or won't) via a form whose staff picker is backed by real schedule/leave data (`GET /api/conflicts/staff-availability`), not free text.
+8. Director reviews the permanent audit trail (`GET /api/conflicts/history`) — every resolved conflict, independent of the live conflict list, backfilled for any conflict resolved before this logging existed.
+
+**Edge Cases / Alternative Flows:**
+- Only the specific button/candidate the Director actually clicked shows a "working" (greyed-out) state while a resolution is in flight — other buttons/candidates in the same drawer stay clickable.
+- An Understaffed Crew conflict that's genuinely still short-staffed (no cover assigned yet) is never mislabeled as "covered by" a substitute in either the conflict's own text or the Monthly Schedule calendar — see UC-11's dash behavior. Once a real replacement is assigned, the underlying roster gap closes and the conflict itself no longer reopens on the next scan, even though it's still visible for audit.
+- Choosing **Ignore** or **Override** is a deliberate, permanent decision — the next scan won't silently reopen a conflict resolved this way just because the underlying condition (e.g. still understaffed) hasn't technically changed.
+- A resolved conflict whose underlying condition genuinely recurs later (e.g. the same staff member breaches weekly hours again after new shifts stack up) does reopen — this is treated as a new occurrence of a real problem, not a stale reopening bug.

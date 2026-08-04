@@ -3,7 +3,7 @@ import Roster from "../models/Roster.js";
 import LeaveRequest from "../models/LeaveRequest.js";
 import Conflict from "../models/Conflict.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
-import { shiftForDate, buildLeaveIndex } from "../services/rotaService.js";
+import { shiftForDate, buildLeaveIndex, ambulanceForSlot } from "../services/rotaService.js";
 
 // The Roster model only tracks 9 ambulance slots (D1-D8 deployable + D9
 // standby) — the other 3 in the fleet aren't in the rotation system yet, so
@@ -119,7 +119,7 @@ async function getAmbulanceCoverage(today, openConflictsToday) {
   for (let n = 1; n <= 9; n++) {
     const slot = `D${n}`;
     const standby = n === 9;
-    const ambulance = `AMB-0${n}`;
+    const ambulance = ambulanceForSlot(n);
     const driver = personFor(driverRoster, driverRow, slot);
     const medic = personFor(medicRoster, medicRow, slot);
 
@@ -177,7 +177,7 @@ async function getWorkforceAvailability(today, staffList) {
       const person = cover || (value === "W" ? roster?.slotMap?.[slot] : null);
       if (!person?.staffId) continue;
 
-      const entry = { staffId: person.staffId, name: person.name, role: roleLabel, context: n === 9 ? "Standby" : `AMB-0${n}` };
+      const entry = { staffId: person.staffId, name: person.name, role: roleLabel, context: n === 9 ? "Standby" : ambulanceForSlot(n) };
       if (n === 9) { backup.push(entry); backupIds.add(person.staffId); }
       else { onDuty.push(entry); onDutyIds.add(person.staffId); }
     }
