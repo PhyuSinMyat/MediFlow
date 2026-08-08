@@ -1,4 +1,4 @@
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Shift from "../models/Shift.js";
 import Meta from "../models/Meta.js";
 import Conflict from "../models/Conflict.js";
@@ -39,7 +39,7 @@ export async function runWeeklyScheduleRelease() {
   }
 
   let notified = 0;
-  const allStaff = await Staff.find().lean();
+  const allStaff = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   for (const person of allStaff) {
     if (!person.pattern) continue;
 
@@ -122,7 +122,7 @@ export async function requestWeeklyAvailability() {
   }
 
   let requested = 0;
-  const partTimers = await Staff.find({ employmentType: "part-time" }).lean();
+  const partTimers = await Staff.find({ ...ACTIVE_STAFF_FILTER, employmentType: "part-time" }).lean();
   for (const person of partTimers) {
     if (AVAILABILITY_FLOW_ID) {
       const bounds = availabilityFlowBounds();
@@ -271,7 +271,11 @@ async function upsertConflict(record) {
 
 export async function detectConflicts() {
   const shifts = await Shift.find({ status: "scheduled" }).lean();
-  const staff  = await Staff.find().lean();
+  // Same reasoning as rotaConflictService's Missing Staff scan — a scheduled
+  // (always current/future) shift still pointing at a terminated/archived
+  // staffId is exactly the case this should be catching, not silently
+  // mislabeling.
+  const staff  = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const nameOf = Object.fromEntries(staff.map((s) => [s.id, s.name]));
   const roleOf = Object.fromEntries(staff.map((s) => [s.id, s.role]));
 

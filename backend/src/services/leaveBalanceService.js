@@ -11,7 +11,7 @@
 // for the web form, botService.js for WhatsApp).
 import LeaveRequest from "../models/LeaveRequest.js";
 import LeaveType from "../models/LeaveType.js";
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Roster from "../models/Roster.js";
 import Shift from "../models/Shift.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
@@ -75,7 +75,7 @@ const LOW_BALANCE_THRESHOLD_DAYS = 3;
 // HR-style alerting rather than the Director discovering it only when a
 // request they can't actually grant comes in.
 export async function computeLowBalanceAlerts(year) {
-  const staffList = await Staff.find().lean();
+  const staffList = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const alerts = [];
 
   for (const person of staffList) {
@@ -195,7 +195,7 @@ async function hasConfirmedShift({ staffId, role, date }) {
 // submission entry points, same as the checks above.
 export async function checkHasShiftOnDates({ phone, parsedDates }) {
   const target = normPhone(phone);
-  const staffList = await Staff.find().lean();
+  const staffList = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const person = staffList.find((s) => normPhone(s.phone) === target);
   if (!person) return { allowed: true }; // unidentifiable staff record — not this check's job to reject that
 

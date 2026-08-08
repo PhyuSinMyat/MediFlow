@@ -1,4 +1,4 @@
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import LeaveRequest from "../models/LeaveRequest.js";
 import Conflict from "../models/Conflict.js";
 import Shift from "../models/Shift.js";
@@ -29,7 +29,10 @@ export async function globalSearch(query) {
   const re = new RegExp(escapeRegExp(q), "i");
 
   const [staff, leave, conflicts, shiftAmbulances, conflictAmbulances, broadcastAmbulances, rosters] = await Promise.all([
-    Staff.find({ $or: [{ name: re }, { id: re }, { phone: re }, { role: re }] }).lean(),
+    // Global search's "employees" results are the current directory —
+    // excludes archived/terminated staff, same as the Staff Directory's own
+    // default list view.
+    Staff.find({ ...ACTIVE_STAFF_FILTER, $or: [{ name: re }, { id: re }, { phone: re }, { role: re }] }).lean(),
     LeaveRequest.find({ $or: [{ fullName: re }, { id: re }, { leaveType: re }, { status: re }, { ambulance: re }] }).lean(),
     Conflict.find({ $or: [{ staff: re }, { type: re }, { ambulance: re }, { id: re }] }).lean(),
     Shift.distinct("ambulance"),

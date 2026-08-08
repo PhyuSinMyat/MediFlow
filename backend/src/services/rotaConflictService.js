@@ -18,7 +18,7 @@
 //   • Overtime Breach    — over ROSTER_MAX_WEEKLY_HOURS scheduled in a
 //                           Mon-Sun week, same reasoning
 import Roster from "../models/Roster.js";
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Conflict from "../models/Conflict.js";
 import ConflictHistory from "../models/ConflictHistory.js";
 import { buildLeaveIndex } from "./rotaService.js";
@@ -224,7 +224,12 @@ export async function detectRosterConflicts(year, month) {
   // visible as long as any future day still relies on that empty slot.
   const today = todayLocalStr();
 
-  const staffList = await Staff.find().lean();
+  // ACTIVE_STAFF_FILTER excludes archived and terminated staff — a slot
+  // still pointing at either one is exactly the "no longer exists" case
+  // Missing Staff is meant to catch. `offboarding` is deliberately still
+  // included: they're still working their notice period, so their slot
+  // isn't missing anyone yet.
+  const staffList = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const roleOf = Object.fromEntries(staffList.map((s) => [s.id, s.role]));
   const staffIdSet = new Set(staffList.map((s) => s.id));
   const monthLabel = `${year}-${String(month).padStart(2, "0")}`;

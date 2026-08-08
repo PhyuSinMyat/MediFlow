@@ -1,4 +1,4 @@
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Shift from "../models/Shift.js";
 import LeaveRequest from "../models/LeaveRequest.js";
 import Availability from "../models/Availability.js";
@@ -69,7 +69,10 @@ function normPhone(p) {
 
 export async function findStaffByPhone(phone) {
   const target = normPhone(phone);
-  const all = await Staff.find().lean();
+  // Excludes archived/terminated staff — someone who no longer works here
+  // shouldn't be recognized as staff just because their old phone number
+  // texts in.
+  const all = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   return all.find((s) => normPhone(s.phone) === target) || null;
 }
 

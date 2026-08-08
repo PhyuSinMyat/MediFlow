@@ -5,7 +5,7 @@
 // service already detects, plus 2 slot-completeness checks (an unassigned
 // Driver/Paramedic slot) that gate publishing.
 import Roster from "../models/Roster.js";
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import { buildLeaveIndex } from "./rotaService.js";
 // Shared with rotaConflictService (the Smart Conflict scan) so the two can't
 // answer the same question about the same roster differently — they used to,
@@ -40,7 +40,7 @@ export async function validateRosterForPublish(year, month) {
     };
   }
 
-  const staffList = await Staff.find().lean();
+  const staffList = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const nameOf = Object.fromEntries(staffList.map((s) => [s.id, s.name]));
   const staffIdSet = new Set(staffList.map((s) => s.id));
   const leaveIndex = await buildLeaveIndex(year, month);

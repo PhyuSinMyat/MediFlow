@@ -1,4 +1,4 @@
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Roster from "../models/Roster.js";
 import LeaveRequest from "../models/LeaveRequest.js";
 import Conflict from "../models/Conflict.js";
@@ -235,7 +235,7 @@ export async function summary(req, res) {
   });
 
   const [staffList, leaveRequests, conflicts, rosterStatsByDate] = await Promise.all([
-    Staff.find().lean(),
+    Staff.find(ACTIVE_STAFF_FILTER).lean(),
     LeaveRequest.find().lean(),
     Conflict.find().lean(),
     getRosterStatsForDates(weekDates),

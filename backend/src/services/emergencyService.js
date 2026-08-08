@@ -2,7 +2,7 @@
 // emergencyController so it can also be triggered programmatically (the
 // Understaffed Crew conflict's "Broadcast Shift" resolution action reuses
 // this exact function, not a copy of it).
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Availability from "../models/Availability.js";
 import EmergencyBroadcast from "../models/EmergencyBroadcast.js";
 import { sendText, notifyDirector } from "./whatsappService.js";
@@ -66,7 +66,9 @@ export async function expireStaleOpenBroadcasts() {
 // day" safety check a role-wide broadcast does; it only skips the ROLE
 // filter, not the double-booking one.
 export async function createEmergencyBroadcast({ date, start, end, ambulance, role, staffId, rosterYear, rosterMonth, rosterRole, rosterSlot }) {
-  const allStaff = await Staff.find().lean();
+  // Excludes archived/terminated staff — a departed employee can't be
+  // broadcast to or targeted, whether by role-wide fanout or by staffId.
+  const allStaff = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   let eligible = [];
 
   if (staffId) {
