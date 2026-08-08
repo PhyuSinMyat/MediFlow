@@ -1,6 +1,15 @@
+import { useEffect, useState } from "react";
 import { SCard, Badge, TH, TD, G } from "./legacyUi.jsx";
 import { C, shadow } from "../theme.js";
 import { downloadCsv } from "./leaveUiUtils.js";
+
+// Same page-size options as the Decision History drawer's MUI
+// TablePagination (DecisionHistoryDrawer.jsx) — kept identical for a
+// consistent feel across the app, even though this one is plain client-side
+// paging (hand-rolled, not MUI) over the already-fetched, already-filtered
+// row set rather than a server-paginated fetch.
+const PAGE_SIZE_OPTIONS = [5, 10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = 10;
 
 // Display-only mirror of leaveController.js's PENDING_ATTENTION_HOURS — the
 // backend already computes needsAttention/pendingAgeHours; this is just the
@@ -41,9 +50,37 @@ export default function LeaveRequestTable({
   );
 
   // Only pending, non-archived rows are ever bulk-selectable — approved/
-  // rejected/archived rows have no bulk action to apply.
+  // rejected/archived rows have no bulk action to apply. Deliberately scoped
+  // to the full filtered set, not just the current page, so "Select all
+  // pending" / the bulk approve/reject toolbar in LeaveManagement.jsx acts on
+  // every matching row regardless of which page it's on.
   const selectablePendingIds = filtered.filter((r) => r.status === "pending" && !r.archived).map((r) => r.id);
   const allPendingSelected = selectablePendingIds.length > 0 && selectablePendingIds.every((id) => selectedIds?.has(id));
+
+  // Pagination is local, client-side state over the already-fetched,
+  // already-filtered row set (see PAGE_SIZE_OPTIONS above for why this
+  // mirrors Decision History's page-size choices without being server-side
+  // itself). `page` is deliberately not reset on every `requests` update
+  // (e.g. a live socket refresh) — only on a real search-narrowing — so an
+  // approve/reject elsewhere doesn't yank the Director back to page 1;
+  // instead it's clamped into range on every render via `safePage`.
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  useEffect(() => { setPage(0); }, [search, showArchived]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const rangeStart = filtered.length === 0 ? 0 : safePage * pageSize + 1;
+  const rangeEnd = Math.min(filtered.length, rangeStart + pageSize - 1);
+  const paginated = filtered.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  function pagerBtnStyle(disabled) {
+    return {
+      width: 28, height: 28, borderRadius: 6, background: C.cardDeep, border: `1px solid ${C.border}`,
+      color: disabled ? C.muted : C.text, fontSize: 14, cursor: disabled ? "default" : "pointer",
+      opacity: disabled ? 0.5 : 1, display: "flex", alignItems: "center", justifyContent: "center",
+    };
+  }
 
   return (
     <SCard title="📋 Leave Requests" sub="All submitted leave applications — click a row to open Decision Support" g={G.teal}>
@@ -88,7 +125,7 @@ export default function LeaveRequestTable({
             </tr>
           </thead>
           <tbody>
-            {filtered.map((r) => (
+            {paginated.map((r) => (
               <tr key={r.id} onClick={() => onSelect(r.id)} style={{ cursor: "pointer" }}>
                 <td style={TD} onClick={(e) => e.stopPropagation()}>
                   {r.status === "pending" && !r.archived && (
@@ -146,6 +183,32 @@ export default function LeaveRequestTable({
             ))}
           </tbody>
         </table>
+      )}
+
+      {!loading && filtered.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 16, marginTop: 14, flexWrap: "wrap" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: C.sub }}>
+            <span aria-hidden="true">▤</span> Rows per page:
+            <select
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
+              style={{ background: "#ffffff", border: `1px solid ${C.border}`, borderRadius: 6, padding: "4px 8px", color: C.text, fontSize: 12.5, cursor: "pointer" }}
+            >
+              {PAGE_SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <span style={{ fontSize: 12.5, color: C.sub }}>{rangeStart}–{rangeEnd} of {filtered.length}</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={safePage === 0}
+              style={pagerBtnStyle(safePage === 0)} aria-label="Previous page" title="Previous page"
+            >‹</button>
+            <button
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))} disabled={safePage >= totalPages - 1}
+              style={pagerBtnStyle(safePage >= totalPages - 1)} aria-label="Next page" title="Next page"
+            >›</button>
+          </div>
+        </div>
       )}
     </SCard>
   );
