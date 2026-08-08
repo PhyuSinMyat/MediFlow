@@ -115,6 +115,7 @@ export default function EmployeeDatabase() {
 
       <EmployeeTable
         staffList={filteredStaff} loading={loading} busyId={busyId} hasAnyStaff={staffList.length > 0}
+        filterKey={`${search}|${statusFilter}|${showArchived}`}
         onAdd={openAdd} onEdit={openEdit} onSetPattern={openPattern}
         onDirectStatus={handleDirectStatus} onRequestStatus={handleRequestStatus} onArchive={handleArchive}
       />

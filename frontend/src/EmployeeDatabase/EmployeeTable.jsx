@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, IconButton, Menu, MenuItem, ListItemIcon, ListItemText, Divider } from "@mui/material";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import EditIcon from "@mui/icons-material/Edit";
@@ -111,6 +111,13 @@ function RowActions({ person, busy, onEdit, onSetPattern, onDirectStatus, onRequ
   );
 }
 
+// Same page-size options as LeaveRequestTable.jsx's pagination — kept
+// identical across the app's tables for a consistent feel, even though
+// each is its own plain client-side paging over an already-fetched,
+// already-filtered row set rather than a server-paginated fetch.
+const PAGE_SIZE_OPTIONS = [5, 10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = 10;
+
 function EmptyState({ icon, title, text, onAdd }) {
   return (
     <div style={{ textAlign: "center", padding: "40px 0", color: C.muted }}>
@@ -126,7 +133,33 @@ function EmptyState({ icon, title, text, onAdd }) {
   );
 }
 
-export default function EmployeeTable({ staffList, loading, busyId, hasAnyStaff, onAdd, onEdit, onSetPattern, onDirectStatus, onRequestStatus, onArchive }) {
+export default function EmployeeTable({ staffList, loading, busyId, hasAnyStaff, filterKey, onAdd, onEdit, onSetPattern, onDirectStatus, onRequestStatus, onArchive }) {
+  // Pagination is local, client-side state over the already-filtered
+  // staffList this component receives (search/status-filter/show-archived
+  // are all applied one level up, in EmployeeDatabase.jsx). `filterKey` is a
+  // cheap string EmployeeDatabase derives from those three inputs — when it
+  // changes, that's a real narrowing, so jump back to page 1; a live data
+  // refresh (staffList changing size without filterKey changing) just gets
+  // clamped into range instead, so an action elsewhere doesn't yank the
+  // Director back to page 1 mid-review. Same split as LeaveRequestTable.jsx.
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  useEffect(() => { setPage(0); }, [filterKey]);
+
+  const totalPages = Math.max(1, Math.ceil(staffList.length / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const rangeStart = staffList.length === 0 ? 0 : safePage * pageSize + 1;
+  const rangeEnd = Math.min(staffList.length, rangeStart + pageSize - 1);
+  const paginated = staffList.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  function pagerBtnStyle(disabled) {
+    return {
+      width: 28, height: 28, borderRadius: 6, background: C.cardDeep, border: `1px solid ${C.border}`,
+      color: disabled ? C.muted : C.text, fontSize: 14, cursor: disabled ? "default" : "pointer",
+      opacity: disabled ? 0.5 : 1, display: "flex", alignItems: "center", justifyContent: "center",
+    };
+  }
+
   return (
     <SCard title="Staff Directory" sub="Every active, onboarding, offboarding and terminated employee on record" g={G.blue}>
       <style>{`
@@ -151,8 +184,8 @@ export default function EmployeeTable({ staffList, loading, busyId, hasAnyStaff,
       ) : (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead><tr>{["Employee", "Contact", "Role", "Type", "Status", "Schedule", "Actions"].map((h) => <th key={h} style={TH}>{h}</th>)}</tr></thead>
-          <tbody className="ed-tbody" key={staffList.map((s) => s.id).join(",")}>
-            {staffList.map((s) => {
+          <tbody className="ed-tbody" key={paginated.map((s) => s.id).join(",")}>
+            {paginated.map((s) => {
               const color = identityColorFor(s.name);
               const archived = Boolean(s.deletedAt);
               return (
@@ -196,6 +229,32 @@ export default function EmployeeTable({ staffList, loading, busyId, hasAnyStaff,
             })}
           </tbody>
         </table>
+      )}
+
+      {!loading && staffList.length > 0 && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 16, marginTop: 14, flexWrap: "wrap" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: C.sub }}>
+            <span aria-hidden="true">▤</span> Rows per page:
+            <select
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
+              style={{ background: "#ffffff", border: `1px solid ${C.border}`, borderRadius: 6, padding: "4px 8px", color: C.text, fontSize: 12.5, cursor: "pointer" }}
+            >
+              {PAGE_SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <span style={{ fontSize: 12.5, color: C.sub }}>{rangeStart}–{rangeEnd} of {staffList.length}</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button
+              onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={safePage === 0}
+              style={pagerBtnStyle(safePage === 0)} aria-label="Previous page" title="Previous page"
+            >‹</button>
+            <button
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))} disabled={safePage >= totalPages - 1}
+              style={pagerBtnStyle(safePage >= totalPages - 1)} aria-label="Next page" title="Next page"
+            >›</button>
+          </div>
+        </div>
       )}
     </SCard>
   );
