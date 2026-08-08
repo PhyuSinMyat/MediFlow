@@ -84,6 +84,14 @@ export default function LeaveRequestTable({
 
   return (
     <SCard title="📋 Leave Requests" sub="All submitted leave applications — click a row to open Decision Support" g={G.teal}>
+      <style>{`
+        .lrt-btn-approve:hover { filter: brightness(1.08); box-shadow: 0 2px 6px ${C.green}55; transform: translateY(-1px); }
+        .lrt-btn-approve:active { transform: translateY(0); filter: brightness(0.95); box-shadow: none; }
+        .lrt-btn-coverage:hover { filter: brightness(1.08); box-shadow: 0 2px 6px ${C.teal}55; transform: translateY(-1px); }
+        .lrt-btn-coverage:active { transform: translateY(0); filter: brightness(0.95); box-shadow: none; }
+        .lrt-btn-reject:hover { background: ${C.red}14; text-decoration: underline; }
+        .lrt-btn-delete:hover { background: ${C.red}12; color: ${C.red}; border-color: ${C.red}55; }
+      `}</style>
       <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
         <input
           type="text" placeholder="Search by Ref ID, name, role, ambulance, leave type, dates or status..."
@@ -165,17 +173,33 @@ export default function LeaveRequestTable({
                   {r.archived ? (
                     <span style={{ fontSize: 11, color: C.muted }}>Read-only (archived)</span>
                   ) : (
-                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
+                    // Deliberate hierarchy, not just a row of equally-weighted
+                    // buttons: Approve / Mark Coverage Arranged are the
+                    // primary, most-likely next step at each stage, so they
+                    // get a solid fill. Reject is a real, equally-available
+                    // action but visually secondary (ghost/text-style) so it
+                    // doesn't compete with Approve for attention. Delete is
+                    // destructive and rare, so it's demoted to a small
+                    // icon-only ghost button rather than a labelled button
+                    // the same size as the workflow actions - this also
+                    // stops "Mark Coverage Arranged" from wrapping mid-word:
+                    // buttons stack in a column instead of fighting for the
+                    // same row's width.
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 5, minWidth: 118 }} onClick={(e) => e.stopPropagation()}>
                       {r.status === "pending" && (
                         <>
-                          <button onClick={() => onApprove(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.green + "18", border: `1px solid ${C.green}`, color: C.green, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Approve</button>
-                          <button onClick={() => onReject(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.red + "18", border: `1px solid ${C.red}`, color: C.red, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Reject</button>
+                          <button className="lrt-btn lrt-btn-approve" onClick={() => onApprove(r.id)} style={{ width: "100%", padding: "6px 12px", borderRadius: 6, background: C.green, border: `1px solid ${C.green}`, color: "#ffffff", fontSize: 11, fontWeight: 700, cursor: "pointer", transition: "transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease" }}>✓ Approve</button>
+                          <button className="lrt-btn lrt-btn-reject" onClick={() => onReject(r.id)} style={{ width: "100%", padding: "6px 12px", borderRadius: 6, background: "transparent", border: "none", color: C.red, fontSize: 11, fontWeight: 600, cursor: "pointer", textAlign: "left", transition: "background 0.12s ease" }}>Reject</button>
                         </>
                       )}
                       {r.status === "approved" && r.coverageStatus === "pending" && (
-                        <button onClick={() => onConfirmCoverage(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.teal + "18", border: `1px solid ${C.teal}`, color: C.teal, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Mark Coverage Arranged</button>
+                        <button className="lrt-btn lrt-btn-coverage" onClick={() => onConfirmCoverage(r.id)} style={{ width: "100%", padding: "6px 12px", borderRadius: 6, background: C.teal, border: `1px solid ${C.teal}`, color: "#ffffff", fontSize: 11, fontWeight: 700, cursor: "pointer", transition: "transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease" }}>Mark Coverage Arranged</button>
                       )}
-                      <button onClick={() => onDelete(r.id)} style={{ padding: "5px 12px", borderRadius: 6, background: C.cardDeep, border: `1px solid ${C.border}`, color: C.muted, fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Delete</button>
+                      <button
+                        className="lrt-btn lrt-btn-delete"
+                        onClick={() => onDelete(r.id)} title="Delete" aria-label="Delete"
+                        style={{ width: 26, height: 26, borderRadius: 6, background: "transparent", border: `1px solid ${C.border}`, color: C.muted, fontSize: 12, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", marginTop: 2, transition: "background 0.12s ease, color 0.12s ease, border-color 0.12s ease" }}
+                      >🗑</button>
                     </div>
                   )}
                 </td>
