@@ -80,7 +80,9 @@ function withPendingAge(record) {
 // reason to duplicate that parsing logic in the frontend.
 export async function list(req, res) {
   const filter = req.query?.includeArchived === "true" ? {} : { archived: { $ne: true } };
-  const records = await LeaveRequest.find(filter).lean();
+  // Newest submission first — matches the Director's Leave Requests table,
+  // where the most recent request is what needs attention soonest.
+  const records = await LeaveRequest.find(filter).sort({ submittedAt: -1 }).lean();
   res.json(records.map((r) => withPendingAge({ ...r, parsedDates: parseLeaveDates(r.leaveDates) })));
 }
 
