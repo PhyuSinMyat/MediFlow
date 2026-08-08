@@ -91,12 +91,18 @@ export default function LeaveRequestTable({
         .lrt-btn-coverage:active { transform: translateY(0); filter: brightness(0.95); box-shadow: none; }
         .lrt-btn-reject:hover { background: ${C.red}14; text-decoration: underline; }
         .lrt-btn-delete:hover { background: ${C.red}12; color: ${C.red}; border-color: ${C.red}55; }
+        /* Thin, visible scrollbar for the horizontally-scrolling table wrapper below —
+           without this the only hint that there's more to the right is content
+           getting cut off at the card's edge (overflow: hidden on Card in legacyUi.jsx). */
+        .lrt-scroll { overflow-x: auto; }
+        .lrt-scroll::-webkit-scrollbar { height: 8px; }
+        .lrt-scroll::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 4px; }
       `}</style>
-      <div style={{ display: "flex", gap: 10, marginBottom: 14 }}>
+      <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
         <input
           type="text" placeholder="Search by Ref ID, name, role, ambulance, leave type, dates or status..."
           value={search} onChange={(e) => onSearchChange(e.target.value)}
-          style={{ flex: 1, background: "#ffffff", border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 14px", color: C.text, fontSize: 13, outline: "none", boxSizing: "border-box" }}
+          style={{ flex: "1 1 220px", background: "#ffffff", border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 14px", color: C.text, fontSize: 13, outline: "none", boxSizing: "border-box" }}
         />
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: C.sub, whiteSpace: "nowrap", cursor: "pointer" }}>
           <input type="checkbox" checked={showArchived} onChange={(e) => onToggleArchived(e.target.checked)} />
@@ -117,7 +123,8 @@ export default function LeaveRequestTable({
       ) : filtered.length === 0 ? (
         <div style={{ textAlign: "center", padding: "32px 0", color: C.muted, fontSize: 13 }}>{search ? "No matching requests found." : "No leave requests yet."}</div>
       ) : (
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+        <div className="lrt-scroll">
+        <table style={{ width: "100%", minWidth: 1080, borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
             <tr>
               <th style={TH}>
@@ -207,6 +214,7 @@ export default function LeaveRequestTable({
             ))}
           </tbody>
         </table>
+        </div>
       )}
 
       {!loading && filtered.length > 0 && (
