@@ -1,16 +1,18 @@
-# API Documentation — Leave Type Management & Leave Coverage Status
+# API Documentation — Leave Type Management, Leave Coverage Status & Employee Lifecycle
 
 **Base URL (local):** `http://localhost:3001`
-**Routes:** `backend/src/routes/leaveTypeRoutes.js`, `backend/src/routes/leaveRoutes.js` (the `:id/coverage` route)
-**Controllers:** `backend/src/controllers/leaveTypeController.js`, `backend/src/controllers/leaveController.js` (`confirmCoverage`)
-**Model:** `backend/src/models/LeaveType.js` (new); `backend/src/models/LeaveRequest.js` (`coverageStatus`, `coverageArrangedAt` fields, added)
+**Routes:** `backend/src/routes/leaveTypeRoutes.js`, `backend/src/routes/leaveRoutes.js` (the `:id/coverage` route), `backend/src/routes/staffRoutes.js` (the `:id/status` route + updated `GET`/`DELETE`)
+**Controllers:** `backend/src/controllers/leaveTypeController.js`, `backend/src/controllers/leaveController.js` (`confirmCoverage`), `backend/src/controllers/staffController.js` (`updateStatus` + updated `list`/`create`/`remove`)
+**Model:** `backend/src/models/LeaveType.js` (new); `backend/src/models/LeaveRequest.js` (`coverageStatus`, `coverageArrangedAt` fields, added); `backend/src/models/Staff.js` (`status`, `hireDate`, `endDate`, `statusReason`, `deletedAt` fields, added); `backend/src/models/DecisionLog.js` (`staff_status_changed` added to the `decisionType` enum)
 
-This documents the two features I built end-to-end: the **admin-configurable
-Leave Type Management module** (`/api/leave-types/*`) and the **leave
+This documents the three features I built end-to-end: the **admin-configurable
+Leave Type Management module** (`/api/leave-types/*`), the **leave
 coverage-confirmation endpoint** (`POST /api/leave/:id/coverage`), including
-the `coverageStatus` lifecycle it introduces on `LeaveRequest`. For the rest
-of the platform (auth, staff, shifts, emergency, rota, conflicts, and the
-other `/api/leave/*` endpoints), see `../Bhargavi Venkatesh/api-documentation.md`.
+the `coverageStatus` lifecycle it introduces on `LeaveRequest`, and the
+**Employee Lifecycle (onboarding/offboarding) status** built on top of the
+existing Staff directory (`/api/staff/*`). For the rest of the platform
+(auth, shifts, emergency, rota, conflicts, and the other `/api/leave/*`
+endpoints), see `../Bhargavi Venkatesh/api-documentation.md`.
 
 ## Authentication & Roles
 
@@ -25,6 +27,12 @@ for how tokens are issued. Beyond that:
   `requireRole("director")`. A staff token receives `403`.
 - `POST /api/leave/:id/coverage` — **Operations Director only**, same
   enforcement. A staff token receives `403`.
+- `GET /api/staff` and `GET /api/staff/:id` — no role gate at all (both
+  portals read the directory).
+- `POST /api/staff`, `PUT /api/staff/:id`, `PUT /api/staff/:id/pattern`,
+  `PUT /api/staff/:id/status`, `DELETE /api/staff/:id` — **Operations
+  Director only**, enforced by `requireRole("director")`. A staff token
+  receives `403`.
 
 ---
 
@@ -253,11 +261,113 @@ Also logs a `DecisionLog` entry (`decisionType: "leave_coverage_arranged"`,
 
 ---
 
+## Employee Lifecycle (Staff Onboarding/Offboarding)
+
+Adds a real employment-lifecycle status to `Staff` (previously a record just
+existed or didn't — deleting it was a genuine hard delete). Status is
+independent of `deletedAt`: a terminated employee still shows in the
+directory (with a "Terminated" badge) until someone explicitly archives the
+record — same split `LeaveRequest`/`LeaveType` already use between a status
+field and a soft-delete flag.
+
+### Data model additions — `Staff`
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `status` | enum | `"onboarding"` \| `"active"` \| `"offboarding"` \| `"terminated"`. Default `"active"` (existing records were backfilled to this). New hires created via `POST /api/staff` are set to `"onboarding"` explicitly, overriding the schema default. |
+| `hireDate` | Date | Set server-side to "now" on `POST /api/staff`. Never collected as a form field. |
+| `endDate` | Date | Planned/actual last working day. `null` unless offboarding/terminated. |
+| `statusReason` | String | Why the last status change happened. `null` for direct transitions (Activate/Reactivate) that don't require one. |
+| `deletedAt` | Date | Soft-delete marker — `null` unless archived via `DELETE /api/staff/:id`. |
+
+Deliberately **not** an `"on_leave"` status — that's what the existing
+`LeaveRequest` feature already tracks; a second, competing source of truth
+for the same fact would just create drift between the two.
+
+### `GET /api/staff` (updated)
+Excludes archived (`deletedAt` set) records by default —
+`?includeArchived=true` includes them, same query-param convention as
+`GET /api/leave`.
+
+### `POST /api/staff` (updated)
+Unchanged request shape (`name`, `phone`, `role`, `employmentType`,
+`emergencyContact`). Response now also includes `status: "onboarding"` and
+`hireDate` (both server-set).
+
+### `PUT /api/staff/:id/status` 🔒 director *(new)*
+Moves a staff record's employment status, enforcing which transitions are
+actually legal — a direct API call can't skip straight from `"onboarding"`
+to `"terminated"`, and an archived record can't have its status changed at
+all until restored.
+
+```
+onboarding  -> active | terminated
+active      -> offboarding
+offboarding -> active | terminated
+terminated  -> active                 // reactivation / rehire
+```
+
+**Request:**
+```json
+{ "status": "offboarding", "reason": "Resigned — moving overseas", "endDate": "2026-09-01" }
+```
+`reason` is **required** when `status` is `"offboarding"` or `"terminated"`
+(optional/ignored for the two reactivating transitions). `endDate` is
+optional in both directions — omitted on `"terminated"` defaults to today.
+
+**Response `200`:** the updated staff record.
+
+Also logs a `DecisionLog` entry (`decisionType: "staff_status_changed"`,
+`sourceType: "Staff"`) with `before`/`after` snapshots of `{status, endDate}`
+— same fire-and-forget, `try/catch`-wrapped convention as
+`leaveController.js`'s approve/reject calls.
+
+**Errors:**
+| Status | Body | Cause |
+|--------|------|-------|
+| `403` | `{ "error": "Forbidden" }` | Caller is not the director portal |
+| `404` | `{ "error": "Staff not found" }` | No record with that `id` |
+| `400` | `{ "error": "This staff record is archived — restore it before changing status." }` | Record has `deletedAt` set |
+| `400` | `{ "error": "Cannot move from \"active\" to \"terminated\"." }` | Requested `status` isn't a legal transition from the current one |
+| `400` | `{ "error": "A reason is required for this change." }` | Moving to `offboarding`/`terminated` with no `reason` |
+
+### `DELETE /api/staff/:id` (updated — now a soft delete)
+No longer a hard delete. Sets `deletedAt`; the document is never physically
+removed, so every `Shift`/`Availability`/`User` row still pointing at this
+`staffId` keeps a real (if now-archived) record to resolve against, instead
+of silently dangling.
+
+**Response `200`:** `{ "message": "Staff member archived." }`
+
+**Errors:**
+| Status | Body | Cause |
+|--------|------|-------|
+| `403` | `{ "error": "Forbidden" }` | Caller is not the director portal |
+| `404` | `{ "error": "Staff not found" }` | No non-archived record with that `id` (already archived, or never existed) |
+
+### Cross-cutting: `ACTIVE_STAFF_FILTER`
+A shared Mongoose filter exported from `Staff.js` —
+`{ deletedAt: null, status: { $ne: "terminated" } }` — spread into every
+service that queries `Staff` for scheduling, coverage, recommendations, or
+counts (dashboard summary, emergency broadcasts, the WhatsApp bot's staff
+lookup, replacement-candidate ranking, roster generation, leave-balance
+checks, global search, and more), so a terminated or archived employee
+never gets scheduled, broadcast to, or suggested as a replacement.
+`onboarding`/`offboarding` staff are deliberately still included — they're
+real people the app needs to keep scheduling/counting right up until
+they're actually terminated. Two call sites are a deliberate exception,
+left unfiltered: `conflictController.enrichConflicts` and
+`rotaService.calculateStaffHours` both label **historical** records (past
+conflicts, past-month hours-worked reports), where filtering out a
+since-departed employee would silently blank out real historical data.
+
+---
+
 ## Error Code Summary
 
 | Status | Meaning | When (this feature set) |
 |--------|---------|--------------------------|
-| `400` | Bad Request | Missing/invalid field, duplicate `name`, or an invalid state transition (e.g. confirming coverage twice) |
+| `400` | Bad Request | Missing/invalid field, duplicate `name`, an invalid state transition (e.g. confirming coverage twice, or an illegal staff status move) |
 | `403` | Forbidden | A staff token calling a director-only route |
-| `404` | Not Found | No document exists with the given `id` (or it's soft-deleted) |
+| `404` | Not Found | No document exists with the given `id` (or it's soft-deleted/archived) |
 | `500` | (uncaught) | Not explicitly handled — surfaces as Express's default 500 handler |

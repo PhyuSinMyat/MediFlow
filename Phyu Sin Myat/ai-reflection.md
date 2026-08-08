@@ -58,6 +58,26 @@ Context: When asked to turn the single-select "choose a different shift" dropdow
 > Your reflection:
 
 
+**12. Surfacing a scope-exceeding finding before acting on it (`ai-logs/2026-08-09-employee-database.md`, item 2)**
+Context: While implementing the approved employee-lifecycle plan, AI found 19 *other* places across the backend that queried `Staff.find()` with no filter at all — none of them were in the plan you'd approved. Rather than silently expanding scope (or silently ignoring what it found), AI stopped, explained exactly what it found and why it mattered, and asked how you wanted to handle it before touching any of those 19 files.
+> Your reflection:
+
+
+**13. Catching its own migration script silently connecting to the wrong database**
+Context: After writing a backfill script for the 26 live staff records, AI ran it — and it reported success, but had actually connected to a throwaway in-memory database instead of the real one, because the script didn't load `.env` the way the running server does. AI noticed the discrepancy, diagnosed the exact cause, fixed it, and only reported the backfill as done after re-running it against the real database and verifying the count directly.
+> Your reflection:
+
+
+**14. Reusing the existing Leave Type Management design system instead of inventing a new one for the Employee Database redesign**
+Context: Asked for a "very professional" redesign with no reference mockup supplied. Rather than designing from scratch, AI ran a dedicated pass extracting the exact reusable visual language already proven in Leave Type Management (KPI cards, identity avatars, status pills, kebab menus, tailored confirm dialogs) and rebuilt Employee Database on the identical system, rather than introducing a second, inconsistent design language into the same app.
+> Your reflection:
+
+
+**15. Diagnosing its own leftover test processes as the actual cause of a login failure**
+Context: You reported a "Request failed (500)" logging in. AI could have assumed a code bug and started debugging the login logic. Instead it tested the endpoint directly first (which worked), then checked running processes and found 11 `node.exe` processes — 4 orphaned backend server trees and 2 orphaned frontend ones, all leftovers from AI's own earlier testing in the same session, fighting over the same ports. It inspected each process's actual command line before killing anything (to avoid touching an unrelated Adobe process also named `node.exe`), then cleaned up and confirmed the real cause with a fresh, clean restart.
+> Your reflection:
+
+
 ## Where you rejected or significantly changed an AI suggestion
 
 **1. Ambulance fleet size — kept 12 over AI's recommended 9**
@@ -90,7 +110,12 @@ The first list-page redesign gave "Released" its own KPI count, reading `release
 > Your reflection:
 
 
-**7. (Add your own)** — was there a moment across this session where you looked at what Claude produced and thought "no, that's not what I meant," or asked a clarifying question because the AI's first assumption wasn't right? What did you change, and why?
+**7. Chose the broader scope over AI's own recommended default (`ai-logs/2026-08-09-employee-database.md`, item 2)**
+When AI surfaced the 19 unfiltered `Staff.find()` call sites, it presented two options and marked "fix only the one file already in the approved plan" as its own recommendation — the more conservative, lower-risk choice. You chose the other option instead: exclude terminated/archived staff everywhere, accepting the larger diff across 17 files to get consistent behavior across the whole app rather than a narrowly-scoped fix.
+> Your reflection:
+
+
+**8. (Add your own)** — was there a moment across this session where you looked at what Claude produced and thought "no, that's not what I meant," or asked a clarifying question because the AI's first assumption wasn't right? What did you change, and why?
 > Your reflection:
 
 
