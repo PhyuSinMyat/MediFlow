@@ -7,20 +7,28 @@
 - `leave-catalog-integration.test.js` — live LeaveType catalog as the single source of truth for
   leave-balance entitlement (`leaveBalanceService.js`) and the WhatsApp bot's dynamic leave-type
   step (`botService.js`)
+- `staff-lifecycle.test.js` — employee onboarding/offboarding status transitions and soft-delete
+  behaviour (`staffController.js`)
+- `active-staff-filter.test.js` — the cross-cutting `ACTIVE_STAFF_FILTER` exclusion (terminated/
+  archived staff never scheduled, recognized, or suggested)
 
 ## How to Run
 
 ```bash
 cd backend
-npm run dev          # in a separate terminal — leave-type-api.test.js / leave-coverage-status.test.js are live integration tests
-node --test "tests/Phyu Sin Myat/leave-type-api.test.js" "tests/Phyu Sin Myat/leave-coverage-status.test.js" "tests/Phyu Sin Myat/leave-catalog-integration.test.js"
+npm run dev          # in a separate terminal — leave-type-api.test.js and part of leave-coverage-status.test.js are live integration tests
+node --test "tests/Phyu Sin Myat/leave-type-api.test.js" "tests/Phyu Sin Myat/leave-coverage-status.test.js" "tests/Phyu Sin Myat/leave-catalog-integration.test.js" "tests/Phyu Sin Myat/staff-lifecycle.test.js" "tests/Phyu Sin Myat/active-staff-filter.test.js"
 ```
 
 Uses Node's built-in test runner (`node:test`) — no extra dependencies required.
-All three files are fully self-contained (their own login setup, and `leave-type-api.test.js`
-opens its own direct MongoDB connection for one assertion), so any file can also be run
-completely on its own. `leave-catalog-integration.test.js` does NOT need `npm run dev` running —
-it connects straight to its own throwaway in-memory MongoDB (same convention as
+`leave-type-api.test.js` needs `npm run dev` running the whole time (real login + real HTTP
+calls throughout). `leave-coverage-status.test.js` is a **hybrid**: its
+`validateConfirmCoverage` guard tests are pure logic (no server needed), but its
+`POST /api/leave/:id/coverage` error-path tests do real HTTP calls against the running backend
+— so as a whole file it needs `npm run dev` too, which is why it lives in `test:integration`,
+not `test:unit`, in `package.json`. `leave-catalog-integration.test.js`, `staff-lifecycle.test.js`,
+and `active-staff-filter.test.js` do NOT need `npm run dev` running — all three connect straight
+to their own throwaway in-memory MongoDB (same convention as
 `Bhargavi Venkatesh/leave-impact.test.js`), never the real backend or database.
 
 ---
@@ -88,9 +96,55 @@ actually shows. Runs against a throwaway in-memory MongoDB — no live server ne
 | 16 | Bot rejects an unknown leave type, listing active choices in the error | Regression guard — the old hardcoded whitelist never reflected the real catalog | Error message includes the currently active type names |
 | 17 | Bot rejects a Draft (not-yet-released) type even when typed exactly | The bot must never expose a type before it's released, even by exact name | Validation fails — the type simply isn't in `getActiveLeaveTypes()` |
 
+## `staff-lifecycle.test.js`
+
+Employee lifecycle status (onboarding → active → offboarding → terminated, plus reactivation)
+and the switch from hard delete to soft delete (`deletedAt`) on `staffController.js`. Calls the
+controller functions directly with mock `req`/`res` objects against a throwaway in-memory
+MongoDB — no live server needed, same convention as `leave-catalog-integration.test.js`.
+
+| # | Test Case | What is Being Tested | Expected Outcome |
+|---|-----------|----------------------|-------------------|
+| 1 | New hires default to `status: "onboarding"`, not `"active"` | `create()` sets `status`/`hireDate` on every new record | Response and stored document both show `status: "onboarding"`; `hireDate` is set |
+| 2 | `onboarding` → `active` succeeds with no reason required | Allowed transition, no `reason` needed for this direction | `200`, `status: "active"` |
+| 3 | `active` → `offboarding` succeeds with a reason | Allowed transition; `reason` is required and stored | `200`, `status: "offboarding"`, `statusReason` matches what was sent |
+| 4 | `offboarding` → `terminated` succeeds with a reason and sets `endDate` | Allowed transition; termination stamps an end date | `200`, `status: "terminated"`, `endDate` is set |
+| 5 | `offboarding` → `active` (cancel offboarding) clears `endDate` | Reactivating clears any previously-planned end date | `200`, `status: "active"`, `endDate: null` |
+| 6 | `terminated` → `active` (rehire) succeeds | Terminated is not a dead end — a rehire is a valid transition | `200`, `status: "active"` |
+| 7 | Rejects `active` → `terminated` directly | Must go through `offboarding` first — enforced by `ALLOWED_TRANSITIONS` | `400`, error matches `/Cannot move from/`; stored status unchanged |
+| 8 | Rejects moving to `offboarding` without a reason | `reason` is required for this direction | `400`, error matches `/reason/i` |
+| 9 | Rejects moving to `terminated` without a reason | Same requirement, other direction | `400`, error matches `/reason/i` |
+| 10 | Rejects any status change on an already-archived record | `deletedAt` being set blocks further status changes | `400`, error matches `/archived/i` |
+| 11 | 404s for a non-existent staff id | Unknown `:id` on `PUT /api/staff/:id/status` | `404` |
+| 12 | Writes a `staff_status_changed` `DecisionLog` entry on a successful transition | Every status change is audited, same convention as leave approve/reject | A matching `DecisionLog` row exists with the right `sourceType`/`sourceId`/`affectedEmployee`/`reason` |
+| 13 | `remove()` sets `deletedAt` instead of removing the document | Soft delete, not hard delete — mirrors `LeaveRequest`/`LeaveType` | `200`; the document still exists afterward with `deletedAt` set |
+| 14 | 404s deleting an already-archived record again | `remove()` only matches non-archived records | `404` |
+| 15 | `list()` excludes archived records by default | Same `?includeArchived=true` convention as `leaveController.list` | Archived staff id is absent from the default response |
+| 16 | `list()` includes archived records when `includeArchived=true` | Opt-in visibility for archived records | Both active and archived staff ids are present |
+
+## `active-staff-filter.test.js`
+
+The cross-cutting effect of `ACTIVE_STAFF_FILTER` (`backend/src/models/Staff.js`) — spread into
+17 services this session (dashboard, recommendations, the WhatsApp bot, roster generation, leave
+balance, search, and more) so a terminated or archived employee is never scheduled, broadcast to,
+or suggested as a replacement. `staff-lifecycle.test.js` covers the status state machine itself;
+this file covers the filter's real effect on operational code paths. Runs against a throwaway
+in-memory MongoDB — no live server needed.
+
+| # | Test Case | What is Being Tested | Expected Outcome |
+|---|-----------|----------------------|-------------------|
+| 1 | `ACTIVE_STAFF_FILTER` excludes terminated staff | The filter shape itself | Only the active record is returned |
+| 2 | `ACTIVE_STAFF_FILTER` excludes archived (`deletedAt` set) staff, regardless of status | Archiving excludes independently of status | Only the non-archived record is returned |
+| 3 | `ACTIVE_STAFF_FILTER` includes onboarding and offboarding staff | Only `terminated`/archived are excluded, not every non-`active` status | Both onboarding and offboarding records are returned; terminated is not |
+| 4 | `botService.findStaffByPhone` does not recognize a terminated employee | WhatsApp bot staff lookup respects the filter | Returns `null` |
+| 5 | `botService.findStaffByPhone` does not recognize an archived employee | Same lookup, archived case | Returns `null` |
+| 6 | `botService.findStaffByPhone` still recognizes an active employee | No false-negative on the happy path | Returns the matching record |
+| 7 | `recommendationService.rankCandidates` never suggests a terminated employee | Replacement-candidate pool respects the filter | Terminated staff id is absent from the results |
+| 8 | `recommendationService.rankCandidates` returns no candidates when the only staff of that role is terminated | Full-exclusion edge case | `[]` |
+
 ---
 
 ## Result
 
-All 35 tests pass — verified against the live backend + a throwaway in-memory MongoDB
-(`node --test`), most recently: `tests 35, pass 35, fail 0`.
+All 59 tests pass — verified against the live backend + a throwaway in-memory MongoDB
+(`node --test`), most recently: `tests 59, pass 59, fail 0`.
