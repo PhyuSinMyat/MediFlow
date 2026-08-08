@@ -11,7 +11,7 @@ const decisionLogSchema = new mongoose.Schema({
     type: String, required: true, index: true,
     enum: [
       "leave_approved", "leave_rejected", "leave_coverage_arranged", "replacement_assigned", "conflict_resolved",
-      "schedule_published", "schedule_optimised", "manual_shift_swap", "emergency_assignment",
+      "schedule_published", "schedule_optimised", "manual_shift_swap", "emergency_assignment", "staff_status_changed",
     ],
   },
   decidedBy:        { type: String, default: "" }, // director email/name, staff name, or "System"
@@ -25,7 +25,7 @@ const decisionLogSchema = new mongoose.Schema({
   status:           { type: String, default: "" }, // real outcome label, e.g. "Approved", "Resolved", "Published"
   before:           { type: mongoose.Schema.Types.Mixed, default: null },
   after:            { type: mongoose.Schema.Types.Mixed, default: null },
-  sourceType:       { type: String, default: "" }, // LeaveRequest | Conflict | Roster | EmergencyBroadcast
+  sourceType:       { type: String, default: "" }, // LeaveRequest | Conflict | Roster | EmergencyBroadcast | Availability | Staff
   sourceId:         { type: String, default: "" },
 });
 
