@@ -27,6 +27,11 @@ erDiagram
         string  emergencyContact   "optional, default empty"
         object  pattern            "recurring weekly template, nullable"
         string  employmentType     "full-time | part-time, indexed"
+        string  status             "onboarding | active | offboarding | terminated, indexed"
+        date    hireDate           "server-set on creation"
+        date    endDate            "planned/actual last working day, nullable"
+        string  statusReason       "why the last status change happened, nullable"
+        date    deletedAt          "soft delete, indexed — independent of status"
     }
 
     SHIFT {

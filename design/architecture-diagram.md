@@ -21,7 +21,7 @@ graph TD
         BOT["WhatsApp Bot Handler\n(leave applications, availability,\nschedule delivery,\nemergency broadcasts)"]
         ROTA["Rota Engine\n(auto-generation, cell/slot edits,\nConstraint Validation Engine,\nweekend rest-day policy)"]
         CONF["Conflict Detection &\nResolution Engine\n(Shift + Roster scanners,\nSmart Recommendations,\nenterprise resolution workflow,\nSLA/priority/root-cause insight)"]
-        IO["Socket.IO\n(live push:\nconflicts:updated,\nemergency:updated)"]
+        IO["Socket.IO\n(live push:\nconflicts:updated, emergency:updated,\nleave:updated, schedule:updated,\navailability:updated)"]
     end
 
     subgraph AI["External AI"]
