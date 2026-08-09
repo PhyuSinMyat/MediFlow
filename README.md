@@ -23,15 +23,11 @@ The top 5 features from this part of the system that matter most to EFAR as a bu
 
 | Student | Student ID | Responsibilities |
 |---------|-----------|-----------------|
+| Bhargavi Venkatesh | *(update)* | Full-stack build: Paramedic/Driver self-service portal, Operations Director dashboard shell, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MC document storage/verification, Conflict Detection & enterprise resolution workflows, MongoDB data layer, authentication, testing, deployment configuration |
+| Phyu Sin Myat | 253024C | Operations Director dashboard sections (KPI cards, Schedule Health & Utilisation, Today's Ambulance Coverage, Smart Conflict Alerts, Workforce Availability Board); Leave Type Management (admin-configurable leave catalog); Leave Coverage Status tracking; Staff Leave Management; Employee Database — onboarding/offboarding lifecycle, soft delete, and its professional redesign |
+| Abdul Malik Shafiya Sulthana | *(update)* | Auto-Scheduler / Monthly Schedule (rota) feature: real staff identity on sign-in (removing hardcoded mock data), single sign-in flow, combined Driver + Paramedic monthly calendar view for the Operations Director, rota generation logic, full 9-per-role seed data with idempotent top-up seeding, and live-roster slot-map migration |
 
-| Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MC document storage/verification, Conflict Detection & enterprise resolution workflows, MongoDB data layer, authentication, testing, deployment configuration |
-| Phyu Sin Myat | *(update)* | Operations Director dashboard: KPI cards, Schedule Health & Utilisation, Today's Ambulance Coverage, Smart Conflict Alerts, and Workforce Availability Board sections |
-| Abdul Malik Shafiya Sulthana | *(update)* | Auto-Scheduler / Monthly Schedule (rota) feature — frontend and rota generation logic |
-
-*(Student IDs above are placeholders — please fill in Phyu's and Shafiya's actual IDs; I only had commit history to go on, not the class roster.)*
-
-| Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal, Operations Director dashboard, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MongoDB data layer, authentication, testing, deployment configuration |
-| Abdul Malik Shafiya Sulthana | _____ | Auto-scheduler and rota system: real staff identity on sign-in (removing hardcoded mock data), single sign-in flow, combined Driver + Paramedic monthly calendar view for the Operations Director, full 9-per-role seed data with idempotent top-up seeding, and live-roster slot-map migration |
+*(Student IDs above still need Bhargavi's and Shafiya's actual IDs filled in — I only had commit history and this session's own repo path to go on, not the class roster. 253024C is confirmed from this session's own git/account context.)*
 
 
 ## How to Run Locally
@@ -63,7 +59,8 @@ npm run dev
 ```
 
 Server starts on **http://localhost:3001**. On first run against an empty
-database, it seeds 4 default staff and 2 demo login accounts:
+database, it seeds 22 default staff (Paramedics, Drivers, an EMT, and a few
+part-time Drivers) and 2 demo login accounts:
 
 | Email | Password | Portal |
 |-------|----------|--------|
@@ -120,7 +117,7 @@ See [`deployment.md`](deployment.md) for the full variable reference.
 ## Project Structure
 
 ```
-efar_final/
+fsa-assignment/
 ├── .agents/                         # Agent configuration
 │
 ├── design/                          # System design documentation
@@ -128,23 +125,35 @@ efar_final/
 │   ├── architecture.md
 │   ├── architecture-diagram.md
 │   ├── er-diagram.md
-│   └── Bhargavi Venkatesh/          # Design docs
-│       ├── use-cases.md
-│       ├── api-documentation.md
-│       └── database-schema.md
+│   ├── Bhargavi Venkatesh/          # Design docs — leave/conflict workflow, both portals
+│   ├── Phyu Sin Myat/               # Design docs — Leave Type Mgmt, Leave Coverage, Employee Lifecycle
+│   │   └── use-cases.md / api-documentation.md / database-schema.md
+│   └── Abdul Malik Shafiya Sulthana/ # Design docs — Auto-Scheduler / Monthly Schedule
 │
 ├── Bhargavi Venkatesh/
-│   ├── ai-logs/claude/              # AI usage logs, one file per session
-│   └── ai-reflection.md             # Reflection on AI's role in this project
+│   ├── ai-logs/                      # AI usage logs (.jsonl), one file per session
+│   └── ai-reflection.md              # Reflection on AI's role in this project
+│
+├── Phyu Sin Myat/
+│   ├── ai-logs/                      # AI usage logs (.jsonl), one file per session
+│   └── ai-reflection.md              # Reflection on AI's role in this project
 │
 ├── Abdul Malik Shafiya Sulthana/
-│   ├── ai log/                      # AI usage logs, one file per session
-│   └── ai-relection.md              # Reflection on AI's role in this project
+│   ├── ai log/                       # AI usage logs, one file per session
+│   └── ai-relection.md               # Reflection on AI's role in this project
+│                                      # (folder/file names above are this student's own —
+│                                      #  kept as-is rather than renamed unilaterally)
 │
 ├── frontend/                        # React + Vite application
-│   ├── src/                         # App source code (App.jsx, http.js)
-│   ├── tests/Bhargavi Venkatesh/    # Frontend tests
-│   ├── dist/                        # Production build output
+│   ├── src/
+│   │   ├── App.jsx, http.js, theme.js, toast.js   # Shell, API client, shared styling
+│   │   └── AvailabilityManagement/ ConflictCenter/ DecisionHistory/
+│   │       EmployeeDatabase/ GlobalSearch/ LeaveManagement/
+│   │       LeaveTypeManagement/ MonthlySchedule/ StaffDashboard/
+│   │       StaffLeave/                            # One folder per feature area
+│   ├── tests/                       # Bhargavi Venkatesh/, Phyu Sin Myat/,
+│   │                                 #   Abdul Malik Shafiya Sulthana/
+│   ├── dist/                        # Production build output (git-ignored, not committed)
 │   ├── package.json
 │   └── .env.example
 │
@@ -154,17 +163,21 @@ efar_final/
 │   │   ├── db.js                    # MongoDB connection
 │   │   ├── migrate.js               # One-off data.json → MongoDB migration
 │   │   ├── config/                  # env.js — environment config loader
-│   │   ├── controllers/             # Request handlers (auth, rota, leave,
-│   │   │                            #   shift, schedule, emergency, staff,
-│   │   │                            #   conflict, webhook, health, debug)
+│   │   ├── controllers/             # Request handlers (auth, rota, leave, leaveType,
+│   │   │                            #   shift, schedule, availability, emergency, staff,
+│   │   │                            #   conflict, dashboard, decision, search, session,
+│   │   │                            #   webhook, health, debug)
 │   │   ├── routes/                  # Express route definitions + index.js
-│   │   ├── services/                # Business logic (rota, rota-AI, schedule,
-│   │   │                            #   bot, whatsapp, realtime, holidays)
+│   │   ├── services/                # Business logic (rota, schedule, bot, whatsapp,
+│   │   │                            #   realtime, holidays, leave balance, recommendation,
+│   │   │                            #   conflict resolution, decision log, and more)
 │   │   ├── middleware/              # auth, authorize, validate
-│   │   ├── models/                  # Mongoose schemas (11 collections)
+│   │   ├── models/                  # Mongoose schemas (15 collections)
 │   │   └── data/                    # seed.js + holidays.json
+│   ├── scripts/                     # One-off migration/backfill scripts (run once, kept for reference)
 │   ├── utils/                       # rota CSV, leave-date, and rota helpers
-│   ├── tests/Bhargavi Venkatesh/    # Backend tests
+│   ├── tests/                       # Bhargavi Venkatesh/, Phyu Sin Myat/,
+│   │                                 #   Abdul Malik Shafiya Sulthana/
 │   ├── package.json
 │   └── .env.example
 │
