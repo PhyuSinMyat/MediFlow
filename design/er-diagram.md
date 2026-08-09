@@ -27,6 +27,11 @@ erDiagram
         string  emergencyContact   "optional, default empty"
         object  pattern            "recurring weekly template, nullable"
         string  employmentType     "full-time | part-time, indexed"
+        string  status             "onboarding | active | offboarding | terminated, indexed"
+        date    hireDate           "server-set on creation"
+        date    endDate            "planned/actual last working day, nullable"
+        string  statusReason       "why the last status change happened, nullable"
+        date    deletedAt          "soft delete, indexed — independent of status"
     }
 
     SHIFT {
@@ -162,7 +167,7 @@ erDiagram
         string  status             "real outcome label, e.g. Approved | Resolved"
         object  before
         object  after
-        string  sourceType         "polymorphic soft link -> LeaveRequest | Conflict | Roster | EmergencyBroadcast"
+        string  sourceType         "polymorphic soft link -> LeaveRequest | Conflict | Roster | EmergencyBroadcast | Availability | Staff"
         string  sourceId
     }
 
@@ -212,11 +217,27 @@ erDiagram
 
 `LEAVE_TYPE` is deliberately **not** linked to `LEAVE_REQUEST` — a `LeaveRequest.leaveType` is a plain string snapshot of the type's name at submission time, never a live reference back to `LEAVE_TYPE.id`, so a type later renamed or deleted doesn't retroactively change any existing request (see `LeaveType.js`'s own header comment).
 
-`DECISION_LOG.sourceType`/`sourceId` is a polymorphic soft link (not drawn as a relationship line above, since Mermaid ER diagrams can't express "FK into one of four different collections depending on a sibling field") — it points into whichever of `LEAVE_REQUEST`, `CONFLICT`, `ROSTER`, or `EMERGENCY_BROADCAST` the `sourceType` string names.
+`DECISION_LOG.sourceType`/`sourceId` is a polymorphic soft link (not drawn as a relationship line above, since Mermaid ER diagrams can't express "FK into one of six different collections depending on a sibling field") — it points into whichever of `LEAVE_REQUEST`, `CONFLICT`, `ROSTER`, `EMERGENCY_BROADCAST`, `AVAILABILITY`, or `STAFF` the `sourceType` string names.
 
 ## Export Instructions
 
+`er-diagram.png` in this folder is exported from the Mermaid source above —
+regenerate it after any change to that source, via either:
+
+**Mermaid CLI** (what generated the current PNG):
+```bash
+npx -y @mermaid-js/mermaid-cli -i er-diagram.mmd -o er-diagram.png -b white --scale 4 -w 2400
+```
+(copy the Mermaid source above into `er-diagram.mmd` first, minus the ` ```mermaid ` fences)
+
+`--scale 4 -w 2400` matters, not just cosmetic: with 15 entities on one
+diagram, mermaid-cli's default render comes out around 1568px wide —
+legible zoomed out, but blurry/illegible the moment you zoom into a single
+entity (this is exactly the bug that shipped once already — don't drop
+back to the default scale when regenerating).
+
+**Or manually:**
 1. Open [https://mermaid.live](https://mermaid.live)
 2. Paste the Mermaid source above into the editor
-3. Click **Export → PNG**
+3. Click **Export → PNG** (mermaid.live's own export is high-resolution by default, unlike the CLI's default)
 4. Save the file as `er-diagram.png` in this folder (`design/`)
