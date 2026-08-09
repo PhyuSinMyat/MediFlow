@@ -131,21 +131,31 @@ backend/src/
 | ngrok | Exposes the local Express server as a public HTTPS endpoint for Meta webhook verification during development |
 | Socket.IO | Real-time push from backend to the Director's dashboard — a `conflicts:updated`/`emergency:updated` event fires on every relevant change so the Conflict table and Emergency Replacement list update live without polling |
 | MongoDB Atlas | Cloud-hosted database (see Data Layer below) |
-| OpenRouter | Optional GenAI provider for `POST /api/rota/query-ai` — see below |
-| Cloudinary | Object storage for uploaded MC documents (see `mediaService.js`) |
+| OpenRouter | GenAI provider for `POST /api/rota/query-ai`, MC verification, and availability-document reading — see below |
+| Cloudinary | Object storage for uploaded MC and availability documents (see `mediaService.js`) |
 
 ## Generative AI Services
 
-**Integrated into the running application:** `POST /api/rota/query-ai`
-(`backend/src/services/rotaAiService.js`) sends a generated month's roster
-data to an LLM via OpenRouter's OpenAI-compatible REST endpoint and answers a
-free-text question about it (e.g. "who's working the most nights?"). Requires
-`OPENROUTER_API_KEY`; the endpoint returns an explicit error if it isn't set,
-rather than silently failing. `mcVerificationService.js` also uses AI-assisted
-checks on uploaded medical certificates (see "Automated MC Verification" in
-`Bhargavi Venkatesh/use-cases.md`). An earlier version of this document
-claimed no GenAI was integrated — that was true only of an earlier snapshot
-of the codebase.
+**Integrated into the running application, three separate uses, all via
+OpenRouter's OpenAI-compatible REST endpoint (`OPENROUTER_API_KEY`):**
+
+1. `POST /api/rota/query-ai` (`backend/src/services/rotaAiService.js`) sends
+   a generated month's roster data to an LLM and answers a free-text
+   question about it (e.g. "who's working the most nights?"). Returns an
+   explicit error if `OPENROUTER_API_KEY` isn't set, rather than silently
+   failing.
+2. `mcVerificationService.js` runs AI-assisted checks on uploaded medical
+   certificates (see "Automated MC Verification" in
+   `Bhargavi Venkatesh/use-cases.md`).
+3. `availabilityVerificationService.js` reads an uploaded photo/PDF of a
+   part-timer's availability (a handwritten note, a marked calendar, a
+   screenshot) via an OpenRouter vision model and infers which days they're
+   available — never blocks submission; any failure (missing key, network
+   error, unreadable image) falls back to asking the person to type the
+   days instead, rather than silently dropping the record.
+
+An earlier version of this document claimed no GenAI was integrated — that
+was true only of an earlier snapshot of the codebase.
 
 Separately, AI (Claude Code) was used during development itself — see
 `Bhargavi Venkatesh/ai-logs/` for session logs and `ai-reflection.md` for the
@@ -164,9 +174,13 @@ the actual, running database is MongoDB.
 the uploaded MC photo/PDF from Meta's Graph API and uploads it to Cloudinary,
 storing the resulting URL in `LeaveRequest.mcDocument`. If that upload fails
 (e.g. Cloudinary misconfigured, network error), the record falls back to a
-placeholder string rather than blocking the leave application entirely. An
-earlier version of this document described this as unimplemented — that gap
-has since been closed.
+placeholder string rather than blocking the leave application entirely. The
+same Cloudinary integration also stores availability-submission documents
+(photos/PDFs a part-timer uploads instead of typing their available days —
+see `availabilityVerificationService.js` above), converting PDF pages to
+JPGs first (`cloudinaryPdfPageAsJpg`) so the vision model can read them. An
+earlier version of this document described Cloudinary as unimplemented —
+that gap has since been closed.
 
 ## Authentication & Authorization
 
@@ -198,7 +212,7 @@ role-based authorization (`backend/src/middleware/authorize.js`):
 | Frontend | Render (web service) | Runs a small Node wrapper (`frontend/serve.mjs`) serving the built `dist/` via `serve` — a Web Service rather than a static site, so it can resolve Render's dynamically-assigned `$PORT` portably (a plain static site config couldn't) |
 | Backend | Render (web service) | Runs the Node/Express + Socket.IO server |
 | Database | MongoDB Atlas | Free-tier cluster |
-| File Storage | Cloudinary | MC document uploads (see Data Layer above) |
+| File Storage | Cloudinary | MC and availability document uploads (see Data Layer above) |
 
 Both services deploy together from a single Render Blueprint
 (`render.yaml` at the repo root) — see [`../deployment.md`](../deployment.md)

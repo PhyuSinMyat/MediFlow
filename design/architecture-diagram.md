@@ -25,12 +25,12 @@ graph TD
     end
 
     subgraph AI["External AI"]
-        LLM["OpenRouter\n(rota AI query,\nMC verification)"]
+        LLM["OpenRouter\n(rota AI query,\nMC verification,\navailability-document reading)"]
     end
 
     subgraph Data["Data Layer"]
         DB[("MongoDB Atlas\nusers, staff, shifts, leaverequests,\nleavetypes, availabilities,\nemergencybroadcasts, rosters,\nconflicts, conflicthistories,\ndecisionlogs, holidays,\nsessions, sessionhistories, metas")]
-        FS[("Cloudinary\nMC document uploads")]
+        FS[("Cloudinary\nMC + availability document uploads")]
     end
 
     subgraph Meta["Meta Platform"]
@@ -48,7 +48,7 @@ graph TD
     SVC --> BOT
     SVC --> DB
     SVC -->|"optional, if\nOPENROUTER_API_KEY set"| LLM
-    BOT -->|"MC document upload"| FS
+    BOT -->|"MC + availability\ndocument upload"| FS
     ROTA --> DB
     CONF --> DB
     CT --> IO
@@ -60,6 +60,16 @@ graph TD
 
 ## Export Instructions
 
+`architecture-diagram.png` in this folder is exported from the Mermaid
+source above — regenerate it after any change to that source, via either:
+
+**Mermaid CLI** (what generated the current PNG):
+```bash
+npx -y @mermaid-js/mermaid-cli -i architecture-diagram.mmd -o architecture-diagram.png -b white --scale 2
+```
+(copy the Mermaid source above into `architecture-diagram.mmd` first, minus the ` ```mermaid ` fences)
+
+**Or manually:**
 1. Open [https://mermaid.live](https://mermaid.live)
 2. Paste the Mermaid source above into the editor
 3. Click **Export → PNG**
