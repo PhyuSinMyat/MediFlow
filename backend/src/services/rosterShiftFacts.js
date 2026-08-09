@@ -41,8 +41,18 @@ export const FLEET_SLOTS = 9;
 export const STANDBY_SLOT = "D9";
 export const SLOT_KEYS = Array.from({ length: FLEET_SLOTS }, (_, i) => "D" + (i + 1));
 
+// The one shift window every rostered day uses. Frozen so a caller can't
+// mutate the shared object out from under the next one — shiftForDate hands
+// the same reference to everybody rather than allocating per call.
+export const ROSTER_SHIFT = Object.freeze({ start: "08:00", end: "18:00" });
+
+// `dateStr` is deliberately unused: there is no shift-type rotation, so every
+// working day resolves to the same window. It stays in the signature because
+// it is the seam a future rotation (or per-holiday hours) would hang off, and
+// every call site already passes the date it means. Anything that needs the
+// window MUST come through here rather than re-typing the literal.
 export function shiftForDate(dateStr) {
-  return { start: "08:00", end: "18:00" };
+  return ROSTER_SHIFT;
 }
 
 // Slot n (D1..D9) crews ambulance AMB-0n. Driver D3 + Paramedic D3 are the

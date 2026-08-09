@@ -1205,6 +1205,19 @@ const CELL_STYLES = {
 };
 const CELL_CYCLE = ["W","","PH","L"];
 
+/* Client mirror of the backend's rosterShiftFacts.js fleet facts. The slot
+   count was a bare 9 written out in every loop in this file, and the
+   ambulance id was built by concatenating onto a literal "AMB-0" — which
+   silently produces "AMB-010" the day the fleet grows past nine. Zero-padded
+   here for the same reason the backend does it. Output is identical for the
+   current fleet of 9, so nothing on screen changes today. */
+const FLEET_SLOTS = 9;
+const SLOT_KEYS = Array.from({ length: FLEET_SLOTS }, (_, i) => "D" + (i + 1));
+const STANDBY_SLOT = "D" + FLEET_SLOTS; // no fixed Driver/Paramedic pairing
+const ambulanceForSlot = (n) => `AMB-${String(n).padStart(2, "0")}`;
+const ambulanceShortLabel = (n) => `A${n}`;
+const slotNumOfClient = (slotKey) => Number(String(slotKey).slice(1));
+
 function DirectorMonthlyTab({ goToConflicts }) {
   const now = new Date();
   const [year,setYear]   = useState(now.getFullYear());
@@ -1494,12 +1507,12 @@ function DirectorMonthlyTab({ goToConflicts }) {
     const roleTables = ["Driver","Paramedic"].map(r=>{
       const rt = rotas[r];
       if (!rt) return `<h3>${r}s — no schedule generated</h3>`;
-      const head = Array.from({length:9},(_,i)=>{
-        const s="D"+(i+1), label=(r==="Paramedic"?"P":"D")+(i+1);
-        return `<th>${label}${i===8?" ·SB":""}<div class="nm">${esc(rt.slotMap?.[s]?.name||"—")}</div></th>`;
+      const head = SLOT_KEYS.map((s,i)=>{
+        const label=(r==="Paramedic"?"P":"D")+(i+1);
+        return `<th>${label}${s===STANDBY_SLOT?" ·SB":""}<div class="nm">${esc(rt.slotMap?.[s]?.name||"—")}</div></th>`;
       }).join("");
       const body = rt.roster.map(row=>{
-        const cells = Array.from({length:9},(_,i)=>{ const [txt,cls]=CELL[row["D"+(i+1)]||""]||CELL[""]; return `<td class="${cls}">${txt}</td>`; }).join("");
+        const cells = SLOT_KEYS.map(s=>{ const [txt,cls]=CELL[row[s]||""]||CELL[""]; return `<td class="${cls}">${txt}</td>`; }).join("");
         const wknd = (row.day==="Sat"||row.day==="Sun") ? " class='wknd'" : "";
         return `<tr${wknd}><td class="date">${row.date.slice(8)} ${row.day}</td>${cells}</tr>`;
       }).join("");
@@ -1531,7 +1544,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
     w.document.write(html); w.document.close();
   }
 
-  const slots = Array.from({length:9},(_,i)=>"D"+(i+1));
+  const slots = SLOT_KEYS;
   // Slots are stored internally as D1–D9 for both roles, but the grid labels
   // them per role: Drivers show D1…D9, Paramedics show P1…P9.
   const slotLabel = (s) => (role === "Paramedic" ? "P" : "D") + s.slice(1);
@@ -1586,9 +1599,9 @@ function DirectorMonthlyTab({ goToConflicts }) {
   // crew instead of going unstaffed.
   function crewsFor(dateStr) {
     const crews = [], onLeave = [];
-    for (let n=1;n<=9;n++){
+    for (let n=1;n<=FLEET_SLOTS;n++){
       const slot = "D"+n;
-      const entry = { amb:`AMB-0${n}`, slot, standby:n===9 };
+      const entry = { amb:ambulanceForSlot(n), slot, standby:slot===STANDBY_SLOT };
       let working = false;
       const stillOpenMissingRole = openUnderstaffedMissingRole[`${dateStr}|${slot}`];
       for (const r of ["Driver","Paramedic"]) {
@@ -1648,10 +1661,10 @@ function DirectorMonthlyTab({ goToConflicts }) {
     const snapByDate = {}; (snap.roster||[]).forEach(row => { snapByDate[row.date] = row; });
     for (const row of (r.roster||[])) {
       const old = snapByDate[row.date]; if (!old) continue;
-      for (let n=1;n<=9;n++){ const k="D"+n; if ((row[k]||"") !== (old[k]||"")) cellChanges.push({ date:row.date, slot:k, from:old[k]||"", to:row[k]||"" }); }
+      for (const k of SLOT_KEYS){ if ((row[k]||"") !== (old[k]||"")) cellChanges.push({ date:row.date, slot:k, from:old[k]||"", to:row[k]||"" }); }
     }
-    for (let n=1;n<=9;n++){
-      const k="D"+n; const a=snap.slotMap?.[k]?.name||"", b=r.slotMap?.[k]?.name||"";
+    for (const k of SLOT_KEYS){
+      const a=snap.slotMap?.[k]?.name||"", b=r.slotMap?.[k]?.name||"";
       if (a !== b) slotChanges.push({ slot:k, from:a||"(unassigned)", to:b||"(unassigned)" });
     }
     return { cellChanges, slotChanges };
@@ -1827,7 +1840,7 @@ function DirectorMonthlyTab({ goToConflicts }) {
                         {crews.length===0 && <div style={{ fontSize:9.5,color:C.muted }}>No crews rostered</div>}
                         {crews.map(c=>(
                           <div key={c.amb} style={{ display:"flex",gap:4,alignItems:"baseline",whiteSpace:"nowrap",overflow:"hidden",lineHeight:1.55 }}>
-                            <span style={{ fontSize:8.5,fontWeight:800,color:C.text,flexShrink:0 }}>{c.amb.replace("AMB-0","A")}</span>
+                            <span style={{ fontSize:8.5,fontWeight:800,color:C.text,flexShrink:0 }}>{ambulanceShortLabel(slotNumOfClient(c.slot))}</span>
                             <span style={{ fontSize:8.5,fontWeight:600,color:C.indigo,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Driver||"—"}{c.DriverExtra&&<span style={{color:C.orange}}> +{c.DriverExtra}</span>}</span>
                             <span style={{ fontSize:8.5,fontWeight:600,color:C.teal,overflow:"hidden",textOverflow:"ellipsis" }}>{c.Paramedic||"—"}{c.ParamedicExtra&&<span style={{color:C.orange}}> +{c.ParamedicExtra}</span>}</span>
                           </div>
