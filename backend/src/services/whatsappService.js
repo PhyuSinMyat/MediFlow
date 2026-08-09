@@ -66,6 +66,7 @@ export async function sendFlowMessage(to, { screen, data, bodyText, cta }) {
               flow_message_version: "3",
               flow_token: to,
               flow_id: AVAILABILITY_FLOW_ID,
+              mode: "DRAFT",
               flow_cta: cta,
               flow_action: "navigate",
               flow_action_payload: { screen, data },
@@ -106,3 +107,4 @@ export async function sendTemplate(to, templateName, params) {
     console.error("❌ sendTemplate error:", err.message);
   }
 }
+
