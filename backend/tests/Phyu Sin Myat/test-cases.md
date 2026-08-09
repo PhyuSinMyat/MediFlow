@@ -11,18 +11,21 @@
   behaviour (`staffController.js`)
 - `active-staff-filter.test.js` — the cross-cutting `ACTIVE_STAFF_FILTER` exclusion (terminated/
   archived staff never scheduled, recognized, or suggested)
+- `staff-status-api.test.js` — `PUT /api/staff/:id/status`'s shape-validation layer
+  (`validateBody(statusFields)` in `staffRoutes.js`), hit over real HTTP — the one part of this
+  endpoint `staff-lifecycle.test.js` can't reach, since that file calls the controller directly
 
 ## How to Run
 
 ```bash
 cd backend
-npm run dev          # in a separate terminal — leave-type-api.test.js and part of leave-coverage-status.test.js are live integration tests
-node --test "tests/Phyu Sin Myat/leave-type-api.test.js" "tests/Phyu Sin Myat/leave-coverage-status.test.js" "tests/Phyu Sin Myat/leave-catalog-integration.test.js" "tests/Phyu Sin Myat/staff-lifecycle.test.js" "tests/Phyu Sin Myat/active-staff-filter.test.js"
+npm run dev          # in a separate terminal — leave-type-api.test.js, staff-status-api.test.js, and part of leave-coverage-status.test.js are live integration tests
+node --test "tests/Phyu Sin Myat/leave-type-api.test.js" "tests/Phyu Sin Myat/leave-coverage-status.test.js" "tests/Phyu Sin Myat/leave-catalog-integration.test.js" "tests/Phyu Sin Myat/staff-lifecycle.test.js" "tests/Phyu Sin Myat/active-staff-filter.test.js" "tests/Phyu Sin Myat/staff-status-api.test.js"
 ```
 
 Uses Node's built-in test runner (`node:test`) — no extra dependencies required.
-`leave-type-api.test.js` needs `npm run dev` running the whole time (real login + real HTTP
-calls throughout). `leave-coverage-status.test.js` is a **hybrid**: its
+`leave-type-api.test.js` and `staff-status-api.test.js` both need `npm run dev` running the whole
+time (real login + real HTTP calls throughout). `leave-coverage-status.test.js` is a **hybrid**: its
 `validateConfirmCoverage` guard tests are pure logic (no server needed), but its
 `POST /api/leave/:id/coverage` error-path tests do real HTTP calls against the running backend
 — so as a whole file it needs `npm run dev` too, which is why it lives in `test:integration`,
@@ -142,9 +145,24 @@ in-memory MongoDB — no live server needed.
 | 7 | `recommendationService.rankCandidates` never suggests a terminated employee | Replacement-candidate pool respects the filter | Terminated staff id is absent from the results |
 | 8 | `recommendationService.rankCandidates` returns no candidates when the only staff of that role is terminated | Full-exclusion edge case | `[]` |
 
+## `staff-status-api.test.js`
+
+Real-HTTP integration coverage for `PUT /api/staff/:id/status`'s shape-validation layer —
+the `validateBody(statusFields)` middleware in `staffRoutes.js`, which runs *before* the
+controller and therefore before `staff-lifecycle.test.js`'s direct-controller-call tests can
+ever reach it. Self-contained: creates its own throwaway staff fixture via `POST /api/staff`
+and deletes it afterward. Needs `npm run dev` running against a real MongoDB connection.
+
+| # | Test Case | What is Being Tested | Expected Outcome |
+|---|-----------|----------------------|-------------------|
+| 1 | Rejects a missing `status` field | Required-field shape validation, before any transition/reason logic runs | `400`, error matches `/status is required/i` |
+| 2 | Rejects a `status` value outside the enum | Enum shape validation (`onboarding`/`active`/`offboarding`/`terminated` only) | `400`, error matches `/one of/i` |
+| 3 | Staff cannot call this endpoint at all | Role gate (`requireRole("director")`) runs before shape validation | `403` |
+| 4 | A well-formed request still succeeds | Sanity check — the fixture and the happy path both still work | `200`, `status: "active"` |
+
 ---
 
 ## Result
 
-All 59 tests pass — verified against the live backend + a throwaway in-memory MongoDB
-(`node --test`), most recently: `tests 59, pass 59, fail 0`.
+All 63 tests pass — verified against the live backend + a throwaway in-memory MongoDB
+(`node --test`), most recently: `tests 63, pass 63, fail 0`.

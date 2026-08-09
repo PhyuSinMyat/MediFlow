@@ -326,10 +326,14 @@ Also logs a `DecisionLog` entry (`decisionType: "staff_status_changed"`,
 | Status | Body | Cause |
 |--------|------|-------|
 | `403` | `{ "error": "Forbidden" }` | Caller is not the director portal |
+| `400` | `{ "error": "status is required" }` | Shape validation (`validateBody(statusFields)` in `staffRoutes.js`) — runs before the controller ever sees the request, so this and the row below never reach the transition/reason logic at all |
+| `400` | `{ "error": "status must be one of: onboarding, active, offboarding, terminated" }` | `status` is present but not a valid enum value — same shape-validation layer as above |
 | `404` | `{ "error": "Staff not found" }` | No record with that `id` |
 | `400` | `{ "error": "This staff record is archived — restore it before changing status." }` | Record has `deletedAt` set |
 | `400` | `{ "error": "Cannot move from \"active\" to \"terminated\"." }` | Requested `status` isn't a legal transition from the current one |
 | `400` | `{ "error": "A reason is required for this change." }` | Moving to `offboarding`/`terminated` with no `reason` |
+
+Covered end-to-end by `backend/tests/Phyu Sin Myat/staff-status-api.test.js` (hits the real HTTP route, so the shape-validation rows above are proven, not just read off `staffRoutes.js`) — the business-rule rows are covered separately by `staff-lifecycle.test.js`, which calls the controller directly.
 
 ### `DELETE /api/staff/:id` (updated — now a soft delete)
 No longer a hard delete. Sets `deletedAt`; the document is never physically

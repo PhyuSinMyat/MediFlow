@@ -1,16 +1,37 @@
-﻿import { useState, useEffect, useRef, Fragment } from "react";
+﻿import { useState, useEffect, useRef, Fragment, Suspense, lazy } from "react";
 import { io } from "socket.io-client";
 import http, { BASE } from "./http.js";
 import { showToast } from "./toast.js";
-import LeaveManagement from "./LeaveManagement/LeaveManagement.jsx";
-import AvailabilityManagement from "./AvailabilityManagement/AvailabilityManagement.jsx";
-import LeaveTypeManagement from "./LeaveTypeManagement/LeaveTypeManagement.jsx";
-import EmployeeDatabase from "./EmployeeDatabase/EmployeeDatabase.jsx";
-import ConflictCenter from "./ConflictCenter/ConflictCenter.jsx";
-import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
 import ScheduleValidationDialog from "./MonthlySchedule/ScheduleValidationDialog.jsx";
-import StaffLeaveTab from "./StaffLeave/StaffLeaveTab.jsx";
-import PaDashboardTab from "./StaffDashboard/PaDashboardTab.jsx";
+import GlobalSearch from "./GlobalSearch/GlobalSearch.jsx";
+
+// Code-split every tab-level feature module — these are the actual bundle-
+// size contributors (each pulls in the shared MUI dependency into what would
+// otherwise be one single ~900KB main chunk). A tab is only ever visited
+// after the sidebar/tab-bar has already rendered, so a brief per-tab loading
+// state on first visit is a fair trade for not downloading every other tab's
+// code (and MUI) before the app is even usable. GlobalSearch stays a normal
+// import above — it's always mounted in the topbar, not tab-gated, so
+// lazy-loading it would only add a loading flicker with no real savings.
+const LeaveManagement = lazy(() => import("./LeaveManagement/LeaveManagement.jsx"));
+const AvailabilityManagement = lazy(() => import("./AvailabilityManagement/AvailabilityManagement.jsx"));
+const LeaveTypeManagement = lazy(() => import("./LeaveTypeManagement/LeaveTypeManagement.jsx"));
+const EmployeeDatabase = lazy(() => import("./EmployeeDatabase/EmployeeDatabase.jsx"));
+const ConflictCenter = lazy(() => import("./ConflictCenter/ConflictCenter.jsx"));
+const StaffLeaveTab = lazy(() => import("./StaffLeave/StaffLeaveTab.jsx"));
+const PaDashboardTab = lazy(() => import("./StaffDashboard/PaDashboardTab.jsx"));
+
+// Shared fallback for every Suspense boundary below — plain, on-brand, and
+// intentionally boring: it's only ever visible for the split-second a tab's
+// chunk takes to download on first visit (near-instant on any real
+// connection, cached after that), not a real loading state worth animating.
+function TabLoadingFallback() {
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "80px 0", color: "#9ca3af", fontSize: 13 }}>
+      Loading…
+    </div>
+  );
+}
 
 // Single shared socket instance. In local dev BASE is empty, so this connects
 // to the page's own origin, which the Vite dev-server proxy (see
@@ -2317,7 +2338,7 @@ function DashboardShell({ user, onLogout }) {
             )}
           </div>
           <div style={{ fontSize:12.5,color:C.muted,marginBottom:24 }}>{subs[tab]}</div>
-          {content[tab]}
+          <Suspense fallback={<TabLoadingFallback />}>{content[tab]}</Suspense>
         </div>
       </div>
     </div>
@@ -2879,7 +2900,7 @@ function ParamedicShell({ user, onLogout }) {
         <div style={{ flex:1,overflowY:"auto",padding:"28px 32px",background:C.bg }}>
           <div style={{ fontSize:24,fontWeight:800,color:C.text,marginBottom:4 }}>{titles[tab]}</div>
           <div style={{ fontSize:12.5,color:C.muted,marginBottom:24 }}>{subs[tab]}</div>
-          {renderContent()}
+          <Suspense fallback={<TabLoadingFallback />}>{renderContent()}</Suspense>
         </div>
       </div>
     </div>

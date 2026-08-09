@@ -258,7 +258,7 @@ Three actors appear below:
 3. The employee immediately re-enters `ACTIVE_STAFF_FILTER`'s scope — schedulable, countable, broadcast-eligible, bot-recognized again.
 
 **Edge Cases:**
-- Attempting this on an `onboarding` record → not offered by the UI (onboarding's only forward actions are Activate/Terminate), and would 400 if called directly (`onboarding` has no `"active"`... actually it does: `onboarding -> active` is legal too, so this succeeds — same as UC-EMP02, just a different starting label for the same action).
+- Called on an `onboarding` record: `onboarding -> active` is also a legal transition (see `ALLOWED_TRANSITIONS`), so this succeeds — it's the same underlying transition as UC-EMP02, just reached from a "Reactivate" action label instead of "Activate" when the UI happens to offer both on the same record.
 - Attempting this on an archived record → `400`, `"This staff record is archived — restore it before changing status."`.
 - A staff-portal token attempting this → `403`.
 

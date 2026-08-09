@@ -207,16 +207,16 @@ describe('Staff CRUD (full cycle, self-cleaning)', () => {
     assert.equal(body.role, 'Driver')
   })
 
-  it('deletes the staff member', async () => {
+  it('archives the staff member (soft delete, not a hard delete)', async () => {
     const { status, body } = await api(`/api/staff/${createdId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${directorToken}` },
     })
     assert.equal(status, 200)
-    assert.match(body.message, /deleted/i)
+    assert.match(body.message, /archived/i)
   })
 
-  it('404s reading the now-deleted staff member', async () => {
+  it('404s reading the now-archived staff member', async () => {
     const { status } = await api(`/api/staff/${createdId}`, { headers: { Authorization: `Bearer ${directorToken}` } })
     assert.equal(status, 404)
   })

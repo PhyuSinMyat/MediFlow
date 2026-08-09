@@ -39,7 +39,11 @@ export async function list(req, res) {
 }
 
 export async function getOne(req, res) {
-  const person = await Staff.findOne({ id: req.params.id }).lean();
+  // Excludes archived records, same convention as leaveTypeController.getOne
+  // (soft-deleted rows are hidden from single-record reads too, not just the
+  // list) — a real gap surfaced by Bhargavi Venkatesh's own auth-and-api
+  // test still expecting the pre-soft-delete 404 behavior after removal.
+  const person = await Staff.findOne({ id: req.params.id, deletedAt: null }).lean();
   if (!person) return res.status(404).json({ error: "Staff not found" });
   res.json(person);
 }
