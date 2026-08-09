@@ -4,8 +4,8 @@
 
 | Layer | Service | Public URL |
 |-------|---------|------------|
-| Frontend | Render (static site) | *(update once deployed — see steps below)* |
-| Backend | Render (web service) | *(update once deployed — see steps below)* |
+| Frontend | Render (static site) | https://efar-frontend.onrender.com |
+| Backend | Render (web service) | https://efar-backend-latest.onrender.com |
 | Database | MongoDB Atlas | *(connection string only — no public URL)* |
 | File Storage | *(not implemented)* | See `design/architecture.md`'s "Known gap" note — leave-request MC uploads are not persisted anywhere yet |
 
@@ -119,6 +119,14 @@ Copy `backend/.env.example` → `backend/.env` and fill in real values.
 | `CLIENT_URL` | Allowed frontend origin(s) for CORS — comma-separate for multiple | `http://localhost:5173,https://efar-frontend.onrender.com` |
 | `MONGODB_URI` | MongoDB Atlas connection string | `mongodb+srv://user:pass@cluster.mongodb.net/efar` |
 | `JWT_SECRET` | Secret key for signing login JWTs | *(random 32+ byte hex string)* |
+| `AVAILABILITY_FLOW_MODE` | Optional — set to `draft` while testing an unpublished Flow in Meta's Flow Builder; leave unset (defaults to published/live behavior) once the Flow is published | `draft` |
+| `FLOW_PRIVATE_KEY` | RSA private key (PKCS8 PEM) matching the public key uploaded to Meta for the Flow above — see `scripts/generate-flow-keys.js` | *(from Meta Developer Console → WhatsApp → Flows)* |
+| `FLOW_PRIVATE_KEY_PASSPHRASE` | Only needed if that key was generated with a passphrase | *(from Meta Developer Console → WhatsApp → Flows)* |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary account identifier, used to store uploaded MC (medical certificate) photos. Leave unset to skip real storage (falls back to a placeholder string) | *(from cloudinary.com dashboard)* |
+| `CLOUDINARY_API_KEY` | Cloudinary API key | *(from cloudinary.com dashboard)* |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret | *(from cloudinary.com dashboard)* |
+| `OPENROUTER_API_KEY` | Powers the Auto-Scheduler's "Ask AI" feature and the MC upload sanity-check. Leave unset to skip both | *(from openrouter.ai dashboard)* |
+| `MC_VERIFICATION_MODEL` | Vision-capable OpenRouter model used to sanity-check MC photo uploads | `nvidia/nemotron-nano-12b-v2-vl:free` |
 
 > **Never commit actual secret values.** `backend/.env` and `frontend/.env` are
 > both gitignored — only the `.env.example` templates are committed.
