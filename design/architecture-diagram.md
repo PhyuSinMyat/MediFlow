@@ -9,8 +9,8 @@ graph TD
         W["WhatsApp\n(Paramedic / Driver / EMT)"]
     end
 
-    subgraph FE["Frontend — Render (web service)"]
-        R["React App (Vite build)\nserved by a Node wrapper (serve.mjs)\nJWT stored client-side, attached\nto every API request"]
+    subgraph FE["Frontend — Vercel"]
+        R["React App (Vite build)\nJWT stored client-side, attached\nto every API request"]
     end
 
     subgraph BE["Backend — Render (web service)"]

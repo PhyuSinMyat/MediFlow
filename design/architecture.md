@@ -209,14 +209,15 @@ role-based authorization (`backend/src/middleware/authorize.js`):
 
 | Layer | Service | Notes |
 |-------|---------|-------|
-| Frontend | Render (web service) | Runs a small Node wrapper (`frontend/serve.mjs`) serving the built `dist/` via `serve` — a Web Service rather than a static site, so it can resolve Render's dynamically-assigned `$PORT` portably (a plain static site config couldn't) |
+| Frontend | Vercel | Auto-detected Vite build (`npm run build`, serves `dist/`) — moved from an earlier Render web-service setup (`frontend/serve.mjs`, kept in the repo and in `render.yaml` but currently unused) |
 | Backend | Render (web service) | Runs the Node/Express + Socket.IO server |
 | Database | MongoDB Atlas | Free-tier cluster |
 | File Storage | Cloudinary | MC and availability document uploads (see Data Layer above) |
 
-Both services deploy together from a single Render Blueprint
-(`render.yaml` at the repo root) — see [`../deployment.md`](../deployment.md)
-for the full setup steps and required environment variables.
+The backend deploys from a Render Blueprint (`render.yaml` at the repo
+root); the frontend deploys separately from Vercel — see
+[`../deployment.md`](../deployment.md) for the full setup steps and
+required environment variables for both.
 
 See [`../deployment.md`](../deployment.md) for the exact setup steps, public
 URLs (once live), and required environment variables.
