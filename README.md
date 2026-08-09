@@ -1,5 +1,7 @@
 # EFAR — Emergency First Aid Response Workforce System
 
+**Live demo:** [https://fsa-project-99yf.vercel.app/](https://fsa-project-99yf.vercel.app/) (frontend, Vercel) — backend API at [https://efar-backend-latest.onrender.com](https://efar-backend-latest.onrender.com) (Render). Demo logins: `director@efar.com.sg` / `director123` (Operations Director), `kumar.raj@efar.com.sg` / `paramedic123` (Paramedic/Driver portal). Full cloud services list in [`deployment.md`](deployment.md).
+
 ## Problem
 
 EFAR is a Singapore-based private ambulance provider. Shift scheduling, leave management, and conflict resolution were previously handled informally through WhatsApp and spreadsheets. This project replaces that with:
@@ -144,8 +146,9 @@ npm run test:selenium   # from the repo root
 
 ## Deploying to the cloud
 
-See [`deployment.md`](deployment.md) for the full Render (frontend + backend)
-+ MongoDB Atlas setup, using the `render.yaml` Blueprint already in this repo.
+See [`deployment.md`](deployment.md) for the full setup: Vercel (frontend) +
+Render (backend, via the `render.yaml` Blueprint already in this repo) +
+MongoDB Atlas + Cloudinary.
 
 ## Environment Variables
 
@@ -224,7 +227,7 @@ fsa-assignment/
 │   ├── package.json
 │   └── .env.example
 │
-├── render.yaml                      # Render Blueprint (frontend + backend)
+├── render.yaml                      # Render Blueprint (backend; also defines an unused frontend service from before the move to Vercel)
 ├── deployment.md
 └── README.md
 ```

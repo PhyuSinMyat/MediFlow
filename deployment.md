@@ -7,14 +7,16 @@
 | Frontend | Vercel  | https://fsa-project-99yf.vercel.app/ |
 | Backend | Render (web service) | https://efar-backend-latest.onrender.com |
 | Database | MongoDB Atlas | *(connection string only — no public URL)* |
-| File Storage | *(not implemented)* | See `design/architecture.md`'s "Known gap" note — leave-request MC uploads are not persisted anywhere yet |
+| File Storage | Cloudinary | *(connection via API key — no public URL)* — stores both MC and availability-submission documents (see `design/architecture.md`) |
 
 > This replaces an earlier version of this doc that referenced Neon
-> (PostgreSQL) and Cloudinary — neither was ever implemented. The actual
-> database is MongoDB Atlas (see `backend/src/db.js`). It also replaces an
-> even earlier Vercel-for-frontend setup — both frontend and backend now
-> deploy from a single Render Blueprint (`render.yaml` at the repo root),
-> so there's only one dashboard to manage.
+> (PostgreSQL) — never implemented; the actual database is MongoDB Atlas
+> (see `backend/src/db.js`). Cloudinary, once also listed as unimplemented,
+> is now live (see the File Storage row above). Frontend hosting has since
+> moved from Render to Vercel; the backend stays on Render, deployed via the
+> `render.yaml` Blueprint below (which still also defines an `efar-frontend`
+> Render service from before the Vercel move — currently unused, kept in
+> case frontend hosting moves back).
 
 ---
 
@@ -32,17 +34,18 @@
 
 ---
 
-## Deploying both frontend and backend (Render Blueprint)
+## Deploying the backend (Render Blueprint)
 
-A `render.yaml` Blueprint at the repo root defines both services — Render
-reads it automatically when you connect the repo as a Blueprint.
+A `render.yaml` Blueprint at the repo root defines the backend service —
+Render reads it automatically when you connect the repo as a Blueprint.
+(`render.yaml` also still defines an `efar-frontend` Render service from
+before the move to Vercel below — leave it alone unless frontend hosting
+moves back to Render.)
 
 1. Push this repo to GitHub/GitLab (already done — see the repo's own remotes).
-2. In the [Render dashboard](https://dashboard.render.com), click **New → Blueprint** and connect the repo. Render auto-detects `render.yaml` at the root and shows two services to create: `efar-backend` (web service) and `efar-frontend` (static site).
-3. Click **Apply** — Render provisions both. `efar-backend` runs `npm install` then `npm start` on the `PORT` it assigns automatically. `efar-frontend` runs `npm install && npm run build` and serves the `dist` folder, with a SPA rewrite (`/*` → `/index.html`) already configured.
-4. Both services declare their secrets as required-but-unset, so Render will prompt for them (or set them afterward under each service's **Environment** tab):
-
-   **`efar-backend`:**
+2. In the [Render dashboard](https://dashboard.render.com), click **New → Blueprint** and connect the repo. Render auto-detects `render.yaml` at the root.
+3. Click **Apply** on `efar-backend` — Render runs `npm install` then `npm start` on the `PORT` it assigns automatically.
+4. The service declares its secrets as required-but-unset, so Render will prompt for them (or set them afterward under the service's **Environment** tab):
 
    | Variable | Value |
    |----------|-------|
@@ -55,17 +58,24 @@ reads it automatically when you connect the repo as a Blueprint.
    | `AVAILABILITY_FLOW_ID` | WhatsApp Flow ID for the part-time "Set Availability" calendar picker (see below) |
    | `FLOW_PRIVATE_KEY` | RSA private key for the Flow above — generate with `node scripts/generate-flow-keys.js` (see below) |
    | `FLOW_PRIVATE_KEY_PASSPHRASE` | Only needed if that key was generated with a passphrase |
-   | `CLIENT_URL` | The `efar-frontend` URL once it's deployed (step 5) — comma-separate if you add more origins |
+   | `CLIENT_URL` | The deployed frontend URL (Vercel — see below) — comma-separate if you add more origins |
 
-   **`efar-frontend`:**
+5. Point Meta's WhatsApp webhook at `https://efar-backend-latest.onrender.com/webhook` with the same `VERIFY_TOKEN`.
+
+## Deploying the frontend (Vercel)
+
+1. Push this repo to GitHub/GitLab (same repo as the backend).
+2. In the [Vercel dashboard](https://vercel.com/new), import the repo and set the project's **Root Directory** to `frontend`.
+3. Vercel auto-detects the Vite framework preset (`npm install` / `npm run build`, output directory `dist`).
+4. Set the one required environment variable under the project's **Environment Variables**:
 
    | Variable | Value |
    |----------|-------|
-   | `VITE_API_BASE_URL` | The `efar-backend` URL, e.g. `https://efar-backend.onrender.com` |
+   | `VITE_API_BASE_URL` | The backend URL, e.g. `https://efar-backend-latest.onrender.com` |
 
-5. This is chicken-and-egg on the first deploy — each service's URL isn't known until it's deployed once. Deploy `efar-backend` first, copy its URL into `efar-frontend`'s `VITE_API_BASE_URL`, deploy `efar-frontend`, then copy *that* URL into `efar-backend`'s `CLIENT_URL` and trigger a manual redeploy of the backend (env var changes don't auto-redeploy a web service). `VITE_API_BASE_URL` is baked in at build time, so any later change to it also needs a redeploy (not just a restart) of `efar-frontend`.
-6. Update the table above and `design/architecture.md` with both final URLs.
-7. Point Meta's WhatsApp webhook at `https://efar-backend.onrender.com/webhook` with the same `VERIFY_TOKEN`.
+5. `VITE_API_BASE_URL` is baked in at build time, so any later change to it needs a **redeploy**, not just a restart.
+6. Once deployed, copy the Vercel URL into the backend's `CLIENT_URL` (previous section) and trigger a manual redeploy of the backend (env var changes don't auto-redeploy a Render web service) — otherwise the backend's CORS check rejects the frontend's requests.
+7. Update the table above and `design/architecture.md` with the final URL.
 
 ---
 
@@ -102,7 +112,7 @@ Copy `frontend/.env.example` → `frontend/.env` and fill in real values.
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `VITE_API_BASE_URL` | Base URL of the deployed backend. Leave empty for local dev — Vite's dev-server proxy (`frontend/vite.config.js`) forwards `/api` and `/webhook` to `localhost:3001` automatically. | `https://efar-backend.onrender.com` |
+| `VITE_API_BASE_URL` | Base URL of the deployed backend. Leave empty for local dev — Vite's dev-server proxy (`frontend/vite.config.js`) forwards `/api` and `/webhook` to `localhost:3001` automatically. | `https://efar-backend-latest.onrender.com` |
 
 ### Backend (`backend/.env`)
 
@@ -116,7 +126,7 @@ Copy `backend/.env.example` → `backend/.env` and fill in real values.
 | `PHONE_NUMBER_ID` | Phone number ID from Meta Developer Console | *(numeric string)* |
 | `DIRECTOR_PHONE` | WhatsApp number that receives emergency/no-show alerts | `6512345678` |
 | `AVAILABILITY_FLOW_ID` | Published WhatsApp Flow ID for the part-time "Set Availability" calendar picker — see `backend/src/data/availabilityFlow.json`. Leave unset to disable the *availability* bot command. | *(from Meta Developer Console → WhatsApp → Flows)* |
-| `CLIENT_URL` | Allowed frontend origin(s) for CORS — comma-separate for multiple | `http://localhost:5173,https://efar-frontend.onrender.com` |
+| `CLIENT_URL` | Allowed frontend origin(s) for CORS — comma-separate for multiple | `http://localhost:5173,https://fsa-project-99yf.vercel.app` |
 | `MONGODB_URI` | MongoDB Atlas connection string | `mongodb+srv://user:pass@cluster.mongodb.net/efar` |
 | `JWT_SECRET` | Secret key for signing login JWTs | *(random 32+ byte hex string)* |
 | `AVAILABILITY_FLOW_MODE` | Optional — set to `draft` while testing an unpublished Flow in Meta's Flow Builder; leave unset (defaults to published/live behavior) once the Flow is published | `draft` |
