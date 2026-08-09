@@ -4,7 +4,7 @@
 
 | Layer | Service | Public URL |
 |-------|---------|------------|
-| Frontend | Render (static site) | https://efar-frontend.onrender.com |
+| Frontend | Vercel  | https://fsa-project-99yf.vercel.app/ |
 | Backend | Render (web service) | https://efar-backend-latest.onrender.com |
 | Database | MongoDB Atlas | *(connection string only — no public URL)* |
 | File Storage | *(not implemented)* | See `design/architecture.md`'s "Known gap" note — leave-request MC uploads are not persisted anywhere yet |
