@@ -65,12 +65,17 @@ source above — regenerate it after any change to that source, via either:
 
 **Mermaid CLI** (what generated the current PNG):
 ```bash
-npx -y @mermaid-js/mermaid-cli -i architecture-diagram.mmd -o architecture-diagram.png -b white --scale 2
+npx -y @mermaid-js/mermaid-cli -i architecture-diagram.mmd -o architecture-diagram.png -b white --scale 4 -w 2400
 ```
 (copy the Mermaid source above into `architecture-diagram.mmd` first, minus the ` ```mermaid ` fences)
+
+`--scale 4 -w 2400` matters, not just cosmetic: mermaid-cli's default render for a
+diagram this size comes out around 1568px wide — legible zoomed out, but
+blurry/illegible the moment you zoom into a single node. Don't drop back to
+the default scale when regenerating.
 
 **Or manually:**
 1. Open [https://mermaid.live](https://mermaid.live)
 2. Paste the Mermaid source above into the editor
-3. Click **Export → PNG**
+3. Click **Export → PNG** (mermaid.live's own export is high-resolution by default, unlike the CLI's default)
 4. Save the file as `architecture-diagram.png` in this folder (`design/`)
