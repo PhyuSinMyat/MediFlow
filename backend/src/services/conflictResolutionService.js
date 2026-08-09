@@ -22,7 +22,7 @@ import Roster from "../models/Roster.js";
 import Staff from "../models/Staff.js";
 import {
   calculateFullSummary, buildLeaveIndex, buildOpenConflictBlocklist, findCoverForLeave, ambulanceForSlot,
-  reassignRosterSlotDay,
+  reassignRosterSlotDay, shiftForDate,
 } from "./rotaService.js";
 import { rankCandidates } from "./recommendationService.js";
 import { createEmergencyBroadcast } from "./emergencyService.js";
@@ -357,7 +357,7 @@ async function resolveUnderstaffedCrew(conflict, action, staffId) {
   if (!doc || !row) throw new Error("That schedule row no longer exists.");
 
   if (action === "broadcast_shift") {
-    const { start, end } = { start: "08:00", end: "18:00" }; // the standard shift window; director can refine on the shift itself
+    const { start, end } = shiftForDate(meta.date); // the standard shift window; director can refine on the shift itself
     const result = await createEmergencyBroadcast({
       date: meta.date, start, end, ambulance: ambulanceForSlot(Number(meta.slot.slice(1))), role: missingRole,
       // Lets handleEmergencyAccept write the winner straight into this exact
