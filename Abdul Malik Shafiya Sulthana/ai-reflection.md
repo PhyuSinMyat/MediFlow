@@ -26,6 +26,23 @@ every server start — so existing edited records are never overwritten and
 re-runs insert nothing.
 > Your reflection: At first I only wanted the missing staff records to be added, but AI suggested making the seeding process idempotent. After understanding why, I realised it was a better solution because the server can be restarted multiple times without creating duplicate records or overwriting any manual edits that were already made. This made the application more reliable without changing the existing data.
 
+**4. Automatic public holidays (2026-08-02 features, item 7)**
+Context: You asked to stop writing public holidays down by hand and to make
+them DB-backed. AI added a `Holiday` model and `ensureYearHolidays`, which
+fetches Singapore holidays from the Nager.Date API on first use, caches them
+in MongoDB, and falls back to a bundled `holidays.json` when offline — the
+cache and the offline fallback weren't part of what you asked for.
+> Your reflection:
+
+**5. Publish vs. "Scan for Conflicts" (2026-08-02 UX, item 2)**
+Context: Publishing reported an error while the conflict scan said none were
+found. AI traced it to a scope mismatch, not a bug in either check: the
+validator examined *all* dates while the scan only flags future, actionable
+days — so the weekend crew's 60-hour week, already in the past, blocked
+publishing without appearing in the scan. It aligned the validator to the
+scan's future-only scope and flagged the 60-hour week as by design.
+> Your reflection:
+
 ---
 
 ## Where you rejected or significantly changed an AI suggestion
@@ -46,6 +63,25 @@ in the DB or weren't in scope — even though they're visible in the UI.
 You referred to an account that didn't exist; AI used the real
 `kumar.raj@efar.com.sg` instead of failing or inventing one.
 > Your reflection: I think AI made the right decision by correcting the obvious typo. It recognised what I intended instead of failing because of a small spelling mistake. For clear typing errors like this, I prefer AI to correct them automatically because it keeps the workflow smooth.
+
+**4. The rest-day picker (2026-08-02 features, items 1, 5, 6, 10)**
+Context: The only feature AI didn't get right first time. It began with a
+model holding separate "before" and "after" the weekend offsets (item 1).
+You rejected that as too complex and asked for plain checkboxes, so AI
+simplified it (item 5 — the only turn in the logs marked *edited* rather
+than *accepted*). You rejected that too, because the simplification broke
+the original Friday-before + Monday-after default, and made AI restore it
+(item 6). You then redirected it again into a visual 12-day strip with
+Saturday and Sunday pinned as work days and the rest clickable (item 10).
+> Your reflection:I learned that AI suggestions may not always match the original requirements. I rejected the first two versions because they were either too complex or changed the original Friday-before and Monday-after default. I preferred the final visual 12-day strip because it was clearer and allowed me to keep Saturday and Sunday as fixed work days while selecting the other rest days.
+
+**5. Choosing a subset of AI's UX upgrades (2026-08-02 UX, item 1)**
+Context: You asked AI to suggest scheduling upgrades that could be done
+without breaking anything. It proposed a menu; you picked the calendar
+health dots, sticky grid, draft-vs-published diff, print/PDF and workload
+board. AI built only that subset, and declined two of its own suggestions —
+hover-highlight and a full week view — as too risky.
+> Your reflection: I learned that not every AI suggestion needs to be implemented. I selected the features that were useful and had lower risk, such as calendar health dots, a sticky grid, draft-vs-published comparison, print/PDF, and the workload board. I rejected hover highlighting and the full week view because they could introduce unnecessary changes or risks to the existing system.
 
 ## Overall
 
