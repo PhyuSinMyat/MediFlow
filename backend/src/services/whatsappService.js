@@ -62,14 +62,14 @@ export async function sendFlowMessage(to, { screen, data, bodyText, cta }) {
           body: { text: bodyText },
           action: {
             name: "flow",
-            parameters: {
-              flow_message_version: "3",
-              flow_token: to,
-              flow_id: AVAILABILITY_FLOW_ID,
-              flow_cta: cta,
-              flow_action: "navigate",
-              flow_action_payload: { screen, data },
-            },
+           parameters: {
+  flow_message_version: "3",
+  flow_token: to,
+  flow_id: AVAILABILITY_FLOW_ID,
+  flow_cta: cta,
+  flow_action: "navigate",
+  flow_action_payload: { screen, data },
+},
           },
         },
       }),
