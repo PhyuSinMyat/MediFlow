@@ -4,7 +4,7 @@
 // this app's MongoDB and maps the 9 generic slots (D1-D9) onto real staff
 // from the Staff collection, filtered by role ("Driver", "Paramedic", ...).
 
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Roster from "../models/Roster.js";
 import { getISOWeek, getDayName, getWorkingGroup, getGroupMembers } from "../../utils/rotaUtils.js";
 import { allocatePublicHolidays, allocateStandbyPublicHolidays, getHolidaysForMonth } from "./rotaHolidayService.js";
@@ -139,7 +139,7 @@ export { shiftForDate, ambulanceForSlot };
 // fixed monthly slot would roster them onto days they never offered. They
 // remain fully eligible as one-off cover and for emergency broadcasts.
 async function buildSlotMap(role) {
-  const staff = await Staff.find({ role, employmentType: { $ne: "part-time" } }).sort({ id: 1 }).lean();
+  const staff = await Staff.find({ ...ACTIVE_STAFF_FILTER, role, employmentType: { $ne: "part-time" } }).sort({ id: 1 }).lean();
   if (staff.length > FLEET_SLOTS) {
     console.warn(
       `Rota: ${staff.length} full-time ${role}s exist but only ${FLEET_SLOTS} ambulance slots — ` +
@@ -192,7 +192,7 @@ export async function refreshRosterSlotMaps({ fromYear, fromMonth } = {}) {
 // matching leave requests to staff records by normalized phone number.
 export async function buildLeaveIndex(year, month) {
   const approved = await LeaveRequest.find({ status: "approved" }).lean();
-  const staff = await Staff.find().lean();
+  const staff = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const byPhone = {};
   staff.forEach((p) => { byPhone[String(p.phone).replace(/\D/g, "")] = p.id; });
 
@@ -227,7 +227,7 @@ export async function buildOpenConflictBlocklist(year, month) {
   if (!inMonth.length) return {};
 
   const idByName = {};
-  for (const person of await Staff.find().lean()) {
+  for (const person of await Staff.find(ACTIVE_STAFF_FILTER).lean()) {
     // A duplicated name can't be resolved unambiguously — mark it so and fall
     // back to blocking every holder of that name, which is the safe direction.
     (idByName[person.name] ??= []).push(person.id);
@@ -458,6 +458,10 @@ export function calculateFullSummary(roster) {
 // staff member always looks like they worked 0 hours that day, since a
 // plain per-slot count only ever "sees" the nominal holder.
 export async function calculateStaffHours(year, month) {
+  // Deliberately NOT ACTIVE_STAFF_FILTER: (year, month) can be a past month,
+  // and this report should keep showing a since-terminated employee's real
+  // worked hours for that month rather than silently dropping them from
+  // historical reporting just because they've since left.
   const [driver, paramedic, staffList, shifts] = await Promise.all([
     Roster.findOne({ year, month, role: "Driver" }).lean(),
     Roster.findOne({ year, month, role: "Paramedic" }).lean(),

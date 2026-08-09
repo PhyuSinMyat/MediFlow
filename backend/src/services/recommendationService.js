@@ -6,7 +6,7 @@
 // from the existing EmergencyBroadcast collection rather than a new field,
 // since that's already this app's system of record for who's stepped up
 // before.
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Shift from "../models/Shift.js";
 import Roster from "../models/Roster.js";
 import LeaveRequest from "../models/LeaveRequest.js";
@@ -56,7 +56,8 @@ function mondayOf(dateStr) {
 // near-miss fallback below (display purposes only; see its comment).
 export async function rankCandidates({ role, date, start, end, excludeStaffIds = [], limit = 5, includeUnavailable = false }) {
   const exclude = new Set(excludeStaffIds);
-  const pool = await Staff.find({ role }).lean();
+  // Never suggest a terminated/archived employee as a replacement candidate.
+  const pool = await Staff.find({ ...ACTIVE_STAFF_FILTER, role }).lean();
   const candidates = pool.filter((s) => !exclude.has(s.id));
   if (!candidates.length) return [];
 
@@ -216,7 +217,7 @@ export async function rankCandidates({ role, date, start, end, excludeStaffIds =
 // today, if anywhere", for every role, including ones the roster doesn't
 // track at all (EMT etc.), which are reported as such rather than guessed.
 export async function getStaffAvailability(date) {
-  const staffList = await Staff.find().lean();
+  const staffList = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const [year, month] = date.split("-").map(Number);
 
   const [driverDoc, paramedicDoc] = await Promise.all([

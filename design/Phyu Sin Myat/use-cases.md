@@ -1,19 +1,22 @@
-# Use Cases — Leave Type Management & Leave Coverage Status
+# Use Cases — Leave Type Management, Leave Coverage Status & Employee Lifecycle
 
-This document covers the two features I built end-to-end: the
-**admin-configurable Leave Type Management** module and the **Leave
-Coverage Status** tracking on top of the existing leave-approval workflow.
-It reflects the real, running code in
+This document covers the three features I built end-to-end: the
+**admin-configurable Leave Type Management** module, the **Leave
+Coverage Status** tracking on top of the existing leave-approval workflow,
+and the **Employee Lifecycle (onboarding/offboarding)** status built on top
+of the existing Staff directory. It reflects the real, running code in
 `backend/src/controllers/leaveTypeController.js`,
 `backend/src/controllers/leaveController.js` (`confirmCoverage`),
-`frontend/src/LeaveTypeManagement/*`, and `frontend/src/StaffLeave/StaffLeaveTab.jsx`.
+`backend/src/controllers/staffController.js` (`updateStatus`),
+`frontend/src/LeaveTypeManagement/*`, `frontend/src/StaffLeave/StaffLeaveTab.jsx`,
+and `frontend/src/EmployeeDatabase/*`.
 For the rest of the leave workflow (submission, approval, rejection via
 WhatsApp bot and web portal), see `../Bhargavi Venkatesh/use-cases.md`.
 
 Three actors appear below:
-- **Operations Director** — manages the leave-type catalog and confirms coverage.
+- **Operations Director** — manages the leave-type catalog, confirms coverage, and manages the employee directory's lifecycle.
 - **Staff** (Paramedic / Driver / EMT) — sees only Released + Enabled leave types, and their own requests' coverage status.
-- **System** — automatically moves coverage into "being arranged" the instant a request is approved.
+- **System** — automatically moves coverage into "being arranged" the instant a request is approved, and excludes terminated/archived staff from scheduling, broadcasts, and recommendations everywhere in the app.
 
 ---
 
@@ -171,3 +174,108 @@ Three actors appear below:
 
 **Edge Cases:**
 - No special handling needed — the field always has a default value (`not_applicable`), so older, pre-feature leave requests render correctly (as `—`) without a migration.
+
+---
+
+## UC-EMP01: Onboard a New Hire (Director)
+
+**Actor:** Operations Director
+**Trigger:** Director clicks **Add Employee** in the Employee Database and fills in the new hire's details.
+
+**Main Flow:**
+1. Director enters name, WhatsApp number, role, and employment type.
+2. Frontend calls `POST /api/staff`.
+3. Backend creates the record with `status: "onboarding"` and `hireDate` set to now — both server-set, never form fields.
+4. The new employee appears in the directory immediately, with an "Onboarding" status pill and an **Activate** action, but is **not yet** counted toward scheduling, emergency broadcasts, replacement recommendations, or the WhatsApp bot's staff recognition — those all read `ACTIVE_STAFF_FILTER`, which only excludes `terminated`/archived, so onboarding staff are technically included there, but with no weekly pattern set yet they have nothing to be scheduled against until a pattern is added.
+
+**Edge Cases:**
+- Missing `name`/`phone` → `400` (unchanged validation from before this feature).
+- A staff-portal token attempting this → `403`.
+
+---
+
+## UC-EMP02: Activate an Onboarding Employee (Director)
+
+**Actor:** Operations Director
+**Trigger:** Director confirms a new hire's onboarding is complete (paperwork done, ready to be scheduled) and clicks **Activate**.
+
+**Main Flow:**
+1. Frontend calls `PUT /api/staff/:id/status` with `{ "status": "active" }` — no reason required for this direction.
+2. Backend validates `onboarding -> active` is a legal transition, updates the record, and logs a `DecisionLog` entry.
+3. The employee's status pill changes to "Active"; they're now a normal candidate for scheduling, replacement recommendations, and emergency broadcasts.
+
+**Edge Cases:**
+- Attempting this from any status other than `onboarding` → `400`, `"Cannot move from \"<status>\" to \"active\"."` (the frontend's kebab menu only ever offers this action when it's legal, but the backend re-checks regardless).
+- A staff-portal token attempting this → `403`.
+
+---
+
+## UC-EMP03: Start Offboarding an Employee (Director)
+
+**Actor:** Operations Director
+**Trigger:** An active employee has resigned or is otherwise leaving — Director clicks **Start Offboarding**.
+
+**Main Flow:**
+1. Frontend opens a dialog collecting a required reason and an optional planned last working day.
+2. On confirm, frontend calls `PUT /api/staff/:id/status` with `{ "status": "offboarding", "reason": "...", "endDate": "..." }`.
+3. Backend validates `active -> offboarding` is legal and that a reason was given, updates the record (`statusReason`, `endDate` if provided), and logs the change.
+4. The employee keeps their "Active"-equivalent treatment everywhere in the app (`ACTIVE_STAFF_FILTER` still includes `offboarding`) — they're still working their notice period, so they're still schedulable, still counted, still recognized by the bot.
+
+**Edge Cases:**
+- No reason provided → `400`, `"A reason is required for this change."`.
+- Attempting this from any status other than `active` → `400`.
+- A staff-portal token attempting this → `403`.
+
+---
+
+## UC-EMP04: Terminate Employment (Director)
+
+**Actor:** Operations Director
+**Trigger:** An offboarding employee's last working day has arrived (or the Director needs to terminate immediately) — clicks **Terminate**.
+
+**Main Flow:**
+1. Same reason/date dialog as UC-EMP03, opened for the `offboarding -> terminated` direction (`endDate` defaults to today if left blank).
+2. Frontend calls `PUT /api/staff/:id/status` with `{ "status": "terminated", "reason": "...", "endDate": "..." }`.
+3. Backend validates the transition, sets `endDate`, and logs the change.
+4. From this point, `ACTIVE_STAFF_FILTER` **excludes** this employee everywhere: they drop out of dashboard staff counts, are never suggested as a replacement candidate, are never broadcast to for emergency shifts, and the WhatsApp bot no longer recognizes their phone number as staff. Any roster slot still assigned to them now correctly surfaces as a "Missing Staff" conflict (`rotaConflictService.js`) instead of silently reading as filled.
+5. The record itself is **not** removed — it still shows in the directory (with a "Terminated" badge) for historical reference, until separately archived (UC-EMP06).
+
+**Edge Cases:**
+- No reason provided → `400`.
+- Attempting this from `active` directly (skipping `offboarding`) → `400`, `"Cannot move from \"active\" to \"terminated\"."` — the Director must start offboarding first.
+- A staff-portal token attempting this → `403`.
+
+---
+
+## UC-EMP05: Reactivate a Departed Employee (Director)
+
+**Actor:** Operations Director
+**Trigger:** An employee who was offboarding decides to stay, or a terminated employee is rehired — Director clicks **Reactivate**.
+
+**Main Flow:**
+1. Frontend calls `PUT /api/staff/:id/status` with `{ "status": "active" }` — no reason required, since this is undoing a departure rather than causing one.
+2. Backend validates `offboarding -> active` or `terminated -> active` (both legal), clears `endDate` (there isn't one anymore), and logs the change.
+3. The employee immediately re-enters `ACTIVE_STAFF_FILTER`'s scope — schedulable, countable, broadcast-eligible, bot-recognized again.
+
+**Edge Cases:**
+- Attempting this on an `onboarding` record → not offered by the UI (onboarding's only forward actions are Activate/Terminate), and would 400 if called directly (`onboarding` has no `"active"`... actually it does: `onboarding -> active` is legal too, so this succeeds — same as UC-EMP02, just a different starting label for the same action).
+- Attempting this on an archived record → `400`, `"This staff record is archived — restore it before changing status."`.
+- A staff-portal token attempting this → `403`.
+
+---
+
+## UC-EMP06: Archive a Departed Employee's Record (Director)
+
+**Actor:** Operations Director
+**Trigger:** Director clicks **Archive** on a terminated (or any non-archived) employee's record to hide it from the default directory.
+
+**Main Flow:**
+1. Frontend confirms ("They'll be hidden from the default directory but the record itself is kept").
+2. On confirm, frontend calls `DELETE /api/staff/:id`.
+3. Backend sets `deletedAt` — the document is **never physically removed**.
+4. The record disappears from the default `GET /api/staff` response; checking **Show Archived** in the directory brings it back into view (read-only — no kebab menu, since status can't change on an archived record).
+
+**Edge Cases:**
+- Archiving an already-archived or non-existent id → `404`, `"Staff not found"`.
+- A staff-portal token attempting this → `403`.
+- Archiving does **not** require the record to be `terminated` first — an onboarding record created by mistake can be archived directly, without going through the whole offboarding/termination flow.

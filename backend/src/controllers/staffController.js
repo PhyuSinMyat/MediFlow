@@ -1,6 +1,19 @@
 import Staff from "../models/Staff.js";
 import { triggerConflictRescan } from "../services/scheduleService.js";
 import { refreshRosterSlotMaps } from "../services/rotaService.js";
+import { logDecision } from "../services/decisionLogService.js";
+
+// Which status a record can move to next — enforced here, not just at the
+// UI layer, so a direct API call can't skip straight from "onboarding" to
+// "terminated" or resurrect an archived record through the back door.
+// "active" appears as a target from every other state: onboarding
+// completing, offboarding being called off, or a rehire after termination.
+const ALLOWED_TRANSITIONS = {
+  onboarding: ["active", "terminated"],
+  active: ["offboarding"],
+  offboarding: ["active", "terminated"],
+  terminated: ["active"],
+};
 
 // Any change to who exists (or what role they hold) invalidates the slotMap
 // snapshot stored on every already-generated draft rota — that snapshot is
@@ -17,7 +30,12 @@ async function resyncSchedules() {
 }
 
 export async function list(req, res) {
-  res.json(await Staff.find().lean());
+  // ?includeArchived=true opts into seeing archived (soft-deleted) records —
+  // same convention as leaveController.list. A departed employee stays out
+  // of the default directory once archived, but the record itself is never
+  // silently gone.
+  const filter = req.query?.includeArchived === "true" ? {} : { deletedAt: null };
+  res.json(await Staff.find(filter).lean());
 }
 
 export async function getOne(req, res) {
@@ -35,6 +53,10 @@ export async function create(req, res) {
     // approved Availability submissions instead (see emergencyService.js).
     pattern: employmentType === "part-time" ? null : (pattern || null),
     employmentType: employmentType === "part-time" ? "part-time" : "full-time",
+    // Every new hire starts in onboarding, not active — a director explicitly
+    // activates them once onboarding is actually complete (see updateStatus).
+    status: "onboarding",
+    hireDate: new Date(),
   };
   await Staff.create(record);
   res.json(record);
@@ -70,10 +92,70 @@ export async function updatePattern(req, res) {
   triggerConflictRescan();
 }
 
+// Status changes go through here, never through the generic `update` above,
+// so the transition-legality check, the required reason, and the audit log
+// entry always apply no matter which caller triggers a change.
+export async function updateStatus(req, res) {
+  const { status, reason, endDate } = req.body || {};
+  const person = await Staff.findOne({ id: req.params.id });
+  if (!person) return res.status(404).json({ error: "Staff not found" });
+  if (person.deletedAt) return res.status(400).json({ error: "This staff record is archived — restore it before changing status." });
+
+  const allowed = ALLOWED_TRANSITIONS[person.status] || [];
+  if (!allowed.includes(status)) {
+    return res.status(400).json({ error: `Cannot move from "${person.status}" to "${status}".` });
+  }
+  if ((status === "offboarding" || status === "terminated") && !reason?.trim()) {
+    return res.status(400).json({ error: "A reason is required for this change." });
+  }
+
+  const before = { status: person.status, endDate: person.endDate };
+  person.status = status;
+  person.statusReason = reason || null;
+  if (status === "terminated") {
+    person.endDate = endDate ? new Date(endDate) : new Date();
+  } else if (status === "offboarding") {
+    if (endDate) person.endDate = new Date(endDate); // planned last working day, optional
+  } else {
+    // Reactivating (onboarding/offboarding/terminated -> active) clears any
+    // previously-set end date — there isn't one anymore.
+    person.endDate = null;
+  }
+  await person.save();
+  res.json(person);
+  resyncSchedules();
+
+  try {
+    await logDecision({
+      decisionType: "staff_status_changed",
+      decidedBy: req.user?.name || req.user?.email || req.user?.sub || "",
+      decidedByRole: "Operations Director",
+      affectedEmployee: person.name,
+      staffType: person.role,
+      reason: reason || `Status changed to ${status}`,
+      status,
+      before,
+      after: { status: person.status, endDate: person.endDate },
+      sourceType: "Staff",
+      sourceId: person.id,
+    });
+  } catch (err) {
+    console.error("❌ decision log error (staff status change)", err.message);
+  }
+}
+
 export async function remove(req, res) {
-  const result = await Staff.deleteOne({ id: req.params.id });
-  if (result.deletedCount === 0) return res.status(404).json({ error: "Staff not found" });
-  res.json({ message: "Staff member deleted." });
+  // Soft delete — mirrors leaveController/leaveTypeController: "Delete" in
+  // the UI archives rather than erasing, since removing the document
+  // outright would orphan every Shift/Availability/User row still pointing
+  // at this staffId with no trace of who left or why.
+  const person = await Staff.findOneAndUpdate(
+    { id: req.params.id, deletedAt: null },
+    { deletedAt: new Date() },
+    { new: true }
+  );
+  if (!person) return res.status(404).json({ error: "Staff not found" });
+  res.json({ message: "Staff member archived." });
   // Draft months re-map their slots around the departure; published months
   // keep the now-dangling name and surface it as a Missing Staff conflict for
   // the Director to resolve deliberately.

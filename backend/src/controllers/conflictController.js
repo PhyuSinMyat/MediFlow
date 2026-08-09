@@ -31,6 +31,10 @@ const STAFF_TYPE_META_FIELD = {
 // everything it shows, same convention the existing (App.jsx) Conflict
 // Detection tab's View Details drawer uses.
 async function enrichConflicts(conflicts) {
+  // Deliberately NOT ACTIVE_STAFF_FILTER: this labels every conflict passed
+  // in, including old resolved ones, and a resolved conflict involving a
+  // since-terminated employee should still show their real role rather than
+  // silently going blank just because they've since left.
   const staffList = await Staff.find().lean();
   const roleByName = Object.fromEntries(staffList.map((s) => [s.name, s.role]));
 

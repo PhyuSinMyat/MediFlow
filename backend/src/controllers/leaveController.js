@@ -1,6 +1,6 @@
 import LeaveRequest from "../models/LeaveRequest.js";
 import LeaveType from "../models/LeaveType.js";
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Conflict from "../models/Conflict.js";
 import { sendText, sendTemplate, notifyDirector } from "../services/whatsappService.js";
 import { archiveSession } from "../services/botService.js";
@@ -21,7 +21,7 @@ import { computeLowBalanceAlerts, checkLeaveTypeLimit, checkNoOverlappingRequest
 // any "Double Booking" conflict this exact leave/slot had triggered, and
 // re-scans in case the newly-freed slot creates an Understaffed Crew gap.
 async function syncScheduleForApprovedLeave(record) {
-  const staffList = await Staff.find().lean();
+  const staffList = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const norm = (p) => String(p).replace(/\D/g, "");
   const person = staffList.find((s) => norm(s.phone) === norm(record.phone));
   if (!person) return;
@@ -80,7 +80,9 @@ function withPendingAge(record) {
 // reason to duplicate that parsing logic in the frontend.
 export async function list(req, res) {
   const filter = req.query?.includeArchived === "true" ? {} : { archived: { $ne: true } };
-  const records = await LeaveRequest.find(filter).lean();
+  // Newest submission first — matches the Director's Leave Requests table,
+  // where the most recent request is what needs attention soonest.
+  const records = await LeaveRequest.find(filter).sort({ submittedAt: -1 }).lean();
   res.json(records.map((r) => withPendingAge({ ...r, parsedDates: parseLeaveDates(r.leaveDates) })));
 }
 

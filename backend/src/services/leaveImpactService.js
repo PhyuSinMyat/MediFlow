@@ -16,7 +16,7 @@
 // never fabricated — see leaveController.js's `impact` handler and the
 // "policyNotes"/"applicability" fields below, which say plainly when a
 // number can't be computed instead of guessing one.
-import Staff from "../models/Staff.js";
+import Staff, { ACTIVE_STAFF_FILTER } from "../models/Staff.js";
 import Roster from "../models/Roster.js";
 import { parseLeaveDates } from "../../utils/rotaLeaveDates.js";
 import { ambulanceForSlot, shiftForDate, findCoverForLeave, buildLeaveIndex, buildOpenConflictBlocklist } from "./rotaService.js";
@@ -136,7 +136,7 @@ async function weeklyHoursForStaff(staffId, weekStart) {
 }
 
 export async function computeLeaveImpact(record) {
-  const staffList = await Staff.find().lean();
+  const staffList = await Staff.find(ACTIVE_STAFF_FILTER).lean();
   const person = staffList.find((s) => normPhone(s.phone) === normPhone(record.phone));
 
   if (!person) {

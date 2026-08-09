@@ -15,6 +15,16 @@ const staffFields = {
   emergencyContact: { required: false, type: "string" },
 };
 
+// Shape validation only — this just checks the request looks right.
+// Whether THIS particular transition is actually legal from the record's
+// current status lives in staffController.updateStatus, same split as
+// staffFields above (shape here, business rules in the controller).
+const statusFields = {
+  status: { required: true, enum: ["onboarding", "active", "offboarding", "terminated"] },
+  reason: { required: false, type: "string" },
+  endDate: { required: false, type: "string" },
+};
+
 // Both portals read the staff directory (the Director manages it; staff
 // portals use it for e.g. showing a partner's name). Only the Director
 // manages it.
@@ -23,6 +33,7 @@ router.get("/:id", staffController.getOne);
 router.post("/",    requireRole("director"), validateBody(staffFields), staffController.create);
 router.put("/:id",  requireRole("director"), validateBody(staffFields), staffController.update);
 router.put("/:id/pattern", requireRole("director"), staffController.updatePattern);
+router.put("/:id/status", requireRole("director"), validateBody(statusFields), staffController.updateStatus);
 router.delete("/:id", requireRole("director"), staffController.remove);
 
 export default router;
