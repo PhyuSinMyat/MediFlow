@@ -16,9 +16,14 @@ export async function connectDB() {
   const MONGODB_URI = process.env.MONGODB_URI || process.env.MONGO_URI;
 
   if (MONGODB_URI) {
-    await mongoose.connect(MONGODB_URI);
-    console.log(`💾 Connected to MongoDB (${MONGODB_URI.replace(/:\/\/[^@]*@/, "://<credentials>@")})`);
-    return;
+    try {
+      await mongoose.connect(MONGODB_URI);
+      console.log(`💾 Connected to MongoDB (${MONGODB_URI.replace(/:\/\/[^@]*@/, "://<credentials>@")})`);
+      return;
+    } catch (err) {
+      console.error("⚠️ Failed to connect to configured MongoDB. Falling back to in-memory MongoDB.", err.message);
+      await mongoose.disconnect().catch(() => {});
+    }
   }
 
   memoryServer ??= await MongoMemoryServer.create();
@@ -39,3 +44,4 @@ export async function disconnectDB() {
     memoryServer = undefined;
   }
 }
+
