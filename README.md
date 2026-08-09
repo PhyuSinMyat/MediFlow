@@ -23,12 +23,9 @@ The top 5 features from this part of the system that matter most to EFAR as a bu
 
 | Student | Student ID | Responsibilities |
 |---------|-----------|-----------------|
-| Bhargavi Venkatesh | *(update)* | Full-stack build: Paramedic/Driver self-service portal, Operations Director dashboard shell, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MC document storage/verification, Conflict Detection & enterprise resolution workflows, MongoDB data layer, authentication, testing, deployment configuration |
-| Phyu Sin Myat | 253024C | Operations Director dashboard sections (KPI cards, Schedule Health & Utilisation, Today's Ambulance Coverage, Smart Conflict Alerts, Workforce Availability Board); Leave Type Management (admin-configurable leave catalog); Leave Coverage Status tracking; Staff Leave Management; Employee Database — onboarding/offboarding lifecycle, soft delete, and its professional redesign |
-| Abdul Malik Shafiya Sulthana | *(update)* | Auto-Scheduler / Monthly Schedule (rota) feature: real staff identity on sign-in (removing hardcoded mock data), single sign-in flow, combined Driver + Paramedic monthly calendar view for the Operations Director, rota generation logic, full 9-per-role seed data with idempotent top-up seeding, and live-roster slot-map migration |
-
-*(Student IDs above still need Bhargavi's and Shafiya's actual IDs filled in — I only had commit history and this session's own repo path to go on, not the class roster. 253024C is confirmed from this session's own git/account context.)*
-
+| Bhargavi Venkatesh | 253024C | Full-stack build: Paramedic/Driver self-service portal shell, WhatsApp leave-application bot, emergency shift broadcasting with live updates, MC document storage/verification, Conflict Detection & enterprise resolution workflows, MongoDB data layer, authentication, testing, deployment configuration |
+| Phyu Sin Myat | 253441E | Operations Director dashboard sections (KPI cards, Schedule Health & Utilisation, Today's Ambulance Coverage, Smart Conflict Alerts, Workforce Availability Board); Staff (Paramedic/Driver) self-service Dashboard tab; the staff-side Apply Leave form (leave type selection + submission); Leave Type Management (admin-configurable leave catalog); Leave Coverage Status tracking; Staff Leave Management; Employee Database — onboarding/offboarding lifecycle, soft delete, and its professional redesign |
+| Abdul Malik Shafiya Sulthana | 241369c | Auto-Scheduler / Monthly Schedule (rota) feature: real staff identity on sign-in (removing hardcoded mock data), single sign-in flow, combined Driver + Paramedic monthly calendar view for the Operations Director, rota generation logic, full 9-per-role seed data with idempotent top-up seeding, and live-roster slot-map migration |
 
 ## How to Run Locally
 
@@ -79,6 +76,11 @@ App opens at **http://localhost:5173** — you'll land on the login page (use
 the demo credentials above, or the "Quick Demo Access" buttons which
 pre-fill them).
 
+> **Shortcut:** once both `.env` files are set up and dependencies are
+> installed once in each folder, `npm run dev` from the **repo root**
+> starts both servers together in one terminal (via `concurrently`) — no
+> need to keep steps 2 and 3 in separate windows every time.
+
 ### 4. Expose the backend for WhatsApp (optional)
 
 ```bash
@@ -96,12 +98,28 @@ Copy the `https://xxxx.ngrok-free.app` URL, then:
 ### 5. Run tests
 
 ```bash
-# Frontend unit tests
+# Frontend unit tests — pure logic, no server needed
 cd frontend && npm test
 
-# Backend tests — the auth-and-api.test.js suite hits the REAL running
-# backend directly, so start it first (step 2) before running this.
+# Backend unit tests — no server needed (own throwaway in-memory MongoDB)
+cd backend && npm run test:unit
+
+# Backend integration tests — several suites (auth-and-api.test.js,
+# leave-type-api.test.js, staff-status-api.test.js, and part of
+# leave-coverage-status.test.js) hit the REAL running backend directly,
+# so start it first (step 2) before running this.
+cd backend && npm run test:integration
+
+# Everything above in one go (also needs the backend running first)
 cd backend && npm test
+```
+
+Optional Selenium end-to-end smoke tests (Director-side click-through
+against the real running app in headless Chrome — needs both the backend
+*and* frontend already running per steps 2-3):
+
+```bash
+npm run test:selenium   # from the repo root
 ```
 
 ## Deploying to the cloud
@@ -118,7 +136,12 @@ See [`deployment.md`](deployment.md) for the full variable reference.
 
 ```
 fsa-assignment/
-├── .agents/                         # Agent configuration
+├── package.json                     # Root convenience scripts:
+│                                     #   npm run dev (both servers together),
+│                                     #   npm run test:selenium (E2E, below)
+│
+├── e2e/                             # Selenium end-to-end smoke tests
+│   └── Bhargavi Venkatesh/          #   (drives the real running app in headless Chrome)
 │
 ├── design/                          # System design documentation
 │   ├── problem-statement.md
